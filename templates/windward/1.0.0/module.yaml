@@ -1,0 +1,164 @@
+schema: 1
+id: windward
+name: Windward Dedicated Server
+version: 1.0.0
+homepage: https://windward.fandom.com/wiki/Dedicated_Server
+description: >-
+  Windward's dedicated server is one 160 KB file, WWServer.exe: the game's own
+  wiki says it is the only file needed to host and that it runs without the
+  game installed. The vendor publishes it as an unversioned WWServer.zip over
+  HTTPS, so the module pins the archive by its measured SHA-256 and extracts
+  the single member into server/. It is a .NET Framework assembly, so Linux
+  runs it on the host's Mono and Windows runs the same .exe natively. The server
+  name, the world and the public listing are launch flags, and -localPath keeps
+  Worlds/ and ServerConfig/ beside the executable inside the instance instead
+  of in the OS user profile; the admin and ban lists in ServerConfig/ are plain
+  text files the file manager owns.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The zip carries one x86 PE32 .NET assembly — the same file every platform
+    runs — but Mono is an operating-system package the panel provisions nothing
+    for, and no arm64 host was tested. The module claims no arm64 lane rather
+    than guess that a distribution's Mono runs this build.
+
+# Not a Steam title: there is no server app. The vendor's own wiki names
+# https://www.tasharen.com/windward/WWServer.zip as "the latest version", and
+# t_7cd49f7c pinned it on 2026-11-19 — HTTPS with TLS verified, 72,009 bytes,
+# sha256 cc6dd02e0340d6f0521fc3d9718155ded3d92a5efa4586a6a92ed1276d1a2f0e,
+# Last-Modified 2017-07-19, one member: WWServer.exe, 160,768 bytes, zip entry
+# 2016-07-03, PE32 Mono/.NET assembly. No versioned path and no published
+# checksum exist, so the digest is the pin: a vendor replacement fails the step
+# instead of silently installing new code, and the new bytes are measured
+# before the digest moves.
+install:
+  - type: download
+    url: "https://www.tasharen.com/windward/WWServer.zip"
+    path: .dist/WWServer.zip
+    sha256: "cc6dd02e0340d6f0521fc3d9718155ded3d92a5efa4586a6a92ed1276d1a2f0e"
+  # The archive's root is the executable itself, so extracting at server/
+  # gives server/WWServer.exe and the working directory the vendor uses.
+  - type: extract
+    archive: .dist/WWServer.zip
+    path: server
+  # The game reads its admin and ban lists from ServerConfig/ beside the
+  # executable. Creating the directory gives an operator somewhere to put
+  # admin.txt without a first-start failure; the files are file-manager work.
+  - { type: mkdir, path: server/ServerConfig }
+
+update:
+  - type: download
+    url: "https://www.tasharen.com/windward/WWServer.zip"
+    path: .dist/WWServer.zip
+    sha256: "cc6dd02e0340d6f0521fc3d9718155ded3d92a5efa4586a6a92ed1276d1a2f0e"
+  - type: extract
+    archive: .dist/WWServer.zip
+    path: server
+
+# The executable is a .NET Framework assembly: Linux needs the host's Mono,
+# Windows runs it on the Framework the system ships.
+runtimes:
+  - kind: mono
+    versions: [6]
+    platforms: [linux-amd64]
+
+runtime:
+  executable: server/WWServer.exe
+  windows_executable: server/WWServer.exe
+  working_dir: server
+  args:
+    - -tcp
+    - "{{ .game_port }}"
+    # -http turns on the server's HTTP support; every documented line and the
+    # vendor template carry it, so it is not a setting.
+    - -http
+    # -localPath is what keeps Worlds/ and ServerConfig/ under the server's own
+    # directory. Without it the game resolves them in the OS user profile —
+    # Documents/Windward on Windows, the Mono home directory on Linux — which
+    # is outside the instance and outside every backup.
+    - -localPath
+    - -name
+    - "{{ .server_name }}"
+    - -world
+    - "{{ .world }}"
+    # -public is presence-only: the flag is passed when the listing is on and
+    # the conditional yields an empty entry when it is off, which the server's
+    # token scanner has no flag to match.
+    - '{{ if .public }}-public{{ end }}'
+  stop:
+    # The server's own graceful exit is the console command q, which an
+    # operator can send from the console first. The panel's stop is SIGTERM,
+    # which ends the Mono process; whether a world is written first is
+    # unmeasured.
+    signal: SIGTERM
+    timeout: 60s
+  ready_delay: 5s
+
+ports:
+  # The game's own default: TCP 5127 for game and lobby traffic. The binary
+  # also carries -udp/-udpLobby tokens, but the wiki's line and the vendor
+  # template use the single TCP socket.
+  - { key: game, label: Game traffic, default: 5127, protocol: tcp }
+
+console:
+  # The server has a writable console: q is its documented exit command.
+  mode: stdin
+
+health:
+  # Readiness is the line the binary prints once it is listening. The strings
+  # "Game server started on port " and " using protocol version " are in both
+  # tasharen executables, and the vendor template's ready expression matches
+  # the whole line.
+  type: none
+  log_pattern: 'Game server started on port [0-9]+ using protocol version [0-9]+'
+  ready_timeout: 5m
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Network
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the in-game browser, passed as -name. The game's
+      own example is `WWServer.exe -name "Your Server Name"`; the name matters
+      only when the server is listed publicly, and a private server is joined
+      with Direct Connect by address.
+    type: string
+    required: true
+    default: Windward Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: world
+    label: World name
+    description: >-
+      The world the server loads, or creates when it does not exist, passed as
+      -world. The game's wiki says to give the world name and, for a world that
+      does not exist yet, that an admin has to create it in-game after
+      connecting. With -localPath the file lives in Worlds/ beside the
+      executable; a world created on another host is copied there.
+    type: string
+    required: true
+    default: World
+    group: World
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^/\\\x00\r\n]+$'
+
+  - key: public
+    label: List the server publicly
+    description: >-
+      Adds -public so the server registers with the public lobby and appears
+      under the Internet tab. Off leaves a private server that players join by
+      address with Direct Connect, which is what a private group wants.
+    type: bool
+    default: false
+    group: Network

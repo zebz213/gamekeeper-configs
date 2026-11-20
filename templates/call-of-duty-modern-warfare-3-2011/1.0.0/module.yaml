@@ -1,0 +1,387 @@
+schema: 1
+id: call-of-duty-modern-warfare-3-2011
+name: "Call of Duty: Modern Warfare 3 (2011)"
+version: 1.0.0
+homepage: https://www.callofduty.com
+description: >-
+  Call of Duty: Modern Warfare 3 (2011) unranked dedicated server, Steam app
+  42750. The server program is `iw5mp_server.exe`, a 32-bit Windows console
+  engine: it executes one console script of `seta <dvar> "<value>"` lines from
+  `admin/`, and it takes its four port numbers and its playlist name from the
+  launch line before that script runs. The map rotation is not a list inside the
+  config — `sv_maprotation` names a dedicated-server playlist, `admin/<name>.dspl`,
+  whose lines pair a map with a recipe (`admin/<name>.dsr`) and a weight, and the
+  recipes that hold the match rules are separate files the module does not edit.
+  The tool app no longer ships the admin set, so the install fetches the
+  commit-pinned copy the game's server guides carry; the module keeps its own
+  script name, `admin/gamekeeper.cfg`, so the panel owns every setting it shows
+  and the fetched `server.cfg` is never executed. Steam installs the tool only
+  for an account that owns the game, so the panel needs Steam credentials
+  configured before a create can download it.
+platforms: [windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The dedicated server is a 32-bit Windows binary and Steam ships no other
+    build: app 42750's launch executable is iw5mp_server.exe and every depot it
+    declares is a Windows depot. An arm64 host would need Wine with 32-bit x86
+    emulation, which nothing here provisions or measures, so the module claims
+    no arm64 platform.
+
+# App 42750 is the tool Steam lists as "Call of Duty: Modern Warfare 3 -
+# Dedicated Server" (type Tool, freeondemand). Its content is borrowed from the
+# game's Multiplayer app 42690 through `depotfromapp` + `sharedinstall 2` — the
+# base depot 42682 and one depot per language (42683 is English) — plus its own
+# depot 42751, which since the 2026-09-03 update carries a single file,
+# iw5mp_server.exe (114.98 KiB on disk, manifest 2427974803223634451). Steam
+# refuses the app for an anonymous login: it is `visibleonlywhensubscribed` and
+# `dependantOnApp 42680`, so only an account that owns Modern Warfare 3 can
+# install it.
+steam:
+  app_id: 42750
+  install_dir: server
+
+# The admin set is not in the tool any more. SteamDB's depot 42751 history shows
+# the 2026-09-03 update shrank it from 5.71 MiB to the single executable, and
+# `admin/server.cfg`, `admin/default.dspl` and the sixteen `.dsr` recipes the
+# rotation needs are what went with it. The pack below is the copy the game's
+# own server guides point an operator at; it is pinned by commit rather than by
+# branch, so the archive cannot move under the module. No sha256 is declared
+# because GitHub's codeload bytes are not a contractual artefact — the commit is
+# the pin.
+#
+# The panel's own script is `admin/gamekeeper.cfg`, not the pack's
+# `admin/server.cfg`: `sv_config` names the one script the engine executes, so
+# renaming it keeps the pack's community config — with its fast-download URL,
+# B3 log settings and Plutonium-era dvars — out of this server's behaviour while
+# still using the playlist and recipes beside it. A fresh instance's script is
+# written from the declared keys below.
+install:
+  - { type: steamcmd }
+  - type: download
+    url: "https://github.com/xerxes-at/IW5ServerConfig/archive/d3c31805d02b6f6ce9d928d34e55d6b5ef78a7a8.zip"
+    path: config-pack.zip
+  # The archive wraps everything in IW5ServerConfig-<sha>/, so one leading
+  # component is dropped and admin/ lands where the engine looks for it. The
+  # pack's own start scripts land beside it and are inert: the launch line below
+  # is what starts this server.
+  - type: extract
+    archive: config-pack.zip
+    path: server
+    strip_components: 1
+  - { type: mkdir, path: server/admin }
+  - { type: mkdir, path: server/mods }
+
+update:
+  # The content depots are the game's own files, so an update is the same
+  # SteamCMD fetch with validation. The pack is deliberately not fetched again:
+  # it carries the playlist and the recipes the operator edits, and an update
+  # that overwrote them would undo that work.
+  - { type: steamcmd, validate: true }
+
+runtime:
+  # The server program sits at the root of the Steam install (the app's
+  # installdir is the game directory and its launch executable is
+  # iw5mp_server.exe), so the working directory is that same folder: the engine
+  # resolves admin/, main/ and its DLLs against it.
+  windows_executable: server/iw5mp_server.exe
+  working_dir: server
+  args:
+    # Every value below is a launch-line dvar, in the order the shipped
+    # server.cfg documents them in its own command-line section. The engine
+    # applies them before it executes the script, so the panel's allocation is
+    # the only authority for the four port numbers.
+    - +set
+    - sv_config
+    - gamekeeper.cfg
+    - +set
+    - dedicated
+    - "{{ .dedicated }}"
+    - +set
+    - net_queryPort
+    - "{{ .query_port }}"
+    - +set
+    - net_port
+    - "{{ .game_port }}"
+    - +set
+    - net_authPort
+    - "{{ .auth_port }}"
+    - +set
+    - net_masterServerPort
+    - "{{ .master_port }}"
+    # Without this the server reads its script, registers and then waits for a
+    # map it was never given. `start_map_rotate` is the IW5 spelling; the
+    # `map_rotate` used by earlier Call of Duty titles is not accepted here.
+    - +start_map_rotate
+  stop:
+    # The engine's own exit path is the console command `quit`, and the panel
+    # signals the process instead of typing into it on stop. Not measured: no
+    # copy of this server could be installed (see the module page), so the
+    # signal, the timeout and the fact that the engine flushes its state before
+    # it exits are documented rather than observed.
+    signal: SIGTERM
+    timeout: 30s
+
+# Four UDP sockets, all of them taken from the shipped server.cfg's own
+# command-line section. The numbers are not interchangeable: 27014 is the port
+# Steam sees and the server browser queries, 27015 carries game traffic, 8766
+# is the Steam authentication port and 27016 is the master-server port. A second
+# instance on one address needs its own query and game ports.
+ports:
+  - { key: query, label: Query (server browser), default: 27014, protocol: udp }
+  - { key: game, label: Game traffic, default: 27015, protocol: udp }
+  - { key: auth, label: Steam authentication, default: 8766, protocol: udp }
+  - { key: master, label: Master server, default: 27016, protocol: udp }
+
+# The engine keeps a console on its standard input, which is where an operator's
+# `status`, `map` and `quit` go. It is not the remote console: rcon is opened
+# from a connected client with `rcon_password`, a protocol the panel's RCON
+# client does not speak.
+console:
+  mode: stdin
+
+backup:
+  # The game content is 16 GB of Steam depots that a reinstall rebuilds. What an
+  # operator cannot re-download is the admin directory — this module's script,
+  # the playlist and every recipe the rotation names — and the mods folder.
+  include:
+    - server/admin
+    - server/mods
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Administration
+  - name: Mods
+
+variables:
+  # ---- Launch-line settings ----
+
+  - key: dedicated
+    label: Server visibility
+    description: >-
+      Whether the server registers with Steam's master server. `2` is an
+      internet server and is the shipped default; `1` restricts it to the local
+      network, where it appears only under the LAN tab and never reaches the
+      master server. It is a launch-line dvar, so changing it restarts the
+      server.
+    type: select
+    options: ["2", "1"]
+    default: "2"
+    group: Server
+
+  # ---- The panel's own script, admin/gamekeeper.cfg ----
+
+  - key: sv_hostname
+    label: Server name
+    description: >-
+      The name the server reports to the browser and to a status request,
+      stored as `sv_hostname`. The engine renders Call of Duty colour codes
+      written as `^` and a digit, so `^1Red ^7name` is two colours; a double
+      quote ends the value, so it cannot appear in a name.
+    type: string
+    default: Modern Warfare 3
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: server/admin/gamekeeper.cfg, format: cod, key: sv_hostname }
+
+  - key: sv_maprotation
+    label: Map rotation playlist
+    description: >-
+      The name of the playlist the rotation starts from, stored as
+      `sv_maprotation`. `default` runs `admin/default.dspl`, the playlist the
+      install fetches; each line of that file is `<map>, <recipe>, <weight>`,
+      where `*` picks a random map and the weight biases how often the pair is
+      chosen. The recipes that hold the match rules are `admin/<recipe>.dsr`.
+      The engine also accepts an inline token list here (`dsr <recipe> map
+      <map> …`), which is what the fetched `server.cfg` uses; this panel keeps
+      the value to a playlist name so the file stays the rotation's shape.
+    type: string
+    default: default
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_.\-]+$'
+    file: { path: server/admin/gamekeeper.cfg, format: cod, key: sv_maprotation }
+
+  - key: g_password
+    label: Join password
+    description: >-
+      Password a player must enter to join, stored as `g_password`. Empty means
+      an open server; the engine reads an empty value as "no password", so the
+      field being blank is the unset state rather than a password of nothing.
+      It is not the RCON password and it does not reserve slots.
+    type: password
+    group: Server
+    file: { path: server/admin/gamekeeper.cfg, format: cod, key: g_password }
+
+  - key: sv_maxclients
+    label: Player slots
+    description: >-
+      Slots the server admits, stored as `sv_maxclients`. The engine's own
+      ceiling is 18 — there is no playlist above it — and its floor is 1. The
+      default is the shipped file's 16; raise it to 18 for a public server.
+    type: int
+    default: 16
+    group: Server
+    validation:
+      min: 1
+      max: 18
+    file: { path: server/admin/gamekeeper.cfg, format: cod, key: sv_maxclients }
+
+  - key: private_clients
+    label: Reserved slots
+    description: >-
+      Slots kept for players who know the private password, stored as
+      `sv_privateClients`. They are part of the player limit rather than
+      additional to it, and a value above it is clamped to it, so a server of
+      16 slots with 2 reserved admits 14 public players.
+    type: int
+    default: 0
+    group: Server
+    validation:
+      min: 0
+      max: 18
+    file: { path: server/admin/gamekeeper.cfg, format: cod, key: sv_privateClients }
+
+  - key: private_password
+    label: Reserved-slot password
+    description: >-
+      Password for the reserved slots, stored as `sv_privatePassword`. A player
+      who enters it may use any slot; a player who does not, or who enters it
+      wrongly, is left with the public ones. Empty disables the reserved-slot
+      path, which leaves the slots in `sv_privateClients` unused.
+    type: password
+    group: Server
+    file: { path: server/admin/gamekeeper.cfg, format: cod, key: sv_privatePassword }
+
+  # ---- Gameplay ----
+
+  - key: sv_voice
+    label: Voice chat
+    description: >-
+      Who hears whom on the voice channel, stored as `sv_voice`: `0` carries no
+      chat, `1` lets every player hear every player, and `2` keeps it to the
+      team. The shipped file uses `2`; `0` is the choice for a public server
+      where voice is noise rather than tactics.
+    type: select
+    options: ["0", "1", "2"]
+    default: "2"
+    group: Gameplay
+    file: { path: server/admin/gamekeeper.cfg, format: cod, key: sv_voice }
+
+  - key: allow_vote
+    label: Allow map vote
+    description: >-
+      Lets players call a vote to kick a player, restart a match or skip to the
+      next map, stored as `g_allowVote`. On is the shipped value; off is what an
+      operator running a fixed rotation on a public server usually wants.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/admin/gamekeeper.cfg, format: cod, key: g_allowVote }
+
+  - key: dead_chat
+    label: Dead players can chat
+    description: >-
+      Whether a player who is waiting to respawn can talk to the players still
+      alive, stored as `g_deadChat`. Off is the shipped value and keeps a dead
+      player from calling out a live one's position.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/admin/gamekeeper.cfg, format: cod, key: g_deadChat }
+
+  # ---- Administration ----
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password that admits a connected client to the remote console, stored as
+      `rcon_password`. Empty disables remote administration entirely. The
+      server's RCON is its own protocol on the game sockets, not the Source
+      dialect this panel speaks, so the password is for an external admin tool;
+      the panel's console is the process's standard input.
+    type: password
+    group: Administration
+    file: { path: server/admin/gamekeeper.cfg, format: cod, key: rcon_password }
+
+  - key: g_inactivity
+    label: Idle kick
+    description: >-
+      Seconds a player may sit without input before being kicked, stored as
+      `g_inactivity`. The shipped value is 120; `0` disables the kick. The
+      engine's own range runs to 10000 seconds.
+    type: int
+    default: 120
+    group: Administration
+    unit: seconds
+    validation:
+      min: 0
+      max: 10000
+    file: { path: server/admin/gamekeeper.cfg, format: cod, key: g_inactivity }
+
+  - key: kick_ban_time
+    label: Temporary ban duration
+    description: >-
+      Seconds a player kicked with a ban stays out, stored as `sv_kickBanTime`.
+      An ordinary kick is not affected; the engine's range ends at 3600 seconds,
+      which is one hour, and the shipped value is 300.
+    type: int
+    default: 300
+    group: Administration
+    unit: seconds
+    validation:
+      min: 0
+      max: 3600
+    file: { path: server/admin/gamekeeper.cfg, format: cod, key: sv_kickBanTime }
+
+  - key: flood_protect
+    label: Chat flood protection
+    description: >-
+      Throttles how fast a player may send commands and chat, stored as
+      `sv_floodProtect`. On is the shipped value and the one an open internet
+      server needs; turn it off only behind a password or a proxy that does the
+      throttling.
+    type: bool
+    default: true
+    group: Administration
+    file: { path: server/admin/gamekeeper.cfg, format: cod, key: sv_floodProtect }
+
+  # ---- Mods ----
+
+  - key: mod_name
+    label: Mod folder
+    description: >-
+      The mod the server loads, stored as `fs_game`: a folder under `mods/`,
+      written `mods/<folder>`, or empty for the unmodified game. The folder is
+      uploaded into the instance; the engine loads the scripts, fastfiles and
+      images inside it over the game's own. MW3's retail tools never shipped a
+      mod menu, which is why the value is typed rather than chosen.
+    type: string
+    default: ""
+    group: Mods
+    validation:
+      max_length: 96
+      pattern: '^(mods/[A-Za-z0-9_.\-]+)?$'
+    file: { path: server/admin/gamekeeper.cfg, format: cod, key: fs_game }
+
+# No health probe and no query block. The module's probe shapes are a TCP
+# connect, an A2S request, an HTTP fetch and a log line; the game's four sockets
+# are UDP, and no run of this server was available to capture the line it prints
+# once it accepts players or to prove what it answers on the query port. A
+# declared probe would either fail every start or pass on a socket that is open
+# before the server can accept anyone, so readiness is the supervisor's delay.
+
+# MW3's retail dedicated server has no Workshop and no loader: a mod is a folder
+# the engine loads by name, chosen by a dvar, so there is no ordered activation
+# list to edit. The module still offers the Mods view as the place an operator
+# uploads one, with no store behind it.
+mods:
+  loader: none
+  sources:
+    - provider: manual

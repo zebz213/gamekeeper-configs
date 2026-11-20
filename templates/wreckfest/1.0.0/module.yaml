@@ -1,0 +1,479 @@
+schema: 1
+id: wreckfest
+name: "Wreckfest"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/228380/Wreckfest/
+description: >-
+  Wreckfest's dedicated server (free Steam Tool 361580 beside game 228380). The
+  only server build is the game's own 64-bit Windows Wreckfest_x64.exe, so the
+  panel runs it natively on Windows and under Wine on Linux with the X display
+  the server opens even when it is told to be a server. The launch line names the
+  settings file and the save directory and passes the three sockets as
+  -server_set overrides; everything else an operator tunes is a flat key=value
+  line in server_config.cfg, which the panel edits in place and the game reads at
+  every start. Three UDP sockets are declared. Workshop mods are directories under
+  mods/, enabled through the comma-separated mods key.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 361580's content depot 361581 carries an x86_64 Windows PE server and no
+    other platform, and the borrowed Steam library depots are x86_64 too. There
+    is no arm64 server build, no arm64 Windows host in the estate, and an arm64
+    Linux host would need Wine plus an x86_64 emulation layer such as box64 under
+    a build that was never tested that way. No arm64 platform is claimed.
+
+# App 361580 is "Wreckfest Dedicated Server", type Tool, parent game 228380,
+# freetodownload 1, so an anonymous SteamCMD login installs it; the paid game
+# app is not installed. api.steamcmd.net/v1/info/361580 read 2026-11-19: content
+# depot 361581 is 5,963,184,616 bytes and the borrowed Windows library depot
+# 1004 is 67,863,136, so a Windows install measures 6,031,047,752 bytes and a
+# host needs about 9 GB free by the 1.5x rule.
+steam:
+  app_id: 361580
+  install_dir: .
+install:
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+runtimes:
+  - kind: wine
+    display: xvfb
+    platforms: [linux-amd64]
+
+runtime:
+  executable: Wreckfest_x64.exe
+  windows_executable: Wreckfest_x64.exe
+  working_dir: .
+  env:
+    # Steamworks registers the server as the game, not as the Tool; the Tool
+    # exists to carry the depot.
+    SteamAppId: "228380"
+  args:
+    # -s is the engine's own "set" switch: it takes the settings-file name as
+    # `server_config=<file>` and the save root as `--save-dir`. Both are absolute
+    # against the instance because the game resolves a relative save root against
+    # the user profile otherwise.
+    - "-s"
+    - "server_config=server_config.cfg"
+    - "--save-dir={{ .install_dir }}/saved"
+    # The three sockets, from the panel's allocation. The file does not carry
+    # them, so these four tokens are the only place the numbers reach the game.
+    - "-server_set"
+    - "game_port={{ .game_port }}"
+    - "steam_port={{ .steam_port }}"
+    - "query_port={{ .query_port }}"
+  stop:
+    # A console process takes the panel's stop as a console close; under Wine the
+    # signal reaches the wine process and the panel then runs `wineserver -k` for
+    # the instance prefix. The game autosaves between events, so a stop is not a
+    # save.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The game socket is UDP. The Steam socket carries both UDP and TCP traffic;
+  # a port declaration names one protocol, so the allocator reserves the UDP
+  # number and the game opens TCP on it as well. The query socket is UDP.
+  - { key: game, label: Game, default: 33540, protocol: udp }
+  - { key: steam, label: Steam (UDP and TCP), default: 27015, protocol: udp }
+  - { key: query, label: Steam query, default: 27016, protocol: udp }
+
+# The engine writes its log to standard output and to log.txt in the install
+# root. This line is what it prints once the lobby exists and the master server
+# has accepted the session.
+health:
+  type: none
+  log_pattern: 'Server connected\.'
+  ready_timeout: 5m
+
+console:
+  # The server has no console transport (the community template reads its log
+  # file for events and sends nothing to standard input), so the panel's console
+  # shows lifecycle lines only.
+  mode: none
+
+backup:
+  # The save directory holds the event results and the lobby's state; the
+  # settings file is the operator's, and mods are rebuilt from the Workshop.
+  include:
+    - saved
+    - server_config.cfg
+  exclude:
+    - log.txt
+
+mods:
+  # No loader: the game mounts each directory under mods/ itself. The activation
+  # list is the comma-separated mods key of server_config.cfg, and the item id is
+  # the directory name the Workshop download lands in.
+  loader: none
+  sources:
+    - { provider: workshop }
+  activation:
+    mode: list
+    file: server_config.cfg
+    format: properties
+    key: mods
+    entry: workshop
+    separator: ","
+
+workshop:
+  # The client app: the Workshop items belong to the game, not to the server
+  # Tool.
+  enabled: true
+  app_id: 228380
+  mod_dir: mods
+  collections: false
+
+variable_groups:
+  - name: Server
+  - name: Session
+  - name: Rules
+  - name: Administration
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server browser shows, written to server_name. The game caps
+      it at 63 characters.
+    type: string
+    required: true
+    default: "Wreckfest Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 63
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: server_config.cfg
+      format: properties
+      key: server_name
+  - key: password
+    label: Join password
+    description: >-
+      The password a player needs to join, written to password. Empty leaves the
+      server open. The game caps it at 31 characters; the panel stores it in the
+      file on the host and redacts it from previews and logs.
+    type: password
+    group: Server
+    validation:
+      max_length: 31
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: server_config.cfg
+      format: properties
+      key: password
+  - key: welcome_message
+    label: Welcome message
+    description: >-
+      The message a player sees on joining, written to welcome_message. The game
+      caps it at 254 characters.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 254
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: server_config.cfg
+      format: properties
+      key: welcome_message
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many drivers may be in the lobby at once, written to max_players. The
+      game's own ceiling is 24.
+    type: int
+    default: 24
+    group: Server
+    validation:
+      min: 1
+      max: 24
+    file:
+      path: server_config.cfg
+      format: properties
+      key: max_players
+  - key: exclude_from_quickplay
+    label: Exclude from Quick Match
+    description: >-
+      Keep players entering through Quick Match out of this server, written to
+      exclude_from_quickplay as 1 or 0. The file stores a number, not a word,
+      which is why this is a choice of two values rather than a switch.
+    type: select
+    default: "0"
+    options: ["0", "1"]
+    group: Server
+    file:
+      path: server_config.cfg
+      format: properties
+      key: exclude_from_quickplay
+
+  # ---------------------------------------------------------------------------
+  # Session
+  # ---------------------------------------------------------------------------
+  - key: track
+    label: Track
+    description: >-
+      The track the first event runs on, written to track. The name is the
+      game's own level id (speedway2_demolition_arena is the shipped default);
+      the server's `tracks` console command lists the ones an install carries,
+      and a mod adds its own.
+    type: string
+    default: "speedway2_demolition_arena"
+    group: Session
+    validation:
+      min_length: 1
+      max_length: 120
+      pattern: '^[^\s\x00\r\n]+$'
+    file:
+      path: server_config.cfg
+      format: properties
+      key: track
+  - key: gamemode
+    label: Game mode
+    description: >-
+      What the event is, written to gamemode: a race, a derby, a team event or an
+      elimination race. The value is a word pair where the file uses one; a
+      single-word mode stays one word.
+    type: select
+    default: "derby deathmatch"
+    options:
+      - racing
+      - derby
+      - "derby deathmatch"
+      - "team derby"
+      - "team race"
+      - "elimination race"
+    group: Session
+    file:
+      path: server_config.cfg
+      format: properties
+      key: gamemode
+  - key: laps
+    label: Laps
+    description: >-
+      How many laps a race runs, written to laps. The game's default is 3.
+    type: int
+    default: 3
+    group: Session
+    validation:
+      min: 1
+      max: 60
+    file:
+      path: server_config.cfg
+      format: properties
+      key: laps
+  - key: time_limit
+    label: Deathmatch time limit
+    description: >-
+      How many minutes a deathmatch event runs, written to time_limit. Zero
+      leaves the event without a clock, which only makes sense with a lap or
+      elimination rule that ends it.
+    type: int
+    default: 5
+    group: Session
+    validation:
+      min: 0
+      max: 60
+    file:
+      path: server_config.cfg
+      format: properties
+      key: time_limit
+  - key: vehicle_damage
+    label: Vehicle damage
+    description: >-
+      How much damage a car takes, written to vehicle_damage.
+    type: select
+    default: normal
+    options: [normal, intense, realistic, extreme]
+    group: Session
+    file:
+      path: server_config.cfg
+      format: properties
+      key: vehicle_damage
+  - key: weather
+    label: Weather
+    description: >-
+      The weather the event runs in, written to weather. Empty lets the server
+      choose; the server's `weathers` console command lists the names an install
+      knows.
+    type: string
+    default: ""
+    group: Session
+    validation:
+      max_length: 60
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: server_config.cfg
+      format: properties
+      key: weather
+  - key: session_mode
+    label: Points scheme
+    description: >-
+      How points are counted across the events of a session, written to
+      session_mode. normal counts a single event and no cup; the other names are
+      the game's own scoring schemes, from a simple linear scale to the historic
+      Formula 1 tables.
+    type: select
+    default: normal
+    options:
+      - normal
+      - qualify-sprint
+      - qualify-lap
+      - 30p-aggr
+      - 25p-aggr
+      - 25p-mod
+      - 24p-lin
+      - 16p-lin
+      - 10p-double
+      - 10p-lin
+      - 35p-folk
+      - f1-1991
+      - f1-2003
+      - f1-2010
+      - player_count_1
+    group: Session
+    file:
+      path: server_config.cfg
+      format: properties
+      key: session_mode
+  - key: grid_order
+    label: Grid order
+    description: >-
+      How the starting grid is sorted, written to grid_order: random,
+      performance points fastest-first or fastest-last, a qualifying session, or
+      cup points highest-first or highest-last.
+    type: select
+    default: perf_normal
+    options: [random, perf_normal, perf_reverse, qualifying, cup_normal, cup_reverse]
+    group: Session
+    file:
+      path: server_config.cfg
+      format: properties
+      key: grid_order
+  - key: lobby_countdown
+    label: Countdown
+    description: >-
+      How long the lobby waits before starting an event, written to
+      lobby_countdown in seconds. The game accepts 30 to 127.
+    type: int
+    default: 30
+    group: Session
+    validation:
+      min: 30
+      max: 127
+    file:
+      path: server_config.cfg
+      format: properties
+      key: lobby_countdown
+  - key: bots
+    label: AI opponents
+    description: >-
+      How many AI cars fill the grid, written to bots. The game's ceiling is the
+      player limit.
+    type: int
+    default: 0
+    group: Session
+    validation:
+      min: 0
+      max: 24
+    file:
+      path: server_config.cfg
+      format: properties
+      key: bots
+  - key: ai_difficulty
+    label: AI difficulty
+    description: >-
+      How hard the AI opponents drive, written to ai_difficulty.
+    type: select
+    default: amateur
+    options: [novice, amateur, expert]
+    group: Session
+    file:
+      path: server_config.cfg
+      format: properties
+      key: ai_difficulty
+  - key: frequency
+    label: Update frequency
+    description: >-
+      How often the server updates clients, written to frequency. Low saves
+      bandwidth and costs the client CPU for prediction; high does the reverse.
+    type: select
+    default: high
+    options: [low, high]
+    group: Session
+    file:
+      path: server_config.cfg
+      format: properties
+      key: frequency
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: enable_track_vote
+    label: Player voting
+    description: >-
+      Whether players vote for the next event after one ends, written to
+      enable_track_vote as 1 or 0. Voting needs an event rotation in the file,
+      which the mods-style list is not: rotation is left to the file manager.
+    type: select
+    default: "1"
+    options: ["0", "1"]
+    group: Rules
+    file:
+      path: server_config.cfg
+      format: properties
+      key: enable_track_vote
+  - key: disable_idle_kick
+    label: Keep idle players
+    description: >-
+      Do not kick players who idle while an event is in progress, written to
+      disable_idle_kick as 1 or 0.
+    type: select
+    default: "0"
+    options: ["0", "1"]
+    group: Rules
+    file:
+      path: server_config.cfg
+      format: properties
+      key: disable_idle_kick
+
+  # ---------------------------------------------------------------------------
+  # Administration
+  # ---------------------------------------------------------------------------
+  - key: admin_steam_ids
+    label: Admins
+    description: >-
+      Comma-separated Steam64 ids that join with admin rights, written to
+      admin_steam_ids. The list is not ordered and the panel does not validate
+      the ids: the game reads each number literally.
+    type: string
+    default: ""
+    group: Administration
+    validation:
+      max_length: 400
+      pattern: '^[0-9,\s]*$'
+    file:
+      path: server_config.cfg
+      format: properties
+      key: admin_steam_ids
+  - key: op_steam_ids
+    label: Moderators
+    description: >-
+      Comma-separated Steam64 ids that join with moderator rights, written to
+      op_steam_ids.
+    type: string
+    default: ""
+    group: Administration
+    validation:
+      max_length: 400
+      pattern: '^[0-9,\s]*$'
+    file:
+      path: server_config.cfg
+      format: properties
+      key: op_steam_ids

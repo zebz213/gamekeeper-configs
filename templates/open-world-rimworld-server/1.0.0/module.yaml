@@ -1,0 +1,248 @@
+schema: 1
+id: open-world-rimworld-server
+name: "Open World - RimWorld Server"
+version: 1.0.0
+homepage: https://github.com/D12-Dev/OpenWorld
+description: >-
+  Open World is a multiplayer mod for RimWorld, and its dedicated server is a
+  small .NET Core 3.1 program published on the mod's GitHub releases - not a
+  Steam app, and the game's own files are not needed: the server reads and
+  sends its own world and settlement packets and links no RimWorld assembly.
+  The release zip is a framework-dependent apphost plus OpenWorldServer.dll and
+  Newtonsoft.Json. The panel provisions the pinned .NET 8 runtime and rolls the
+  app's 3.1 line forward onto it, so the server starts on a supported host
+  instead of a package nobody patches. Settings are the JSON members of
+  server/Data/Config.json; the panel edits the ones it exposes and leaves every
+  other member, and every other file under Data/, to the file manager. The
+  server is a console program: readiness is its "Server Launched" line and
+  SIGTERM stops it.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The release also publishes linux-arm and linux-arm64 zips, but the panel's
+    pinned .NET builds cover linux-amd64 and windows-amd64 only. No arm64 host
+    rendered or ran one, so the module claims none.
+
+# Read from the GitHub release API for D12-Dev/OpenWorld on 2026-11-19: v1.0.4
+# (2023-05-05) publishes linux-arm.zip, linux-arm64.zip, linux-x64.zip and
+# win-x64.zip. linux-x64.zip is 329,666 bytes and win-x64.zip 364,829; both were
+# downloaded and hashed here. Their runtimeconfig.json asks for
+# Microsoft.NETCore.App 3.1.0 (tfm netcoreapp3.1), a line the panel no longer
+# pins, and the archives store every member with DOS attributes only, so the
+# apphost extracts without an execute bit. The module names the .dll, which
+# makes the panel run it with the .NET host it provisioned.
+install:
+  - type: download
+    platforms: [linux-amd64]
+    url: "https://github.com/D12-Dev/OpenWorld/releases/download/v1.0.4/linux-x64.zip"
+    path: .dist/openworld-linux.zip
+    sha256: "dba0571b82ea2df2762d1b7640d58ee64be1290d0b22248d606c729ac1347d22"
+  - type: download
+    platforms: [windows-amd64]
+    url: "https://github.com/D12-Dev/OpenWorld/releases/download/v1.0.4/win-x64.zip"
+    path: .dist/openworld-windows.zip
+    sha256: "8283f296213521a3ecaa114d1997f4774daf63e2d5c37c18c11f11d6011363db"
+  # Both archives wrap their files in one directory named for the build
+  # (linux-x64/ or win-x64/), so strip it and land the tree at server/.
+  - type: extract
+    platforms: [linux-amd64]
+    archive: .dist/openworld-linux.zip
+    path: server
+    strip_components: 1
+  - type: extract
+    platforms: [windows-amd64]
+    archive: .dist/openworld-windows.zip
+    path: server
+    strip_components: 1
+  # The server writes Data/Config.json, Data/Deep Config.json, Data/Values.json
+  # and Data/Difficulty.json beside itself; creating the directory gives the
+  # settings binding a place to write before the first start.
+  - { type: mkdir, path: server/Data }
+
+update:
+  - type: download
+    platforms: [linux-amd64]
+    url: "https://github.com/D12-Dev/OpenWorld/releases/download/v1.0.4/linux-x64.zip"
+    path: .dist/openworld-linux.zip
+    sha256: "dba0571b82ea2df2762d1b7640d58ee64be1290d0b22248d606c729ac1347d22"
+  - type: download
+    platforms: [windows-amd64]
+    url: "https://github.com/D12-Dev/OpenWorld/releases/download/v1.0.4/win-x64.zip"
+    path: .dist/openworld-windows.zip
+    sha256: "8283f296213521a3ecaa114d1997f4774daf63e2d5c37c18c11f11d6011363db"
+  - type: extract
+    platforms: [linux-amd64]
+    archive: .dist/openworld-linux.zip
+    path: server
+    strip_components: 1
+  - type: extract
+    platforms: [windows-amd64]
+    archive: .dist/openworld-windows.zip
+    path: server
+    strip_components: 1
+
+# Open World 1.0.4 is netcoreapp3.1. .NET Core 3.1 is out of support, so the
+# panel provisions the pinned 8 line and adds DOTNET_ROLL_FORWARD=Major;
+# measured on 2026-11-19, the server starts on 8.0.34, prints its "Server
+# Launched" line and listens on its port.
+runtimes:
+  - kind: dotnet
+    versions: [3]
+
+runtime:
+  # The .dll, not the apphost: a fetched zip keeps only what its own entry
+  # metadata carries, and this archive carries DOS attributes only, so an
+  # extracted apphost is not executable (measured: fork/exec ... permission
+  # denied). A .dll makes the panel prepend the .NET host it provisioned.
+  executable: OpenWorldServer.dll
+  windows_executable: OpenWorldServer.dll
+  working_dir: server
+  stop:
+    # Measured on Linux: SIGTERM stopped the server and the process exited 143.
+    signal: SIGTERM
+    timeout: 60s
+  ready_delay: 5s
+
+ports:
+  # The vendor's port list has one TCP socket, 25555, which is also the value
+  # its shipped Config.json carries.
+  - { key: game, label: Game traffic, default: 25555, protocol: tcp }
+
+variable_groups:
+  - name: Server
+  - name: Network
+  - name: World
+  - name: Moderation
+  - name: Debugging
+
+variables:
+  # ---- server/Data/Config.json ----
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once. The shipped file writes 10 and
+      the vendor's own settings page treats that as the default.
+    type: int
+    default: 10
+    group: Server
+    validation: { min: 1 }
+    file: { path: server/Data/Config.json, format: json, key: MaxPlayers }
+  - key: player_version
+    label: Player version
+    description: >-
+      The Open World mod version players must run to join. It is the version the
+      multiplayer protocol expects, taken from the mod's releases; a client on
+      another version is refused.
+    type: string
+    required: true
+    default: "1.3"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 16
+      pattern: '^[0-9][0-9A-Za-z.\-]*$'
+    file: { path: server/Data/Config.json, format: json, key: PlayerVersion }
+
+  - key: server_port
+    label: Server port (TCP)
+    description: >-
+      The TCP port the server binds. The panel allocates it and writes it into
+      Config.json on create and on every start, so the number the firewall
+      lists, the number the conflict check reserved and the number the server
+      binds are one number. Read-only in the form.
+    type: int
+    port: game
+    group: Network
+    file: { path: server/Data/Config.json, format: json, key: ServerPort }
+  - key: listen_address
+    label: Listen address
+    description: >-
+      The interface the server binds. 0.0.0.0 is every interface and is what a
+      panel-managed host wants; set a single address only on a machine with
+      several.
+    type: string
+    default: 0.0.0.0
+    group: Network
+    validation:
+      max_length: 253
+      pattern: '^[0-9A-Za-z][0-9A-Za-z.:\-]*$'
+    file: { path: server/Data/Config.json, format: json, key: LocalAddress }
+  - key: server_password
+    label: Server password
+    description: >-
+      The password players type to join. Empty leaves the server open. The panel
+      stores it encrypted and redacts it from previews and responses; the server
+      reads it from the file in the clear.
+    type: password
+    group: Network
+    file: { path: server/Data/Config.json, format: json, key: ServerPassword }
+
+  - key: use_whitelist
+    label: Whitelist only
+    description: >-
+      Only lets the usernames listed in Data/Whitelist.json join. The list
+      itself is a file the module does not write, so an empty list with this on
+      keeps everyone out.
+    type: bool
+    default: false
+    group: Moderation
+    file: { path: server/Data/Config.json, format: json, key: UseWhitelist }
+  - key: enforce_mods
+    label: Enforce mods
+    description: >-
+      Forces players to run the mods whose assemblies sit in the server's
+      enforced-mods directory, instead of letting them join with any mod list.
+    type: bool
+    default: false
+    group: Moderation
+    file: { path: server/Data/Config.json, format: json, key: EnforceMods }
+  - key: use_mod_blacklist
+    label: Use the mod blacklist
+    description: >-
+      Refuses the mods whose assemblies sit in the server's blacklisted-mods
+      directory. The vendor's note is that this is the usual companion to
+      leaving enforce mods off.
+    type: bool
+    default: false
+    group: Moderation
+    file: { path: server/Data/Config.json, format: json, key: UseModBlacklist }
+  - key: allow_custom_scenarios
+    label: Allow custom scenarios
+    description: >-
+      Lets players create their own scenario when they start a save on the
+      server, instead of choosing one the world already carries.
+    type: bool
+    default: false
+    group: World
+    file: { path: server/Data/Config.json, format: json, key: AllowCustomScenarios }
+
+  - key: dev_console
+    label: Extra console logging
+    description: >-
+      Prints the server's developer logging to the console. Useful while
+      diagnosing a mod or a join failure; noisy for a server that is running
+      normally.
+    type: bool
+    default: false
+    group: Debugging
+    file: { path: server/Data/Config.json, format: json, key: DevConsole }
+
+console:
+  # The server is a console program: the vendor stops it with the command
+  # shutdown on stdin.
+  mode: stdin
+
+health:
+  # Measured readiness line: "[23:32:35] | Server Launched". The timestamp
+  # prefixes it, so the pattern is not anchored.
+  type: none
+  log_pattern: '\| Server Launched'
+  ready_timeout: 5m
+
+backup:
+  # The world, its settings and the server's own backups live under Data.
+  # Config.json, Deep Config.json, Values.json and Difficulty.json are the
+  # settings files a restore should keep.
+  include:
+    - server/Data

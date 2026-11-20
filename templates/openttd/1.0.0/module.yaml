@@ -1,0 +1,405 @@
+schema: 1
+id: openttd
+name: OpenTTD
+version: 1.0.0
+homepage: https://www.openttd.org/
+description: >-
+  OpenTTD's dedicated server, published by the project itself rather than
+  through Steam: 15.0 ships as a versioned Linux tarball and a Windows zip, and
+  neither carries the base graphics set the game refuses to start without, so
+  the install fetches OpenGFX from the same CDN and unpacks it beside the
+  binary. The server reads three configuration files — openttd.cfg for the game
+  and network rules, private.cfg for the server name, and secrets.cfg for the
+  passwords — and the module binds keys in all three. The game starts a random
+  map on its own and announces "Map generated, starting game" when it is ready
+  to accept players.
+platforms: [linux-amd64, windows-amd64]
+
+# No arm64 claim. The release publishes its Linux build for x86-64 only
+# (openttd-15.0-linux-generic-amd64.tar.xz); its arm64 archives are Windows-only
+# and there is no Linux arm64 build, and no card has tried the x86-64 server
+# under emulation.
+arm64:
+  status: unsupported
+  notes: >-
+    OpenTTD 15.0 publishes openttd-15.0-linux-generic-amd64.tar.xz and no
+    aarch64 Linux archive; the arm64 archives in the release are Windows
+    builds. An arm64 host would have to emulate the whole x86-64 server, which
+    this module does not claim.
+
+# The release is pinned. All three archives were fetched once on 2026-11-18 and
+# hashed here, because the CDN publishes no digest of its own:
+#   openttd-15.0-linux-generic-amd64.tar.xz    23,042,872 bytes
+#   openttd-15.0-windows-win64.zip             11,251,339 bytes
+#   opengfx-8.0-all.zip                         3,583,152 bytes
+# A Linux install measures 96,044,922 bytes in 192 files unpacked: 85,218,728
+# for the game tree plus the 5,383,650-byte OpenGFX tree and the 5,396,480-byte
+# tar it arrived in, which a module has no step to delete. With the two
+# downloads kept in .dist/ the instance holds 122,670,946 bytes, the figure the
+# catalogue row carries.
+#
+# OpenGFX is not optional. Measured on 15.0: started without it the server
+# prints "Error: Failed to find a graphics set. Please acquire a graphics set
+# for OpenTTD." and exits, even with -D. The published .zip holds a single .tar
+# (opengfx-8.0.tar), so the install unpacks twice: the zip into .dist/opengfx,
+# then that tar into server/baseset.
+#
+# Measured: the game resolves its data directory against the executable, not
+# the working directory — with the binary at server/openttd, the working
+# directory at the instance root and baseset/ beside the binary, it started and
+# bound its port. Nothing here needs a working_dir.
+install:
+  - type: download
+    url: "https://cdn.openttd.org/openttd-releases/15.0/openttd-15.0-linux-generic-amd64.tar.xz"
+    path: .dist/openttd-15.0-linux-generic-amd64.tar.xz
+    sha256: 3bf0960a3cd1171d13b0ebee6bbf512b7e032c9744628819b49e34490e476905
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/openttd-15.0-linux-generic-amd64.tar.xz
+    path: server
+    strip_components: 1
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://cdn.openttd.org/openttd-releases/15.0/openttd-15.0-windows-win64.zip"
+    path: .dist/openttd-15.0-windows-win64.zip
+    sha256: 6cbefb3b427c1f906dc4020b7f4bdae7797f46367c81fdbca8203c7ce49c2bd5
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/openttd-15.0-windows-win64.zip
+    path: server
+    strip_components: 1
+    platforms: [windows-amd64]
+  # OpenGFX for both platforms. The zip holds one tar and the tar holds the grf
+  # files under opengfx-8.0/, so both extracts are needed and both are ordinary
+  # extract steps.
+  - type: download
+    url: "https://cdn.openttd.org/opengfx-releases/8.0/opengfx-8.0-all.zip"
+    path: .dist/opengfx-8.0-all.zip
+    sha256: 43a0c1dabf39cb865394f3a6cc36d4da5c10ecfaaf55652043104806810903be
+  - type: extract
+    archive: .dist/opengfx-8.0-all.zip
+    path: .dist/opengfx
+  - type: extract
+    archive: .dist/opengfx/opengfx-8.0.tar
+    path: server/baseset
+  # The configuration directory. Measured: with -c config/openttd.cfg the game
+  # treats config/ as its personal directory and writes save/, scenario/,
+  # newgrf/ and content_download/ there, so it has to exist before the first
+  # start writes a save into it.
+  - { type: mkdir, path: config }
+update:
+  # A pinned build: an update re-fetches the same archives and re-extracts them,
+  # leaving config/ (saves, scenarios, NewGRF, downloaded content) alone.
+  - type: download
+    url: "https://cdn.openttd.org/openttd-releases/15.0/openttd-15.0-linux-generic-amd64.tar.xz"
+    path: .dist/openttd-15.0-linux-generic-amd64.tar.xz
+    sha256: 3bf0960a3cd1171d13b0ebee6bbf512b7e032c9744628819b49e34490e476905
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/openttd-15.0-linux-generic-amd64.tar.xz
+    path: server
+    strip_components: 1
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://cdn.openttd.org/openttd-releases/15.0/openttd-15.0-windows-win64.zip"
+    path: .dist/openttd-15.0-windows-win64.zip
+    sha256: 6cbefb3b427c1f906dc4020b7f4bdae7797f46367c81fdbca8203c7ce49c2bd5
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/openttd-15.0-windows-win64.zip
+    path: server
+    strip_components: 1
+    platforms: [windows-amd64]
+  - type: download
+    url: "https://cdn.openttd.org/opengfx-releases/8.0/opengfx-8.0-all.zip"
+    path: .dist/opengfx-8.0-all.zip
+    sha256: 43a0c1dabf39cb865394f3a6cc36d4da5c10ecfaaf55652043104806810903be
+  - type: extract
+    archive: .dist/opengfx-8.0-all.zip
+    path: .dist/opengfx
+  - type: extract
+    archive: .dist/opengfx/opengfx-8.0.tar
+    path: server/baseset
+
+runtime:
+  executable: server/openttd
+  windows_executable: server/openttd.exe
+  args:
+    # -D with host:port starts the dedicated server and is the one authority for
+    # the game port: measured, -D :6563 bound 6563 on 0.0.0.0 and [::] even with
+    # server_port left at its 3979 default in openttd.cfg. The file's
+    # server_port is therefore not bound — a hand edit there is overridden by
+    # this argument, which is why the panel owns the number.
+    - -D
+    - ":{{ .game_port }}"
+    # -c also sets the personal directory: the game writes openttd.cfg (once it
+    # saves), private.cfg, secrets.cfg, save/, scenario/ and newgrf/ here.
+    # Measured: all three files the panel binds are read from this directory.
+    - -c
+    - config/openttd.cfg
+  stop:
+    # Measured: SIGTERM makes the dedicated server shut its network down
+    # ("Shutting down network") and exit; a running game is lost, which is the
+    # game's own behaviour rather than this module's.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # Measured: the dedicated server binds UDP on the -D port for IPv4 and IPv6.
+  # 3977 is the admin port from [network] server_admin_port, which the game
+  # opens when an admin client connects.
+  - { key: game, label: Game, default: 3979, protocol: udp }
+  - { key: admin, label: Admin, default: 3977, protocol: tcp }
+
+console:
+  # The dedicated server reads commands on standard input (help, setting, quit,
+  # say, rcon). Settings are files here, so the console stays out of the
+  # settings path; a terminal still captures the game's own output.
+  mode: none
+
+health:
+  # No probe: the server answers no status request a panel could read, and the
+  # console is not a query protocol. Readiness is the line the game prints once
+  # it has generated or loaded a map and started the game loop, measured about a
+  # second after start on 15.0.
+  type: none
+  log_pattern: 'Map generated, starting game'
+  ready_timeout: 5m
+
+backup:
+  # Everything an operator cannot re-download: the savegames, scenarios, NewGRF
+  # additions and the downloaded content cache. The game tree and OpenGFX come
+  # back with an install.
+  include: [config]
+  exclude: [config/screenshot]
+
+variable_groups:
+  - name: Server
+  - name: Network
+  - name: Map
+  - name: Economy
+  - name: Housekeeping
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server lists under in the game's server browser. The game keeps
+      it in private.cfg, out of openttd.cfg, and this binding writes it there.
+    type: string
+    required: true
+    default: OpenTTD server
+    group: Server
+    file: { path: config/private.cfg, format: ini, section: network, key: server_name }
+    validation:
+      min_length: 1
+      max_length: 255
+      pattern: '^[^\x00\r\n]+$'
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must enter to join. Empty leaves the server open. The
+      game reads passwords from secrets.cfg, which is where this writes.
+    type: password
+    group: Server
+    file: { path: config/secrets.cfg, format: ini, section: network, key: server_password }
+  - key: rcon_password
+    label: Remote console password
+    description: >-
+      Password for the game's remote console, which an admin client uses to run
+      server commands. Empty disables remote console login.
+    type: password
+    group: Server
+    file: { path: config/secrets.cfg, format: ini, section: network, key: rcon_password }
+
+  - key: max_clients
+    label: Player limit
+    description: How many clients may be connected at once, spectators included.
+    type: int
+    default: 25
+    group: Network
+    file: { path: config/openttd.cfg, format: ini, section: network, key: max_clients }
+    validation:
+      min: 2
+      max: 255
+  - key: max_companies
+    label: Company limit
+    description: How many companies may exist at once, one per player or AI.
+    type: int
+    default: 15
+    group: Network
+    file: { path: config/openttd.cfg, format: ini, section: network, key: max_companies }
+    validation:
+      min: 1
+      max: 15
+  - key: pause_on_join
+    label: Pause while a player joins
+    description: >-
+      Pause the game while a client is downloading the map, so the new player
+      does not fall behind. Off keeps the game running for everyone else.
+    type: bool
+    default: true
+    group: Network
+    file: { path: config/openttd.cfg, format: ini, section: network, key: pause_on_join }
+
+  - key: landscape
+    label: Landscape
+    description: >-
+      Climate of the generated world. Toyland has its own industries and
+      vehicles.
+    type: select
+    options: [temperate, arctic, tropic, toyland]
+    default: temperate
+    group: Map
+    file: { path: config/openttd.cfg, format: ini, section: game_creation, key: landscape }
+  - key: map_x
+    label: Map width
+    description: >-
+      Width in 64-tile blocks: 8 is the game's own default and a 512 by 512
+      world. The game accepts 6 to 12.
+    type: int
+    default: 8
+    group: Map
+    file: { path: config/openttd.cfg, format: ini, section: game_creation, key: map_x }
+    validation:
+      min: 6
+      max: 12
+  - key: map_y
+    label: Map height
+    description: >-
+      Height in 64-tile blocks. Keep it equal to the width for a square world.
+    type: int
+    default: 8
+    group: Map
+    file: { path: config/openttd.cfg, format: ini, section: game_creation, key: map_y }
+    validation:
+      min: 6
+      max: 12
+  - key: starting_year
+    label: Starting year
+    description: >-
+      Year the game starts in, which decides the vehicles available. The game's
+      own default is 1950.
+    type: int
+    default: 1950
+    group: Map
+    file: { path: config/openttd.cfg, format: ini, section: game_creation, key: starting_year }
+    validation:
+      min: 1920
+      max: 2090
+  - key: ending_year
+    label: Ending year
+    description: >-
+      Year the game scores the companies and stops. The game's own default is
+      2050.
+    type: int
+    default: 2050
+    group: Map
+    file: { path: config/openttd.cfg, format: ini, section: game_creation, key: ending_year }
+    validation:
+      min: 1920
+      max: 5000000
+
+  - key: number_towns
+    label: Town density
+    description: >-
+      How many towns the generator places, from 0 (very low) to 4 (high). The
+      game's own default is 2.
+    type: int
+    default: 2
+    group: Economy
+    file: { path: config/openttd.cfg, format: ini, section: difficulty, key: number_towns }
+    validation:
+      min: 0
+      max: 4
+  - key: industry_density
+    label: Industry density
+    description: >-
+      How many industries the generator places, 0 to 6. The game's own default
+      is 4, and 0 places none.
+    type: int
+    default: 4
+    group: Economy
+    file: { path: config/openttd.cfg, format: ini, section: difficulty, key: industry_density }
+    validation:
+      min: 0
+      max: 6
+  - key: terrain_type
+    label: Terrain roughness
+    description: >-
+      How hilly the generated land is, 0 (very flat) to 5 (alpine). The game's
+      own default is 1.
+    type: int
+    default: 1
+    group: Economy
+    file: { path: config/openttd.cfg, format: ini, section: difficulty, key: terrain_type }
+    validation:
+      min: 0
+      max: 5
+  - key: disasters
+    label: Disasters
+    description: >-
+      Let the game trigger disasters such as floods and UFOs. Off is what most
+      public servers run.
+    type: bool
+    default: false
+    group: Economy
+    file: { path: config/openttd.cfg, format: ini, section: difficulty, key: disasters }
+
+  - key: min_active_clients
+    label: Minimum active clients
+    description: >-
+      Pause the game while fewer than this many clients are connected. Zero
+      never pauses on an empty server.
+    type: int
+    default: 0
+    group: Housekeeping
+    file: { path: config/openttd.cfg, format: ini, section: network, key: min_active_clients }
+    validation:
+      min: 0
+      max: 255
+  - key: restart_hours
+    label: Restart interval
+    description: >-
+      Restart the game every this many hours, generating a new map. Zero, the
+      game's own default, never restarts on its own.
+    type: int
+    default: 0
+    group: Housekeeping
+    file: { path: config/openttd.cfg, format: ini, section: network, key: restart_hours }
+    validation:
+      min: 0
+      max: 65535
+  - key: autoclean_companies
+    label: Remove idle companies
+    description: >-
+      Remove companies that have been inactive for the protection period. Off
+      keeps every company.
+    type: bool
+    default: false
+    group: Housekeeping
+    file: { path: config/openttd.cfg, format: ini, section: network, key: autoclean_companies }
+  - key: autoclean_protected
+    label: Protection period
+    description: >-
+      How long a company is protected from the idle sweep, in months. The game's
+      own default is 36.
+    type: int
+    default: 36
+    group: Housekeeping
+    file: { path: config/openttd.cfg, format: ini, section: network, key: autoclean_protected }
+    validation:
+      min: 0
+      max: 240
+  - key: autoclean_novehicles
+    label: Remove companies with no vehicles
+    description: >-
+      Remove companies that own no vehicle after this many months. Zero, the
+      game's own default, never removes them.
+    type: int
+    default: 0
+    group: Housekeeping
+    file: { path: config/openttd.cfg, format: ini, section: network, key: autoclean_novehicles }
+    validation:
+      min: 0
+      max: 240

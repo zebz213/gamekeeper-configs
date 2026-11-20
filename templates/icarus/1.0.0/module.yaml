@@ -1,0 +1,431 @@
+schema: 1
+id: icarus
+name: Icarus
+version: 1.0.0
+homepage: https://github.com/RocketWerkz/IcarusDedicatedServer/wiki
+description: >-
+  Icarus dedicated server, the Steam Tool app 2089300 for game app 1149460.
+  RocketWerkz ships a Windows-only Unreal Engine server and declares no Linux
+  depot, so this module deploys the Windows build on windows-amd64 and runs the
+  same program under Proton on linux-amd64. The server reads its whole settings
+  surface at start from one ini file, Icarus/Saved/Config/WindowsServer/
+  ServerSettings.ini: the join and admin passwords, the player cap, the lobby
+  rules, the idle timers, the autosave interval and the prospect it loads or
+  creates. The session name is the exception — current builds ignore the file's
+  SessionName key, so the name is the -SteamServerName launch flag. Icarus has
+  no Steam Workshop and no mod loader; community mods are Unreal .pak files the
+  server loads from Icarus/Content/Paks/mods, and every player must carry the
+  same files. Readiness is the server's A2S reply on the query port, or the
+  engine's own init line in the console, whichever arrives first.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam app 2089300 has one content depot (2089301) carrying an x86-64
+    Windows build and no Linux depot, so there is no native server for an arm64
+    host; Proton builds only for x86-64, and no arm64 Windows host was available
+    to try the Windows binary on. Nothing was attempted with box64 or with a
+    Proton build for another architecture, and the module claims no arm64 lane.
+
+# Read from api.steamcmd.net/v1/info/2089300 on 2026-11-18: type Tool ("Icarus
+# Dedicated Server"), parent game 1149460, section_type ownersonly — the Tool is
+# listed for owners of the game, not for anonymous download, so an install needs
+# Steam credentials for an account that owns Icarus. There is one content depot,
+# 2089301, and it is the Windows build: the app's launch entry is the PE program
+# IcarusServer.exe and every path in it is Win64, with no second depot for a
+# Linux one. Its public branch manifest (build 26613688) is 10,484,176,752 bytes,
+# the figure the catalogue row carries. That launch entry is a bootstrap at the
+# install root; it starts the shipping binary under Icarus/Binaries/Win64, which
+# is the program this module runs. Steam reports game app 1149460 as oslist
+# windows, osarch 64: the whole title is Windows-only, which is why the Linux
+# lane is Proton.
+steam:
+  app_id: 2089300
+  install_dir: .
+  # SteamCMD on a Linux host picks the host's own platform unless it is told
+  # otherwise, and this app has no Linux depot at all: without the override an
+  # install on the Proton host is empty. The same command installs the same files
+  # on Windows, where the depot platform is already windows.
+  force_platform: windows
+
+# Proton on Linux only: the Windows build runs natively on Windows, so the panel
+# adds no wrapper there. No build is pinned — nothing measured says this title
+# needs an older Proton than the newest one the panel carries.
+runtimes:
+  - kind: proton
+    platforms: [linux-amd64]
+
+runtime:
+  # The shipping binary, not the IcarusServer.exe bootstrap at the install root.
+  # The build resolves its project directory from the executable's own path, so
+  # Icarus/Saved/ lands beside Binaries/ inside the instance, and the process the
+  # supervisor signals is the one that holds the world.
+  executable: Icarus/Binaries/Win64/IcarusServer-Win64-Shipping.exe
+  windows_executable: Icarus/Binaries/Win64/IcarusServer-Win64-Shipping.exe
+  args:
+    # Both ports are the panel's allocation, passed on the launch line with the
+    # names the vendor's own config page documents. The numbers are not settings:
+    # the panel allocates them per instance and the launch line is the only
+    # carrier, so two deployments on one host can never collide.
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    # The name the server browser lists. It is a launch flag rather than a
+    # setting because the vendor documents SessionName in ServerSettings.ini as
+    # doing nothing on current builds. One argv entry, with the "=" form the
+    # vendor documents: the engine's parser stops a value at the first space, so
+    # the settings page refuses spaces in the name rather than truncating it
+    # silently.
+    - "-SteamServerName={{ .server_name }}"
+    # The log the support block points an operator at, relative to Saved/Logs/.
+    # The default name is the same; passing it keeps the path stable if the
+    # project name ever changes.
+    - "-log=Icarus.log"
+    # The engine writes to standard output only when asked, and the panel reads
+    # readiness and the support log from that stream under Proton, where a
+    # windowless process has no console of its own.
+    - "-stdout"
+    - "-FullStdOutLogOutput"
+    # An engine ini override, not a game option: it raises the Steam subsystem's
+    # async task timeout, which the Linux lane's reference launch line carries
+    # because the Steam handshake under Proton can take longer than the engine's
+    # default allows. It is one argument, brackets literal, and it sets the same
+    # key the Windows build reads.
+    - "-ini:Engine:[OnlineSubsystemSteam]:AsyncTaskTimeout=60"
+  env:
+    # The Tool's parent is the game, and its Steam integration registers as the
+    # game: the server browser listing and the joins key off the game's app id
+    # rather than the Tool's. It is set on both lanes so the Windows process and
+    # the Proton one register the same way.
+    SteamAppId: "1149460"
+  stop:
+    # A Wine measurement of this server reports SIGTERM and SIGINT ending it at
+    # once, with no shutdown code running and SaveGameOnExit not saving, so the
+    # grace period only bounds a process that ignores the signal. The timeout is
+    # short because nothing in the stop path is a save: the game's own autosave
+    # is what protects a prospect.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The game port and the Steam query port, both UDP, defaulted to the numbers
+  # the vendor's config page and every hosting reference use.
+  - { key: game, label: Game, default: 17777, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+
+queries:
+  # The server lists itself in the Steam server browser, so it answers A2S on the
+  # port given by -QueryPort. The reply feeds the player roster; the same probe
+  # is the readiness gate below.
+  - { type: a2s, port_key: query }
+
+console:
+  # The server has no command input: there is no stdin console and no RCON
+  # listener outside the game. Administrators type /AdminLogin and the prospect
+  # commands into the game's own chat, which is not a socket the panel can dial.
+  mode: none
+
+health:
+  # Either signal is enough. The A2S reply says the query socket is up; the
+  # engine's own init line says the process reached a running engine. Requiring
+  # both would make a slow first start look like a failure, and requiring only
+  # the line would depend on output a future build may keep in the file. A first
+  # start initialises the server and creates its directories, which hosting
+  # references measure in minutes, so the window is wide.
+  type: a2s
+  port_key: query
+  interval: 5s
+  timeout: 3s
+  ready_timeout: 15m
+  require: any
+  log_pattern: 'LogInit: Display: Game Engine Initialized\.$'
+
+backup:
+  # The depot comes back with a validate update. What an operator cannot get back
+  # is the prospects (the worlds, one folder per save, which is where the vendor
+  # loads a prospect from) and the settings directory the game and a hand edit
+  # both write. Logs and crash dumps are excluded because they are regenerated
+  # and can be large.
+  include:
+    - Icarus/Saved/PlayerData
+    - Icarus/Saved/Config/WindowsServer
+  exclude:
+    - Icarus/Saved/Logs
+    - Icarus/Saved/Crashes
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Prospect
+  - name: Lobby
+  - name: Saving and world
+
+variables:
+  # Everything except the session name is file-backed: the game owns
+  # ServerSettings.ini, reads it at start, and rewrites nothing in it but
+  # LastProspectName. A save from the page is a read-modify-write of the keys the
+  # operator changed; every other line, comment and unknown key survives.
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the Steam server browser lists, passed as -SteamServerName. Current
+      builds ignore the file's SessionName key, so this flag is the only place
+      the name is read from. Spaces are refused: the engine's command-line
+      parser ends the value at the first space, so "My Server" would list as
+      "My" rather than fail. Up to 64 characters, the vendor's documented limit.
+    type: string
+    required: true
+    default: "Icarus-Server"
+    group: Server
+    flag: -SteamServerName
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n\t "]+$'
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits at once, written to MaxPlayers. The game's own
+      range is 1 to 8; a server sized by a hosting plan still refuses a ninth
+      player.
+    type: int
+    default: 8
+    group: Server
+    validation: { min: 1, max: 8 }
+    file:
+      path: Icarus/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: /Script/Icarus.DedicatedServerSettings
+      key: MaxPlayers
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must enter before joining, written to JoinPassword. Empty
+      leaves the server open to anyone who finds it. The game stores it in the
+      settings file in clear text, where anyone with file access can read it; the
+      panel masks the field and owns the key, writing its stored value on every
+      save and start, so a hand edit to that line is corrected.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n\t "]*$'
+    file:
+      path: Icarus/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: /Script/Icarus.DedicatedServerSettings
+      key: JoinPassword
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password for /AdminLogin in the game's chat, written to AdminPassword. It
+      is required on purpose: with an empty value the server grants admin to
+      whoever runs /AdminLogin first. Password commands are typed in chat, so
+      spaces and double quotes are refused. Stored in the settings file in clear
+      text on the host.
+    type: password
+    required: true
+    group: Access
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^\x00\r\n\t "]+$'
+    file:
+      path: Icarus/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: /Script/Icarus.DedicatedServerSettings
+      key: AdminPassword
+
+  - key: resume_prospect
+    label: Resume the last prospect
+    description: >-
+      On, the server resumes the prospect named by LastProspectName when it
+      starts, which is the game's own default. Off, it starts in the lobby unless
+      Load prospect or Create prospect names something else.
+    type: bool
+    default: true
+    group: Prospect
+    file:
+      path: Icarus/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: /Script/Icarus.DedicatedServerSettings
+      key: ResumeProspect
+  - key: load_prospect
+    label: Load prospect
+    description: >-
+      Save name to load at start, written to LoadProspect. The server looks the
+      name up in Icarus/Saved/PlayerData/DedicatedServer/Prospects/, which is the
+      directory the backup keeps. Empty loads nothing.
+    type: string
+    default: ""
+    group: Prospect
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: Icarus/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: /Script/Icarus.DedicatedServerSettings
+      key: LoadProspect
+  - key: create_prospect
+    label: Create prospect
+    description: >-
+      Creates and launches a prospect at start, written to CreateProspect. The
+      value is the game's four-token form "Type Difficulty Hardcore Save": the
+      prospect's internal name, a difficulty from 1 to 4, true or false for
+      hardcore, and the save name (required for an outpost, optional otherwise).
+      Example: Tier1_Forest_Recon_0 3 false TestProspect01. Empty creates
+      nothing.
+    type: string
+    default: ""
+    group: Prospect
+    validation:
+      max_length: 128
+      pattern: '^$|(?i)^[^\s"\\]+ [1-4] (?:true|false)(?: [^\s"\\]+)?$'
+    file:
+      path: Icarus/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: /Script/Icarus.DedicatedServerSettings
+      key: CreateProspect
+
+  - key: shutdown_if_not_joined_for
+    label: Shut down if nobody joins for
+    description: >-
+      Seconds after start the server waits for a first player before it unloads
+      the prospect and returns to the lobby, written to ShutdownIfNotJoinedFor.
+      The game pauses while it waits. A negative value waits indefinitely, which
+      is what a panel-hosted server usually wants; 0 returns at once. The game's
+      default is 300.
+    type: int
+    default: 300
+    unit: seconds
+    group: Lobby
+    validation: { min: -1, max: 604800 }
+    file:
+      path: Icarus/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: /Script/Icarus.DedicatedServerSettings
+      key: ShutdownIfNotJoinedFor
+  - key: shutdown_if_empty_for
+    label: Shut down if empty for
+    description: >-
+      Seconds an empty server keeps the prospect loaded before it returns to the
+      lobby, written to ShutdownIfEmptyFor. The game pauses while it waits. A
+      negative value keeps the server running indefinitely; 0 returns at once.
+      The game's default is 300.
+    type: int
+    default: 300
+    unit: seconds
+    group: Lobby
+    validation: { min: -1, max: 604800 }
+    file:
+      path: Icarus/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: /Script/Icarus.DedicatedServerSettings
+      key: ShutdownIfEmptyFor
+  - key: allow_non_admins_to_launch_prospects
+    label: Anyone may launch a prospect
+    description: >-
+      On, any player in the lobby can create or load a prospect, written to
+      AllowNonAdminsToLaunchProspects. Off, only an admin who has run
+      /AdminLogin can. The game's default is on.
+    type: bool
+    default: true
+    group: Lobby
+    file:
+      path: Icarus/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: /Script/Icarus.DedicatedServerSettings
+      key: AllowNonAdminsToLaunchProspects
+  - key: allow_non_admins_to_delete_prospects
+    label: Anyone may delete a prospect
+    description: >-
+      On, any player in the lobby can delete prospects from the server, written
+      to AllowNonAdminsToDeleteProspects. Off, it needs an admin login, which is
+      the game's default and the safer setting.
+    type: bool
+    default: false
+    group: Lobby
+    file:
+      path: Icarus/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: /Script/Icarus.DedicatedServerSettings
+      key: AllowNonAdminsToDeleteProspects
+
+  - key: game_save_frequency
+    label: Autosave interval (minutes)
+    description: >-
+      Minutes between the server's own autosaves of the loaded prospect, written
+      to GameSaveFrequency as a decimal. The shipped file carries 10.0, and the
+      maintained container images read the value as minutes with a range of 1 to
+      1440; the module follows that reading and describes the unit in the label.
+      A shorter interval costs a stall per save, a longer one risks more progress
+      on a crash or a stop.
+    type: int
+    default: 10
+    group: Saving and world
+    validation: { min: 1, max: 1440 }
+    file:
+      path: Icarus/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: /Script/Icarus.DedicatedServerSettings
+      key: GameSaveFrequency
+  - key: save_game_on_exit
+    label: Save on exit
+    description: >-
+      The game's own option to write a save as it shuts down, written to
+      SaveGameOnExit. A Wine measurement of this server reports that a SIGTERM
+      stop ends the process without running it, so a stop still loses everything
+      since the last autosave; the autosave interval above is what protects a
+      prospect.
+    type: bool
+    default: true
+    group: Saving and world
+    file:
+      path: Icarus/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: /Script/Icarus.DedicatedServerSettings
+      key: SaveGameOnExit
+  - key: fiber_foliage_respawn
+    label: Fibre foliage regrows
+    description: >-
+      Harvested fibre foliage grows back over time, written to
+      FiberFoliageRespawn. The game's default is on; turning it off is the
+      performance lever hosting references name, at the cost of a world that
+      never renews that resource.
+    type: bool
+    default: true
+    group: Saving and world
+    file:
+      path: Icarus/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: /Script/Icarus.DedicatedServerSettings
+      key: FiberFoliageRespawn
+  - key: large_stones_respawn
+    label: Large stones regrow
+    description: >-
+      Mined large stones return over time, written to LargeStonesRespawn. The
+      game's default is on; off is the other half of the performance trade the
+      hosting references describe.
+    type: bool
+    default: true
+    group: Saving and world
+    file:
+      path: Icarus/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: /Script/Icarus.DedicatedServerSettings
+      key: LargeStonesRespawn
+
+# Icarus has no Steam Workshop and no official modding support: community mods
+# are Unreal .pak files (and their .ucas/.utoc companions) that the server loads
+# from Icarus/Content/Paks/mods at start, with no list to order and no loader to
+# install. The mod-shipping schema has no way to name that folder with a loader
+# of none, so this block declares the folder-order shape and the manual store
+# and leaves the folder itself to the file manager; docs/games/icarus.md records
+# the gap and what every player must also carry.
+mods:
+  loader: none
+  activation:
+    mode: folder
+  sources:
+    - provider: manual

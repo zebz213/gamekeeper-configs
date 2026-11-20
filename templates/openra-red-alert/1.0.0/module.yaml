@@ -1,0 +1,343 @@
+schema: 1
+id: openra-red-alert
+name: "OpenRA - Red Alert"
+version: 1.0.0
+homepage: https://www.openra.net/
+description: >-
+  OpenRA's dedicated server for Red Alert. OpenRA is a free, open-source
+  reimplementation of the engine that plays the original game's rules and
+  units: the Allied and Soviet armies of Red Alert (1996). It publishes no server tarball: the Linux install downloads
+  the Red Alert AppImage, unpacks it with its own --appimage-extract and runs the
+  engine binary inside the unpacked tree, and the Windows install unpacks the
+  portable zip. Server policy is the game's own settings file,
+  written in OpenRA's MiniYaml dialect — tab-indented, not YAML a general writer
+  can produce — so every setting this module exposes is passed on the launch
+  line as a Server.* override instead. The engine speaks no console protocol the
+  panel can drive and answers no query protocol.
+platforms: [linux-amd64, windows-amd64]
+
+# No arm64 claim: the release's asset list at release-20250330 carries
+# x86_64 AppImages, one x64/x86 portable zip and a .dmg - there is no arm64 or
+# aarch64 archive for any mod, and the .NET runtime inside the Linux build is
+# built for x86_64. Emulating the whole runtime is not a lane this module
+# claims, so arm64 is declared unsupported rather than left implicit.
+arm64:
+  status: unsupported
+  notes: >-
+    OpenRA publishes no arm64 build for any of its mods at release-20250330:
+    the Linux assets are x86_64 AppImages and the Windows assets are x64/x86
+    portable zips. The engine is .NET, so an arm64 host would have to emulate
+    an entire .NET runtime to run it - outside what this module claims.
+
+# OpenRA's releases are GitHub release tags, so the URL is versioned and
+# pinnable: release-20250330 is the tag https://www.openra.net/versions.json
+# named as `release` on 2026-11-18. Both digests below were measured on the
+# downloaded assets. A newer tag means a new module version: the install pins
+# one, it does not follow `versions.json`, because a download step cannot read
+# JSON.
+#
+# There is no Linux server-only archive. The AppImage is the only Linux build
+# OpenRA publishes, it needs FUSE to run directly, and --appimage-extract is
+# how the project itself says to use it without FUSE. The run step executes the
+# fetched file (mode 0755) in the instance root, which writes squashfs-root/.
+# The 44-55 MB AppImage stays in .dist/ after extraction: a module has no
+# delete step, so the instance keeps it and the catalogue size counts it.
+install:
+  - type: download
+    url: "https://github.com/OpenRA/OpenRA/releases/download/release-20250330/OpenRA-Red-Alert-x86_64.AppImage"
+    path: .dist/OpenRA-Red-Alert-x86_64.AppImage
+    sha256: 3cb71c7428188c8526dd8916993fc16fa17ba5f28a35968a8267f3db9f2186fe
+    mode: "0755"
+    platforms: [linux-amd64]
+  - type: run
+    path: .dist/OpenRA-Red-Alert-x86_64.AppImage
+    args: ["--appimage-extract"]
+    timeout: 5m
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/OpenRA/OpenRA/releases/download/release-20250330/OpenRA-release-20250330-x64-winportable.zip"
+    path: .dist/OpenRA-release-20250330-x64-winportable.zip
+    sha256: 880d46098dbdafaabf26a1c2411f23d60abe0a5c78f5b9eaf23c1e45ce6cb6fc
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/OpenRA-release-20250330-x64-winportable.zip
+    path: server
+    platforms: [windows-amd64]
+  # The one directory the game writes: settings.yaml once it saves, maps,
+  # replays, logs and the resource-center cache. Created here so the game never
+  # falls back to the service account's ~/.openra, and so a backup can name it.
+  - { type: mkdir, path: Support }
+
+# Same steps: the release is pinned, so an update re-fetches and re-unpacks the
+# same version. Re-extracting overwrites the engine and mods and leaves Support/
+# (worlds, maps, settings) alone.
+update:
+  - type: download
+    url: "https://github.com/OpenRA/OpenRA/releases/download/release-20250330/OpenRA-Red-Alert-x86_64.AppImage"
+    path: .dist/OpenRA-Red-Alert-x86_64.AppImage
+    sha256: 3cb71c7428188c8526dd8916993fc16fa17ba5f28a35968a8267f3db9f2186fe
+    mode: "0755"
+    platforms: [linux-amd64]
+  - type: run
+    path: .dist/OpenRA-Red-Alert-x86_64.AppImage
+    args: ["--appimage-extract"]
+    timeout: 5m
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/OpenRA/OpenRA/releases/download/release-20250330/OpenRA-release-20250330-x64-winportable.zip"
+    path: .dist/OpenRA-release-20250330-x64-winportable.zip
+    sha256: 880d46098dbdafaabf26a1c2411f23d60abe0a5c78f5b9eaf23c1e45ce6cb6fc
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/OpenRA-release-20250330-x64-winportable.zip
+    path: server
+    platforms: [windows-amd64]
+
+runtime:
+  # The unpacked AppImage keeps a FHS tree: usr/lib/openra/ holds OpenRA.Server
+  # and mods/ra, ra-content, common, common-content. The Windows portable zip has the same files at its
+  # root, without a wrapping directory.
+  executable: squashfs-root/usr/lib/openra/OpenRA.Server
+  windows_executable: server/OpenRA.Server.exe
+  # No working_dir: the engine finds its mods beside the binary and its support
+  # directory through Engine.SupportDir, which resolves against the instance
+  # root the panel starts the process in. Measured: with cwd outside the
+  # instance and only Server.ListenPort passed, the game wrote Logs/ and maps/
+  # into <engine dir>/Support when that directory existed and created no
+  # ~/.openra; with Engine.SupportDir=Support it wrote them into <cwd>/Support.
+  args:
+    # Required: which mod the dedicated server loads. Measured: the engine
+    # prints "Starting dedicated server for mod: ra" and loads only that
+    # mod's rules.
+    - Game.Mod=ra
+    # Every Server.* entry below is a settings override the engine applies
+    # after it reads settings.yaml, so the panel's values win over a hand edit
+    # and the file is never rewritten. Measured on release-20250330: a bad
+    # field or value aborts the start, and all of these were accepted.
+    - Server.ListenPort={{ .game_port }}
+    - Engine.SupportDir=Support
+    - Server.Name={{ .server_name }}
+    - Server.Password={{ .password }}
+    - Server.Map={{ .default_map }}
+    - Server.AdvertiseOnline={{ if .advertise }}True{{ else }}False{{ end }}
+    - Server.EnableSingleplayer={{ if .enable_singleplayer }}True{{ else }}False{{ end }}
+    - Server.RequireAuthentication={{ if .require_authentication }}True{{ else }}False{{ end }}
+    - Server.RecordReplays={{ if .record_replays }}True{{ else }}False{{ end }}
+    - Server.EnableLintChecks={{ if .enable_lint_checks }}True{{ else }}False{{ end }}
+    - Server.ShareAnonymizedIPs={{ if .share_anonymized_ips }}True{{ else }}False{{ end }}
+    - Server.EnableGeoIP={{ if .enable_geoip }}True{{ else }}False{{ end }}
+    - Server.EnableVoteKick={{ if .enable_vote_kick }}True{{ else }}False{{ end }}
+    - Server.VoteKickTimer={{ .vote_kick_timer }}
+    - Server.FloodLimitMessageCount={{ .flood_limit_message_count }}
+    - Server.FloodLimitInterval={{ .flood_limit_interval }}
+    - Server.FloodLimitCooldown={{ .flood_limit_cooldown }}
+    - Server.DiscoverNatDevices={{ if .discover_nat }}True{{ else }}False{{ end }}
+    - Server.NatPortMappingLifetime={{ .nat_mapping_lifetime }}
+  stop:
+    # Measured: SIGTERM ends the process immediately (no shutdown text, exit
+    # 143) and nothing is pending to save - a running match is lost either way,
+    # which is the engine's own behaviour, not this module's.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One UDP port for game traffic. Measured: the socket is opened on
+  # 0.0.0.0:<ListenPort> before the mod loads; the engine also reports it to
+  # the master server when advertising is on. There is no query port - the
+  # engine answers no A2S and serves no HTTP status.
+  - { key: game, label: Game, default: 1234, protocol: udp }
+
+console:
+  # The dedicated server reads no commands from stdin and speaks no RCON; its
+  # admin chat runs inside the game. A terminal would only capture output.
+  mode: none
+
+health:
+  # No probe exists, so readiness is the line the engine prints once the mod's
+  # rules are loaded and the listener is up: "Initial map: <hash>", measured
+  # two seconds after start. Advertising also prints "Master server
+  # communication established." eight seconds in, but only when advertise is on,
+  # so it cannot gate a private server.
+  type: none
+  log_pattern: 'Initial map:'
+  ready_timeout: 5m
+
+backup:
+  # Everything an operator cannot re-download: settings.yaml (written by the
+  # game on the first save), downloaded maps, replays and the resource-center
+  # cache. The engine and mods come back with an install.
+  include: [Support]
+  exclude: [Support/Logs]
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Moderation
+  - name: Network
+    risky: true
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server lists under in the game's server browser. Empty shows the
+      address instead.
+    type: string
+    required: true
+    default: OpenRA Red Alert server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 200
+      pattern: '^[^\x00\r\n]+$'
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must enter to join the server. Empty leaves it open.
+      Passed on the launch line, so it is visible on the host's own process
+      list.
+    type: password
+    group: Server
+  - key: default_map
+    label: Default map (hash)
+    description: >-
+      UID of the map the server starts on, as the in-game map chooser shows it.
+      Empty lets the server pick one from the maps it has, and the lobby host
+      changes it per game.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^([0-9a-f]{{8}})?$'
+  - key: advertise
+    label: Advertise online
+    description: >-
+      Report the server to OpenRA's master server so it appears in the in-game
+      server browser. Off keeps it joinable by address only.
+    type: bool
+    default: true
+    group: Server
+
+  - key: enable_singleplayer
+    label: Allow a one-player game
+    description: >-
+      Let a game start in the lobby with only one human player. Off, the lobby
+      waits for a second player or a bot.
+    type: bool
+    default: false
+    group: Gameplay
+  - key: record_replays
+    label: Record replays
+    description: >-
+      Save a replay of every game played to Support/replays. Replays are part
+      of the backup.
+    type: bool
+    default: false
+    group: Gameplay
+  - key: enable_lint_checks
+    label: Reject maps that fail lint
+    description: >-
+      Refuse a map that fails the engine's own map lint checks. Off accepts a
+      map whose actors or rules the engine would otherwise flag.
+    type: bool
+    default: true
+    group: Gameplay
+  - key: require_authentication
+    label: Require a profile
+    description: >-
+      Only admit players who are authenticated with the OpenRA forum profile
+      system. Off accepts anonymous clients.
+    type: bool
+    default: false
+    group: Gameplay
+
+  - key: enable_vote_kick
+    label: Allow vote kicks
+    description: Let players vote to kick another player.
+    type: bool
+    default: true
+    group: Moderation
+  - key: vote_kick_timer
+    label: Vote kick timeout
+    description: >-
+      How long a vote kick stays open before it fails. The engine's own default
+      is 30 seconds.
+    type: int
+    default: 30000
+    unit: milliseconds
+    group: Moderation
+    validation:
+      min: 5000
+      max: 600000
+  - key: flood_limit_message_count
+    label: Chat messages per window
+    description: >-
+      Messages a player may send inside the flood window before the server treats
+      it as flooding. The engine ships 5.
+    type: int
+    default: 5
+    group: Moderation
+    validation:
+      min: 1
+      max: 100
+  - key: flood_limit_interval
+    label: Flood window
+    description: >-
+      How long chat is counted for the flood limit. The engine ships 5000 ms.
+    type: int
+    default: 5000
+    unit: milliseconds
+    group: Moderation
+    validation:
+      min: 1000
+      max: 60000
+  - key: flood_limit_cooldown
+    label: Flood mute time
+    description: >-
+      How long a player detected as flooding cannot send chat. The engine ships
+      15000 ms.
+    type: int
+    default: 15000
+    unit: milliseconds
+    group: Moderation
+    validation:
+      min: 1000
+      max: 600000
+  - key: share_anonymized_ips
+    label: Share anonymised IPs
+    description: >-
+      Let clients see the anonymised address of other clients. Off hides it.
+    type: bool
+    default: true
+    group: Moderation
+  - key: enable_geoip
+    label: Show player countries
+    description: >-
+      Let clients see the country of other clients, resolved from the bundled
+      IP database.
+    type: bool
+    default: true
+    group: Moderation
+
+  - key: discover_nat
+    label: Search for a NAT device
+    description: >-
+      Ask UPnP and NAT-PMP devices on the network to forward the game port. Off
+      means an operator forwards it, which is what a host behind a firewall the
+      panel does not control needs.
+    type: bool
+    default: false
+    group: Network
+  - key: nat_mapping_lifetime
+    label: NAT mapping lifetime
+    description: >-
+      How long a mapping the engine created for the game port lasts. Only used
+      when the server searches for a NAT device.
+    type: int
+    default: 36000
+    unit: seconds
+    group: Network
+    validation:
+      min: 600
+      max: 86400

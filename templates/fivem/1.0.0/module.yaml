@@ -1,0 +1,363 @@
+schema: 1
+id: fivem
+name: FiveM
+version: 1.0.0
+homepage: https://fivem.net/
+description: >-
+  FiveM's FXServer, the multiplayer modification that turns a Grand Theft Auto V
+  installation into a roleplay or freeroam server. It is not on Steam: Cfx.re
+  publishes the server as a build artifact reached from a changelog API, so the
+  module pins the artifact URL of one build and exposes the build id as a
+  setting. A server will not start without a licence key registered to its own IP
+  at portal.cfx.re, which is the one thing an operator must obtain before the
+  first start. Content is resources — folders with an fxmanifest.lua under
+  server-data/resources — and the list that starts them is `ensure` lines in
+  server-data/server.cfg, a console script the panel edits key by key and never
+  rewrites; a panel-owned panel.cfg beside it ensures the seven vanilla start-up
+  resources so a fresh instance runs a gamemode.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Cfx.re publishes no arm64 server build: the Linux artifact is a musl-linked
+    x86-64 container tree (build_proot_linux) and the Windows one is an x86-64
+    PE. Nothing here was attempted under emulation, so this module claims no
+    arm64 host.
+
+# Not a Steam title and not a plain archive either: FXServer comes from
+# https://runtime.fivem.net/artifacts/fivem/{build_proot_linux,build_server_windows}/master/<build>-<commit>/
+# where the second path segment is a build number joined to the commit it was
+# cut from, and the changelog API at
+# https://changelogs-live.fivem.net/api/changelog/versions/{linux,win32}/server
+# names the recommended, optional, critical and latest builds of the day. There
+# is no versionless endpoint and no published digest, so the module pins one
+# build id in server_build and both platform URLs render from it. Measured
+# 2026-11-18 on the recommended build 38435 (commit 5c3065c2…): the Linux
+# archive is 70,965,968 bytes packed and 294,477,089 bytes in 877 files, the
+# Windows zip 67,135,665 packed and 197,857,518 in 513 files, and the vanilla
+# data repository 344,928 packed and 450,432 in 60 files.
+#
+# The Linux archive is a complete Alpine root, so it carries 673 symbolic links:
+# 459 point at absolute paths inside its own image (/bin/busybox for 304 command
+# names, /usr/share/ca-certificates for the CA store) and 27 relative ones climb
+# out of the archive. Those must never be created on a host, while the 214
+# relative links beside them are soname links the musl loader needs —
+# libstdc++.so.6 among them, without which FXServer will not load at all. That is
+# the inside-skip link policy: create what resolves inside, name the rest in the
+# report, refuse nothing. Measured: an extraction with all 673 links dropped dies
+# on "Error loading shared library libstdc++.so.6"; the same archive with the 459
+# absolute links removed and the 214 relative ones kept reaches the licence check.
+install:
+  - type: download
+    url: "https://runtime.fivem.net/artifacts/fivem/build_proot_linux/master/{{ .server_build }}/fx.tar.xz"
+    path: .dist/fx.tar.xz
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://runtime.fivem.net/artifacts/fivem/build_server_windows/master/{{ .server_build }}/server.zip"
+    path: .dist/server.zip
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/fx.tar.xz
+    path: server
+    links: inside-skip
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/server.zip
+    path: server
+    platforms: [windows-amd64]
+  # The server ships no content of its own: the artifact is the engine, and a
+  # server whose resources/ is empty starts with nothing to run. Cfx.re's own
+  # vanilla data set (cfx-server-data) is the base the documentation's example
+  # server.cfg ensures, so the install fetches it once into server-data/. A later
+  # update never re-extracts it: resources/ is the operator's content and an
+  # overwrite would replace a modified resource with the upstream copy.
+  - type: download
+    url: "https://codeload.github.com/citizenfx/cfx-server-data/tar.gz/refs/heads/master"
+    path: .dist/cfx-server-data.tar.gz
+  - type: extract
+    archive: .dist/cfx-server-data.tar.gz
+    path: server-data
+    strip_components: 1
+update:
+  # Binaries only. The archive replaces the files it carries and leaves the ones
+  # a newer build dropped in place - there is no delete step - so a build that
+  # removes a library needs server/ cleared from the file manager before the
+  # update rather than after it.
+  - type: download
+    url: "https://runtime.fivem.net/artifacts/fivem/build_proot_linux/master/{{ .server_build }}/fx.tar.xz"
+    path: .dist/fx.tar.xz
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://runtime.fivem.net/artifacts/fivem/build_server_windows/master/{{ .server_build }}/server.zip"
+    path: .dist/server.zip
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/fx.tar.xz
+    path: server
+    links: inside-skip
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/server.zip
+    path: server
+    platforms: [windows-amd64]
+
+runtime:
+  # Linux runs the wrapper the artifact ships. run.sh resolves its own directory
+  # with readlink -f and then execs the musl loader with --library-path over
+  # alpine/lib, alpine/usr/lib and alpine/usr/lib/v8 and the citizen directory
+  # set, which is the launch the Cfx.re Linux instructions give
+  # (`bash ~/FXServer/server/run.sh +exec server.cfg`). Invoking the wrapper
+  # rather than repeating its argv keeps those paths correct whatever the
+  # instance directory is called. It re-joins the arguments it receives with
+  # $*, unquoted, so a launch option containing a space would split in two -
+  # every option this module passes is a single token, and anything an operator
+  # adds by hand has to be one too.
+  executable: server/run.sh
+  windows_executable: server/FXServer.exe
+  # The server resolves `+exec server.cfg` and every resource path against its
+  # working directory, so the data directory is where it starts. Measured: from
+  # server-data it found 20 resources in the vanilla set.
+  working_dir: server-data
+  args:
+    # The endpoints carry the instance's allocation, and they are passed before
+    # server.cfg is executed so the panel's number is the one that binds. Both
+    # commands are console commands FXServer accepts on its own command line
+    # (measured: `+endpoint_add_tcp`, `+endpoint_add_udp` and `+netPort` are
+    # recognised, while `+onesync on` is not - a bare convar is only a command
+    # when the build registers one). netPort is the primary port the server
+    # reports to the listing, so it carries the same number; the HTTP API the
+    # server serves on that port (/info.json, /players.json) answers there too.
+    - "+endpoint_add_tcp"
+    - "0.0.0.0:{{ .game_port }}"
+    - "+endpoint_add_udp"
+    - "0.0.0.0:{{ .game_port }}"
+    - "+netPort"
+    - "{{ .game_port }}"
+    # FXServer hosts FiveM (gta5) and RedM (rdr3) from the same binary; naming
+    # the game keeps the choice in the module rather than in a default.
+    - "+set"
+    - "gamename"
+    - "gta5"
+    # onesync is set with `set`, not as a bare line: measured, `onesync on` is
+    # not a registered command ("No such command onesync") while
+    # `+set onesync on` is accepted.
+    - "+set"
+    - "onesync"
+    - "{{ .onesync }}"
+    # The panel's own file runs first: the endpoints it passes above are already
+    # bound, and the gamemode the panel ensures has started before the operator's
+    # file has a say - a `stop basic-gamemode` there still wins.
+    - "+exec"
+    - "panel.cfg"
+    # The operator's file comes last so nothing in it can move the port the panel
+    # opened. An endpoint line left in it still runs; when it names the same port
+    # the second bind fails in the console and the server keeps running on the one
+    # that succeeded.
+    - "+exec"
+    - "server.cfg"
+  stop:
+    # The console command `quit` is the graceful stop the game documents, and
+    # stdin carries it. SIGTERM is what the panel sends; it is handled by the
+    # bundled txAdmin manager (measured: "Got SIGTERM, shutting down...") but a
+    # booted game server could not be observed because the licence key gate
+    # below stands in front of it - see the page.
+    signal: SIGTERM
+    timeout: 60s
+
+# One number for game traffic in both directions: endpoint_add_tcp carries the
+# HTTP API and the client connection, endpoint_add_udp the game stream, and the
+# game's own documentation keeps them equal ("change the port only"). The
+# protocol named here is the one the panel probes and opens; the label says the
+# other direction is in use on the same number.
+ports:
+  - { key: game, label: Game (TCP and UDP), default: 30120, protocol: udp }
+
+console:
+  # FXServer is a console application: it reads commands on stdin and answers
+  # there. Its own RCON is the Quake dialect (rcon_password enables it), which the
+  # panel's Source RCON client cannot speak, so the console stays on stdin and
+  # `quit` is the graceful stop.
+  mode: stdin
+
+# The server answers no A2S and no Source query packet. Its player list is JSON
+# on the game port (/players.json), which needs sv_playersToken and an
+# X-Players-Token header - a shape the panel has no query type for. Recorded on
+# the page as a gap rather than faked with a TCP query that only proves the
+# socket is open.
+
+health:
+  # No probe: /info.json answers on the game port, but nothing here could
+  # confirm it is served before the licence check passes, and a TCP connect
+  # proves only that the socket was bound. Readiness is the line the shipped
+  # svadhesive component prints (the string is in libsvadhesive.so) once Cfx.re
+  # has accepted the key, which is the gate every start passes through.
+  type: none
+  log_pattern: 'Server license key authentication succeeded'
+  ready_timeout: 5m
+
+config:
+  # The panel owns this file and rewrites it on every start, so it holds only
+  # what the panel decides: the resources a fresh instance needs running. The
+  # vanilla data set ships content but starts none of it - nothing in it names a
+  # resource, and server.cfg does not exist until the panel writes it - so an
+  # instance without these lines boots, binds and leaves a joining player with no
+  # gamemode. Seven `ensure` commands are the ones Cfx.re's own example
+  # server.cfg carries, and they are repeated one-argument commands, which is why
+  # they live in a rendered file rather than in a binding.
+  #
+  # It is executed before server.cfg, so an operator changes the result from
+  # their own file: `stop basic-gamemode` there stops the default gamemode for a
+  # framework that starts its own, and every line of the operator's file survives
+  # the panel's saves. Editing this file itself does not survive a restart.
+  - path: server-data/panel.cfg
+    mode: "0644"
+    template: |
+      # Written by the panel on every start. Change what it does from the
+      # instance's settings page or from server.cfg, which runs after this file.
+      ensure mapmanager
+      ensure chat
+      ensure spawnmanager
+      ensure sessionmanager
+      ensure basic-gamemode
+      ensure hardcap
+      ensure rconlog
+
+backup:
+  # What an operator cannot re-download: their resources, the console script
+  # that starts them, and the settings the panel writes into it. The engine comes
+  # back with an update; cache/ is rebuilt by the server from the resources.
+  include:
+    - server-data
+  exclude:
+    - server-data/cache
+
+# No mod block. FiveM has no Workshop and no loader: a resource is a directory
+# under server-data/resources with an fxmanifest.lua, and which ones run is the
+# `ensure` list in server.cfg - repeated one-argument commands, a shape the
+# activation block cannot express (it writes one ordered value per key or a set
+# of pairs) and one no store provider serves. Both are recorded on the page.
+
+variable_groups:
+  - name: Server
+  - name: Access
+
+variables:
+  - key: server_build
+    label: Server build
+    description: >-
+      The FXServer build to install and update to, as the changelog API names it:
+      a build number, a hyphen, and the full commit hash the build was cut from
+      (38435-5c3065c261fb3ba82032fee6803f247198fec221). The API at
+      changelogs-live.fivem.net lists the recommended, optional, critical and
+      latest builds of the day with their hashes; paste one here and the next
+      install or update fetches it. There is no versionless URL and Cfx.re
+      publishes no digest, so this is the only pin the module has.
+    type: string
+    required: true
+    default: 38435-5c3065c261fb3ba82032fee6803f247198fec221
+    group: Server
+    restart_required: false
+    validation:
+      max_length: 64
+      pattern: '^[0-9]{1,8}-[0-9a-f]{40}$'
+
+  - key: license_key
+    label: Cfx.re licence key
+    description: >-
+      The registration key for this server, created at portal.cfx.re against the
+      IP address the server runs on. FXServer refuses to start without it
+      ("This server does not have a license key specified") and rejects a key
+      that belongs to another address ("Could not authenticate server license
+      key"), so the key has to be minted for the host this instance lives on.
+    type: string
+    required: true
+    secret: true
+    group: Access
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: server-data/server.cfg, format: source, key: sv_licenseKey }
+
+  - key: steam_web_api_key
+    label: Steam Web API key
+    description: >-
+      Key from steamcommunity.com/dev/apikey that lets the server verify players
+      through Steam and return steam: identifiers to resources. Left unset, the
+      server runs without Steam identifiers and players carry only the ones
+      Cfx.re provides.
+    type: string
+    secret: true
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: server-data/server.cfg, format: source, key: steam_webApiKey }
+
+  - key: server_name
+    label: Server name
+    description: >-
+      The server's own host name. Cfx.re marks sv_hostname deprecated in favour of
+      the Portal project, which now carries the name and description a player sees
+      in the server list, so this convar is no longer what sets the listed name;
+      it is still a registered command and still the name every example
+      configuration sets.
+    type: string
+    default: FiveM server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 200
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: server-data/server.cfg, format: source, key: sv_hostname }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server accepts, 1 to 2048. The game needs onesync for anything
+      above 32 slots: values from 32 up require it to be on or legacy, and
+      values above 64 require on. The page shows no limit of its own - Cfx.re's
+      own hosting terms govern how many slots a licence may carry.
+    type: int
+    default: 48
+    group: Server
+    validation:
+      min: 1
+      max: 2048
+    file: { path: server-data/server.cfg, format: source, key: sv_maxclients }
+
+  - key: onesync
+    label: OneSync
+    description: >-
+      Server-side state awareness. on is the mode a modern server runs and the
+      one a slot count above 32 needs; off leaves the server relaying the game's
+      own peer-to-peer traffic; legacy exists for scripts written against the old
+      behaviour and is not recommended by Cfx.re. It is read once at startup and
+      is not a convar a line of its own can set ("No such command onesync"), so
+      the panel passes it as `+set onesync <value>` on the launch line.
+    type: select
+    options: [on, off, legacy]
+    default: "on"
+    group: Server
+
+  - key: endpoint_privacy
+    label: Hide player addresses
+    description: >-
+      Keeps player IP addresses out of the reports the server publishes. Off is
+      the game's default; a public server that does not want to hand out its
+      players' addresses turns it on.
+    type: bool
+    default: false
+    group: Server
+    file: { path: server-data/server.cfg, format: source, key: sv_endpointPrivacy }
+
+  - key: script_hook_allowed
+    label: Allow Script Hook V
+    description: >-
+      Lets players connect with Script Hook V loaded, which the game refuses by
+      default. Cfx.re documents it as a security risk: a client-side hook is code
+      the server does not control.
+    type: bool
+    default: false
+    group: Access
+    file: { path: server-data/server.cfg, format: source, key: sv_scriptHookAllowed }

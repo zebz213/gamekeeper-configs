@@ -1,0 +1,375 @@
+schema: 1
+id: palworld
+name: Palworld
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1623730/Palworld/
+description: >-
+  Palworld dedicated server, the free Steam Tool app 2394010 beside the game app
+  1623730. SteamCMD writes the Unreal build under Pal/Binaries/ into the install
+  root, and the server is started with the game, query, RCON and REST API
+  sockets on the command line. The operator surface is
+  Pal/Saved/Config/LinuxServer/PalWorldSettings.ini, a single
+  OptionSettings=(...) line whose values the engine parses as one struct: there
+  is no key in it that a binding could edit without rewriting the whole line, so
+  the module renders the entire file from the declarations below and the panel
+  owns it. Readiness is the vendor's own "Running Palworld dedicated server on"
+  line.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 2394010 lists a Windows depot (2394011), a Linux depot (2394012) and the
+    borrowed Steam library depots 1004 (Windows) and 1006 (Linux) from app 1007,
+    all x86-64 Unreal builds, and no arm64 depot. No card has attempted this
+    Unreal build under an emulator, so this module claims no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/2394010 on 2026-11-18: type Tool,
+# freetodownload 1, public build 25247047. Depot 2394012 is the Linux build
+# (4,820,786,528 bytes) and 2394011 the Windows one; 1006 is the borrowed Linux
+# Steam library depot (111,284,048 bytes) and 1004 the Windows one. A Linux
+# install therefore measures 4,932,070,576 bytes - the figure the catalogue row
+# carries. The game itself is app 1623730: the server authenticates as it and
+# the client asks for it.
+#
+# The vendor's template logs SteamCMD in with the name "NotMods" rather than the
+# literal "anonymous" (App.SteamUpdateAnonymousLogin=NotMods). This panel's
+# engine has one anonymous login, `+login anonymous`, and no per-app anonymous
+# username, so a module cannot reproduce that name. App 2394010 is marked
+# freetodownload, so the anonymous login is expected to serve it; if SteamCMD
+# refuses, an operator supplies any Steam account in the panel's Steam
+# credentials and the same step runs as that account. The page says so.
+steam:
+  app_id: 2394010
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 2394010 }
+  # The panel writes PalWorldSettings.ini before the server has ever run, so the
+  # two config directories the render targets are made here. The Windows path is
+  # written on a Linux host as well: a module's config list carries no platform
+  # field, and each build reads the path its own platform uses.
+  - { type: mkdir, path: Pal/Saved/Config/LinuxServer }
+  - { type: mkdir, path: Pal/Saved/Config/WindowsServer }
+update:
+  - { type: steamcmd, app_id: 2394010, validate: true }
+
+runtime:
+  # The depot's own binary name under the Linux tree. The Windows build is the
+  # "-Cmd" variant, the console subsystem executable rather than the windowed
+  # one the vendor's template names.
+  executable: Pal/Binaries/Linux/PalServer-Linux-Shipping
+  windows_executable: Pal/Binaries/Win64/PalServer-Win64-Shipping-Cmd.exe
+  # The engine resolves Pal/Saved against the directory the process starts in,
+  # which is the install root the depot wrote.
+  working_dir: .
+  env:
+    # The Unreal build loads its bundled .so files from linux64/ beside the
+    # executable; a Linux loader does not search it on its own.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64:{{ .install_dir }}"
+    # The server authenticates as the game, not as the Tool it was installed
+    # from. That id is also what a client matches on.
+    SteamAppId: "1623730"
+  args:
+    # The game socket, the Steam query socket and the RCON listener. The same
+    # three numbers are written into PalWorldSettings.ini, and both copies are
+    # the panel's allocation, so they cannot disagree.
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    - "-RCONPort={{ .rcon_port }}"
+    # Lists the server in the community server browser. The vendor's template
+    # prepends it to the launch line when the operator asks for a community
+    # server, and the game shows nothing there without it.
+    - '{{ if .public_lobby }}-publiclobby{{ end }}'
+    # The vendor's multithreading switch: three engine switches that are only
+    # useful together, each one argv entry of its own so no shell splits them.
+    - '{{ if .multithreading }}-useperfthreads{{ end }}'
+    - '{{ if .multithreading }}-NoAsyncLoadingThread{{ end }}'
+    - '{{ if .multithreading }}-UseMultithreadForDS{{ end }}'
+  stop:
+    # The engine has no handler for a signal and saves the world on the way out
+    # only through its own shutdown path; the timeout covers a process that
+    # stopped answering.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # One number, one protocol: the game socket is UDP, the Steam query socket is
+  # UDP on its own number, and the RCON and REST API listeners are TCP.
+  - { key: game, label: Game traffic, protocol: udp, default: 8211 }
+  - { key: query, label: Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON, protocol: tcp, default: 25575 }
+  - { key: rest_api, label: REST API, protocol: tcp, default: 8212 }
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Remote
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group and the next is one member of the OptionSettings
+  # tuple in Pal/Saved/Config/LinuxServer/PalWorldSettings.ini. The module
+  # renders the whole file, so a member it does not declare keeps the engine's
+  # default and an operator who needs it edits the file.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server browser shows, written as ServerName. A quote is refused
+      because the value sits inside a quoted tuple member.
+    type: string
+    required: true
+    default: "Palworld Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n,()]+$'
+
+  - key: server_description
+    label: Description
+    description: >-
+      Description the server browser shows, written as ServerDescription.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^"\x00\r\n,()]*$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to join, written as ServerPassword; empty
+      leaves the server open. The engine keeps it in clear text in the file, and
+      the panel masks the field.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n,()]*$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, written as ServerPlayerMaxNum. The launch line
+      carries no player count.
+    type: int
+    default: 32
+    group: Server
+    validation: { min: 1, max: 32 }
+
+  - key: public_lobby
+    label: List in the community browser
+    description: >-
+      Adds -publiclobby to the launch line, which is what makes the server
+      appear in Palworld's community server list. A private server is reached by
+      address instead.
+    type: bool
+    default: false
+    group: Server
+
+  - key: region
+    label: Region
+    description: >-
+      Region string the server reports, written as Region. Empty lets the game
+      report the host's own region.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n,()]*$'
+
+  - key: crossplay_platforms
+    label: Crossplay platforms
+    description: >-
+      Platforms the server admits, written as CrossplayPlatforms. The game's own
+      default admits all four it can talk to.
+    type: string
+    default: "Steam,Xbox,PS5,Mac"
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9,]+$'
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      Difficulty preset, written as Difficulty. None is the game's own unset
+      value; the three presets scale the rates unless an operator sets them.
+    type: select
+    default: "None"
+    options: ["None", "Casual", "Normal", "Hard"]
+    group: World
+
+  - key: death_penalty
+    label: Death penalty
+    description: >-
+      What a player loses on death, written as DeathPenalty.
+    type: select
+    default: "Item"
+    options: ["None", "Item", "ItemAndEquipment", "All"]
+    group: World
+
+  - key: pvp
+    label: Player versus player
+    description: >-
+      Turns PvP on, written as bIsPvP. The file spells the value True or False,
+      which is why those are the two choices rather than a switch.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: World
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Lets players damage their own guild, written as bEnableFriendlyFire.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: World
+
+  - key: player_damage
+    label: Player-to-player damage
+    description: >-
+      Lets players damage each other, written as bEnablePlayerToPlayerDamage.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: World
+
+  - key: invader_enemy
+    label: Raids and invaders
+    description: >-
+      Lets the world send its raider events, written as bEnableInvaderEnemy.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: World
+
+  - key: exp_rate
+    label: Experience rate
+    description: >-
+      Experience multiplier, written as ExpRate. A decimal such as 1.5 or 3 is
+      read as written; the game's own default is 1.000000.
+    type: string
+    default: "1.000000"
+    group: World
+    validation:
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,6})?$'
+
+  - key: work_speed_rate
+    label: Work speed rate
+    description: >-
+      Base-building work speed multiplier, written as WorkSpeedRate.
+    type: string
+    default: "1.000000"
+    group: World
+    validation:
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,6})?$'
+
+  - key: autosave_span
+    label: Autosave interval
+    description: >-
+      Seconds between automatic world saves, written as AutoSaveSpan.
+    type: int
+    default: 30
+    group: World
+    validation: { min: 10, max: 3600 }
+
+  # ---------------------------------------------------------------------------
+  # Remote
+  # ---------------------------------------------------------------------------
+  - key: rcon_enabled
+    label: RCON enabled
+    description: >-
+      Turns the RCON listener on, written as RCONEnabled. The port is the
+      panel's rcon allocation, written into both the file and the launch line.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: Remote
+
+  - key: rest_api_enabled
+    label: REST API enabled
+    description: >-
+      Turns the REST API listener on, written as RESTAPIEnabled. The API's own
+      port is the panel's rest_api allocation; the API has no password of its
+      own and admits anyone who can reach the port.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: Remote
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password the in-game admin commands and the REST API accept, written as
+      AdminPassword. The engine keeps it in clear text in the file.
+    type: password
+    required: true
+    group: Remote
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\x00\r\n,()]+$'
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: multithreading
+    label: Multithreaded server
+    description: >-
+      Adds the vendor's three engine switches together (-useperfthreads,
+      -NoAsyncLoadingThread, -UseMultithreadForDS). They are documented as a set:
+      one without the others changes the threading model only partly, so the
+      module passes either all three or none.
+    type: bool
+    default: true
+    group: Launch
+
+config:
+  # The whole settings file. The engine parses one OptionSettings tuple; every
+  # member it does not find keeps its default, so the module declares the
+  # operator-facing subset and leaves the rest alone. Both platform paths are
+  # written because a config entry has no platform field; each build reads its
+  # own and ignores the other.
+  - path: Pal/Saved/Config/LinuxServer/PalWorldSettings.ini
+    mode: "0644"
+    template: |
+      [/Script/Pal.PalGameWorldSettings]
+      OptionSettings=(Difficulty={{ .difficulty }},DeathPenalty={{ .death_penalty }},ExpRate={{ .exp_rate }},WorkSpeedRate={{ .work_speed_rate }},bEnablePlayerToPlayerDamage={{ .player_damage }},bEnableFriendlyFire={{ .friendly_fire }},bEnableInvaderEnemy={{ .invader_enemy }},AutoSaveSpan={{ .autosave_span }},bIsPvP={{ .pvp }},ServerPlayerMaxNum={{ .max_players }},ServerName="{{ .server_name }}",ServerDescription="{{ .server_description }}",AdminPassword="{{ .admin_password }}",ServerPassword="{{ .join_password }}",PublicPort={{ .game_port }},PublicIP="",RCONEnabled={{ .rcon_enabled }},RCONPort={{ .rcon_port }},Region="{{ .region }}",bUseAuth=True,BanListURL="https://b.palworldgame.com/api/banlist.txt",RESTAPIEnabled={{ .rest_api_enabled }},RESTAPIPort={{ .rest_api_port }},CrossplayPlatforms="{{ .crossplay_platforms }}",bIsUseBackupSaveData=True)
+  - path: Pal/Saved/Config/WindowsServer/PalWorldSettings.ini
+    mode: "0644"
+    template: |
+      [/Script/Pal.PalGameWorldSettings]
+      OptionSettings=(Difficulty={{ .difficulty }},DeathPenalty={{ .death_penalty }},ExpRate={{ .exp_rate }},WorkSpeedRate={{ .work_speed_rate }},bEnablePlayerToPlayerDamage={{ .player_damage }},bEnableFriendlyFire={{ .friendly_fire }},bEnableInvaderEnemy={{ .invader_enemy }},AutoSaveSpan={{ .autosave_span }},bIsPvP={{ .pvp }},ServerPlayerMaxNum={{ .max_players }},ServerName="{{ .server_name }}",ServerDescription="{{ .server_description }}",AdminPassword="{{ .admin_password }}",ServerPassword="{{ .join_password }}",PublicPort={{ .game_port }},PublicIP="",RCONEnabled={{ .rcon_enabled }},RCONPort={{ .rcon_port }},Region="{{ .region }}",bUseAuth=True,BanListURL="https://b.palworldgame.com/api/banlist.txt",RESTAPIEnabled={{ .rest_api_enabled }},RESTAPIPort={{ .rest_api_port }},CrossplayPlatforms="{{ .crossplay_platforms }}",bIsUseBackupSaveData=True)
+
+health:
+  # Readiness is the vendor's own line once the world is listening. The Unreal
+  # log prefixes it with a timestamp and a category, so the pattern is matched
+  # anywhere in the line.
+  type: none
+  log_pattern: 'Running Palworld dedicated server on :[0-9]+'
+  interval: 1s
+  ready_timeout: 10m
+
+console:
+  # The Palworld build reads no console from standard input: it logs to standard
+  # output only, so the panel shows the log and sends no commands.
+  mode: none
+
+backup:
+  # The build and the shipped content come back with app_update 2394010. What an
+  # operator cannot get back is the saved world and the configuration.
+  include:
+    - Pal/Saved

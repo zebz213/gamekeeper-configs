@@ -1,0 +1,214 @@
+schema: 1
+id: operation-harsh-doorstop
+name: "Operation: Harsh Doorstop"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/736590/Operation_Harsh_Doorstop/
+description: >-
+  Operation: Harsh Doorstop dedicated server, the free Steam Tool app 950900
+  beside the game app 736590. SteamCMD writes the Unreal build under
+  HarshDoorstop/Binaries/ into the install root, and the server is started with
+  the project name, a travel URL naming the first map and the session options,
+  and the Steam query, RCON and server-name switches after it. Every setting is
+  an argument: the depot ships no Game.ini the panel could bind, and the
+  vendor's own start line carries the session settings in the travel URL, so
+  this module renders no file and leaves the game's own configuration to the
+  file manager. Readiness is the engine's line once the world is being brought
+  up.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 950900 lists a Windows depot (950901) and a Linux depot (950902), both
+    x86-64 Unreal builds, and no arm64 depot. No card has attempted this Unreal
+    build under an emulator, so this module claims no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/950900 on 2026-11-18: type Tool,
+# freetodownload 1, public build 26092802, depot 950902 the Linux build
+# (7,006,652,644 bytes) and 950901 the Windows one (6,955,623,553). The app
+# lists no borrowed library depot, so a Linux install measures 7,006,652,644
+# bytes - the figure the catalogue row carries. The game itself is app 736590:
+# the server presents that id as its Steam session, which is what the vendor's
+# template writes into SteamAppId.
+steam:
+  app_id: 950900
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 950900 }
+update:
+  - { type: steamcmd, app_id: 950900, validate: true }
+
+runtime:
+  # The depot's own binary name under the Linux tree; the Windows build is the
+  # same module's executable under Win64, because neither platform reads a
+  # settings file this module would have to bind.
+  executable: HarshDoorstop/Binaries/Linux/HarshDoorstopServer-Linux-Shipping
+  windows_executable: HarshDoorstop/Binaries/Win64/HarshDoorstopServer-Win64-Shipping.exe
+  # The engine resolves HarshDoorstop/Saved against the directory the process
+  # starts in, which is the install root the depot wrote.
+  working_dir: .
+  env:
+    # The Unreal build loads its bundled .so files from linux64/ beside the
+    # executable; a Linux loader does not search it on its own. On Windows the
+    # variable is inert: the loader finds the DLLs beside the executable.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64:{{ .install_dir }}"
+    # The server authenticates as the game, not as the Tool it was installed
+    # from. That id is also what a client matches on.
+    SteamAppId: "736590"
+  args:
+    # The project argument the binary takes before anything else; the engine has
+    # no default project and exits without it.
+    - "HarshDoorstop"
+    # The travel URL: the first map, then the session options after a question
+    # mark, which is the form the vendor's own start line uses. The join
+    # password is only in the URL when one is set, so an open server carries no
+    # empty Password= field.
+    - '{{ .start_map }}?MaxPlayers={{ .max_players }}{{ if .join_password }}?Password={{ .join_password }}{{ end }}'
+    # The Steam query socket the server browser asks, and the TCP RCON
+    # listener. Both are switches of their own rather than travel-URL keys.
+    - "-QueryPort={{ .query_port }}"
+    - "-RCONPort={{ .rcon_port }}"
+    # Turns the RCON listener on; without it the port above is opened but
+    # nothing answers.
+    - "-EnableRCON"
+    # The RCON password. The process table shows it; the page says so.
+    - "-RCONPassword={{ .rcon_password }}"
+    # The name the Steam server browser lists. One argv entry, so a name with
+    # spaces needs no quoting and no shell ever sees it.
+    - "-SteamServerName={{ .server_name }}"
+    # Copies the engine log to standard output, which is where the panel reads
+    # it and where the readiness line appears.
+    - "-stdout"
+  stop:
+    # The engine has no handler for a signal and saves nothing on the way out;
+    # the timeout only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The vendor's template declares the query and RCON sockets only. Its launch
+  # line moves neither the game socket nor the engine's default, so the game
+  # traffic number is declared here at 7777 - the Unreal default - so the panel
+  # opens it, and the page records that the launch line carries no switch to
+  # move it. The query and RCON numbers are the ones the module passes.
+  - { key: game, label: Game traffic, protocol: udp, default: 7777 }
+  - { key: query, label: Steam query, protocol: udp, default: 27005 }
+  - { key: rcon, label: RCON, protocol: tcp, default: 7779 }
+
+variable_groups:
+  - name: Server
+  - name: Session
+  - name: Security
+  - name: Notes
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the Steam server browser lists, passed as -SteamServerName. Spaces
+      are fine: the value is one argv entry and no shell splits it.
+    type: string
+    required: true
+    default: "Harsh Doorstop Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^\x00\r\n]+$'
+
+  # ---------------------------------------------------------------------------
+  # Session
+  # ---------------------------------------------------------------------------
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, the first field of the travel URL. AAS-TestMap
+      ships with the server; any other map is a package the game ships or a
+      server-side map package under HarshDoorstop/Mods.
+    type: string
+    required: true
+    default: "AAS-TestMap"
+    group: Session
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_/.-]+$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as the travel-URL option MaxPlayers.
+    type: int
+    default: 16
+    group: Session
+    validation: { min: 1, max: 128 }
+
+  # ---------------------------------------------------------------------------
+  # Security
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to join, passed as the travel-URL option
+      Password. Empty leaves the server open, and then the option is left out
+      of the URL entirely. The value is visible in the process table.
+    type: password
+    group: Security
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n?]*$'
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an RCON client must present, passed as -RCONPassword. It has no
+      file: the server keeps it in memory only, so the process table on the host
+      shows it while the server runs.
+    type: password
+    required: true
+    group: Security
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+
+  # ---------------------------------------------------------------------------
+  # Notes
+  # ---------------------------------------------------------------------------
+  - key: launch_note
+    label: Operator notes
+    description: >-
+      Free text recorded with the instance. The module passes nothing extra to
+      the server: a switch the module does not model is a module change, so that
+      every launch line stays reproducible from the declared settings.
+    type: string
+    default: ""
+    group: Notes
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+
+health:
+  # Readiness is the engine's own line once the world is being brought up. The
+  # Unreal log prefixes it with a timestamp and a category, so the pattern is
+  # not anchored at the start.
+  type: none
+  log_pattern: 'LogWorld: Bringing up level for play took: [0-9]+\.[0-9]+'
+  interval: 1s
+  ready_timeout: 5m
+
+console:
+  # The Unreal server reads console commands from standard input and answers on
+  # standard output.
+  mode: stdin
+
+backup:
+  # The build and its content come back with app_update 950900. What an operator
+  # cannot get back is the configuration and the mods the server writes beside
+  # the binary.
+  include:
+    - HarshDoorstop/Saved
+    - HarshDoorstop/Mods

@@ -1,0 +1,312 @@
+schema: 1
+id: hytale
+name: Hytale
+version: 1.0.0
+homepage: https://hytale.com/
+description: >-
+  Hytale dedicated server, the Java server Hypixel Studios publishes as
+  HytaleServer.jar beside an Assets.zip of the game's content. It is not on
+  Steam and not a plain archive either: the publisher hands the files to an
+  account-bound downloader, which prints a device code that a signed-in Hytale
+  account approves before the archive downloads. A panel install job cannot
+  answer that prompt, so this module fetches nothing — the operator puts the
+  downloader's output into the instance — and owns everything after it: the
+  Java 25 runtime the panel provisions, the launch line the vendor's own
+  launcher script runs (the jar from Server/ with the assets one directory up),
+  the one UDP socket it binds, and the server's own Server/config.json, whose
+  identity, player capacity, join password and default world the panel edits
+  key by key. Readiness is the server's own boot line, and a stop asks the JVM
+  to run its shutdown hook.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The publisher documents an arm64 server, but the downloader archive it
+    publishes carries `hytale-downloader-linux-amd64` and
+    `hytale-downloader-windows-amd64.exe` and nothing else — read from the
+    archive's own central directory on 2026-11-18 — so the documented way to
+    obtain the files has no arm64 build. Nothing was attempted under emulation,
+    so this module claims no arm64 host.
+
+# The server is a Java program and the publisher's own manual asks for Java 25
+# (Adoptium is its recommendation), so the runtime is the panel's, not the
+# host's. Declaring one version is what makes {{ .java }} render to
+# runtime/java-25-jre/bin/java: a create provisions that JRE inside the instance
+# and the launch line cannot drift onto whatever Java the host happens to have.
+runtimes:
+  - kind: java
+    versions: [25]
+
+# No install and no update plan. Both would have to run the publisher's
+# downloader, which blocks on an OAuth device prompt; an install `run` step
+# collects its program's output and writes it to the console only after the
+# program exits (internal/instances/run.go, runStep), so nobody could read the
+# code while the step waits. The operator fetches the tree with the downloader
+# once, on the machine that owns the instance, and this module runs it.
+#
+# The layout the publisher's downloader writes, and the one the launch line
+# below expects:
+#
+#   <instance>/Assets.zip               the game content, one directory above Server/
+#   <instance>/Server/HytaleServer.jar  the server itself
+#   <instance>/Server/HytaleServer.aot  the AOT cache the archive also carries
+#   <instance>/start.sh, start.bat      the vendor's launcher, which this module replaces
+
+runtime:
+  # The JRE the create provisioned. Working from Server/ is what the vendor's
+  # own start.sh does: the server creates config.json, universe/, mods/, logs/
+  # and its backup directory relative to the current directory, so everything an
+  # instance owns stays under Server/ and inside the backup.
+  executable: "{{ .java }}"
+  windows_executable: "{{ .java }}"
+  working_dir: Server
+  args:
+    # The heap. The publisher asks for 4 GB of memory to run a server at all and
+    # for an explicit -Xmx: without one the JVM sizes itself from the host, which
+    # is the wrong number on a host that runs other instances.
+    - -Xms512M
+    - "-Xmx{{ .memory_mb }}M"
+    - -jar
+    - HytaleServer.jar
+    # The content archive lives beside Server/, which is the working directory.
+    - --assets
+    - ../Assets.zip
+    # QUIC over UDP, and the allocated port is the only authority: no key in the
+    # server's files sets it. 0.0.0.0:port is the form the option parser accepted
+    # in the probe; binding only the loopback would take the server off the
+    # network.
+    - --bind
+    - "0.0.0.0:{{ .game_port }}"
+    # The vendor launcher's own defaults: a periodic snapshot, every 30 minutes,
+    # into Server/backups. It is the game's snapshot of the universe, not the
+    # panel's archive of the instance, so both exist on purpose.
+    - --backup
+    - --backup-dir
+    - backups
+    - --backup-frequency
+    - "{{ .backup_frequency_minutes }}"
+    # Authenticated is the publisher's default and the mode a public server
+    # needs; offline is the mode for a private network with no account behind it.
+    - --auth-mode
+    - "{{ .auth_mode }}"
+  stop:
+    # Java runs the shutdown hook on SIGTERM, and that hook is the one that saves
+    # the config and finishes the shutdown ("Shutdown triggered!!!", "Saving
+    # config...", "Shutdown completed!" were observed on a shutdown the server
+    # started itself). A large or busy world can take a while to write.
+    signal: SIGTERM
+    timeout: 120s
+  # A cold boot loads the whole asset tree before it binds anything. The health
+  # gate below decides readiness; this only covers the process surviving its
+  # first seconds.
+  ready_delay: 10s
+
+ports:
+  # One socket: the server speaks QUIC over UDP and has no query, RCON or web
+  # listener. The publisher's firewall instructions name UDP only.
+  - key: game
+    label: Game traffic
+    protocol: udp
+    default: 5520
+
+console:
+  # Commands arrive on standard input: /auth, /update and the rest of the
+  # server's own command set. The panel's console is where an operator runs
+  # them, not a per-title page.
+  mode: stdin
+
+health:
+  # The server's own boot line, from HytaleServer's format string
+  # "Hytale Server Booted! [%s] took %s". A substring pattern rather than a whole
+  # line: the tag in the brackets ([Multiplayer], [Multiplayer, Fresh Universe])
+  # describes the universe, not health.
+  log_pattern: "Hytale Server Booted!"
+  ready_timeout: 10m
+
+backup:
+  # What an operator cannot get back from the publisher: the worlds and player
+  # data, the settings file, the mods, and the server's own identity (auth.enc and
+  # auth.key), without which a restored instance has to be authorised again.
+  # Assets.zip is deliberately absent — 3.3 GB that the downloader restores — and
+  # so is Server/backups, which is the game's own snapshot of the same universe.
+  include:
+    - Server/universe
+    - Server/config.json
+    - Server/permissions.json
+    - Server/whitelist.json
+    - Server/bans.json
+    - Server/mods
+    - Server/auth.enc
+    - Server/auth.key
+  exclude:
+    - Server/logs
+
+# The game loads every plugin archive it finds in Server/mods, so there is no
+# ordered activation list to edit and no Workshop store — the publisher's manual
+# points operators at CurseForge and a manual copy, and the panel has no
+# CurseForge source. config.json's ModLoadOrder is plugin ordering across the
+# built-ins too, not an activation list; the page names it and leaves it to the
+# file manager.
+mods:
+  loader: none
+  sources:
+    - provider: manual
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: World
+  - name: Backups
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server publishes. The game writes "Hytale Server" until it is
+      changed here.
+    type: string
+    default: "Hytale Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+    file:
+      path: Server/config.json
+      format: json
+      key: ServerName
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      The line players see under the server name. Empty is the game's own
+      default and shows nothing.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 256
+    file:
+      path: Server/config.json
+      format: json
+      key: MOTD
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players the server accepts at once. The game's own default is
+      100; the server sets no ceiling of its own, and memory and CPU are what
+      really bound it.
+    type: int
+    default: 100
+    group: Server
+    validation:
+      min: 1
+      max: 1000
+    file:
+      path: Server/config.json
+      format: json
+      key: MaxPlayers
+
+  - key: max_view_radius
+    label: View radius (chunks)
+    description: >-
+      How far each player sees, in chunks. This is the setting that drives RAM
+      most; the server clamps it to 1-32 and refuses anything outside, and the
+      publisher recommends 12 for a public server. 32 is the game's own default.
+    type: int
+    default: 32
+    group: Server
+    validation:
+      min: 1
+      max: 32
+    file:
+      path: Server/config.json
+      format: json
+      key: MaxViewRadius
+
+  - key: memory_mb
+    label: Heap size (MB)
+    description: >-
+      The JVM's maximum heap, passed as -Xmx. The publisher asks for 4 GB of
+      memory to run a server at all; this is the ceiling the JVM is given, not
+      the host's memory.
+    type: int
+    default: 4096
+    group: Server
+    validation:
+      min: 1024
+      max: 65536
+
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must type to join. Empty leaves the server public;
+      the panel masks a saved value and never prints it.
+    type: password
+    group: Access
+    validation:
+      max_length: 128
+    file:
+      path: Server/config.json
+      format: json
+      key: Password
+
+  - key: auth_mode
+    label: Authentication mode
+    description: >-
+      How the server authenticates itself and its players. Authenticated is the
+      publisher's default and what a public server needs: the server has to be
+      signed in to a Hytale account once from the console (/auth login device)
+      before it accepts players. Offline runs it with no Hytale service behind
+      it, for a private network where every player is trusted.
+    type: select
+    options: [authenticated, offline]
+    default: authenticated
+    group: Access
+
+  - key: default_world
+    label: Default world
+    description: >-
+      The world a player lands in. It names a folder under
+      Server/universe/worlds, which the server creates on the first start when it
+      does not exist.
+    type: string
+    default: "default"
+    group: World
+    validation:
+      min_length: 1
+      max_length: 64
+    file:
+      path: Server/config.json
+      format: json
+      section: Defaults
+      key: World
+
+  - key: game_mode
+    label: Default game mode
+    description: >-
+      The mode a new player starts in. Adventure is survival as the game ships
+      it; Creative is building with the survival rules off. Adventure is the
+      server's own default.
+    type: select
+    options: [Adventure, Creative]
+    default: Adventure
+    group: World
+    file:
+      path: Server/config.json
+      format: json
+      section: Defaults
+      key: GameMode
+
+  - key: backup_frequency_minutes
+    label: Snapshot interval (minutes)
+    description: >-
+      How often the game writes its own snapshot of the universe into
+      Server/backups. 30 is the vendor launcher's default; the panel's backup is
+      a separate archive an operator takes deliberately.
+    type: int
+    default: 30
+    group: Backups
+    validation:
+      min: 1
+      max: 1440

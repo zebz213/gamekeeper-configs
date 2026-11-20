@@ -1,0 +1,339 @@
+schema: 1
+id: colony-survival
+name: Colony Survival
+version: 1.0.0
+homepage: https://colonysurvival.fandom.com/wiki/Dedicated_Server
+description: >-
+  Colony Survival dedicated server (SteamCMD app 748090, the free Tool
+  "Colony Survival Dedicated Server" that Steam publishes beside the game app
+  366090). Both content depots are x86_64, so one launch line runs the Linux
+  server and the Windows one. Every server setting is a member of
+  server.config.json — the file the game's own Docker entrypoint passes on the
+  command line — so the world, the port, the player cap and the browser
+  visibility are all file-backed rather than argument-backed.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The Tool's two content depots are x86_64 — 748093 on Linux and 748091 on
+    Windows — and no arm64 depot exists, so there is no arm64 server to run.
+    Nothing was attempted under emulation: this is a Unity simulation that keeps
+    a whole colony's pathfinding on the tick, which is not a candidate for a
+    translation layer.
+
+steam:
+  app_id: 748090
+  # SteamCMD's force_install_dir is the instance root, so the Tool's content
+  # lands there: colonyserver.x86_64 on Linux, colonyserver.exe on Windows,
+  # both beside the gamedata tree the server reads.
+  install_dir: .
+
+runtime:
+  executable: colonyserver.x86_64
+  windows_executable: colonyserver.exe
+  args:
+    # The launch line the game's own hosting_docker entrypoint runs. The two
+    # engine flags are logged as unknown arguments by this build and change
+    # nothing on a headless host (Unity falls back to its null graphics
+    # device), and the server needs no display: it was started on CT201 with
+    # no X server at all. They are kept because they are the vendor's line
+    # and because a Windows host is not proven not to want them.
+    - -batchmode
+    - -nographics
+    # The config file is the game's preferred way to receive settings: the
+    # entrypoint passes it by path, and the file carries the world and the
+    # whole ServerSettings block. Relative to the instance root, which is the
+    # working directory the panel starts the process in.
+    - +server.config
+    - server.config.json
+  stop:
+    # SIGTERM is the signal the vendor's own container stop sends, and this
+    # build answers it with a full quit sequence: players disconnected,
+    # network closed, Steam shut down, server lock released, and both SQLite
+    # WAL files checkpointed into their databases. Measured, not assumed.
+    signal: SIGTERM
+    timeout: 120s
+  ready_delay: 5s
+
+ports:
+  # One TCP socket, the ServerGamePort: this build binds it for direct
+  # connections. Steam-relayed players arrive through Steam networking on an
+  # ephemeral UDP port the server picks itself, so there is no second number
+  # to allocate; the 27004 UDP query port of 0.17 and earlier is gone from
+  # 0.18, and the old split of gameport 27004 plus steamport 27005 no longer
+  # exists. 27005 is the value the shipped example config carries.
+  - { key: game, label: Game, default: 27005, protocol: tcp }
+
+variable_groups:
+  - name: World
+  - name: Server
+  - name: Network
+
+variables:
+  # ---- NewOptions: the world a fresh instance creates and later loads ----
+  - key: world_name
+    label: World name
+    description: >-
+      The save the server loads. On a name it has no save for, the NewOptions
+      block creates the world under that name; on an existing name the same
+      block becomes a load of that world. The name is also the directory under
+      gamedata/savegames, so it may not carry a path separator.
+    type: string
+    required: true
+    default: Gamekeeper World
+    group: World
+    file: { path: server.config.json, format: json, section: NewOptions, key: WorldName }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\\/:*?"<>|\x00-\x1f]+$'
+  - key: seed
+    label: World seed
+    description: >-
+      The seed used to generate terrain for a new world. The game accepts text
+      as well as a number and hashes text to an integer itself. It is read only
+      while the world is being generated, so a later change does not move
+      terrain that already exists.
+    type: string
+    default: Gamekeeper
+    group: World
+    file: { path: server.config.json, format: json, section: NewOptions, key: Seed }
+    validation:
+      max_length: 64
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      The difficulty preset the world is created with, by the key the game's
+      own gamedata/settings/server.json gives it: 0 peaceful, 1 low, 2 normal,
+      3 high, 4 very high. It sets monster scaling and the colonist count below
+      which no threat is generated.
+    type: select
+    default: "2"
+    group: World
+    options: ["0", "1", "2", "3", "4"]
+    file: { path: server.config.json, format: json, section: NewOptions, key: DifficultyKey }
+  - key: difficulty_locked
+    label: Lock the difficulty
+    description: >-
+      Whether players may change the difficulty inside the world once it
+      exists. The shipped example leaves it unlocked, which is what a group
+      that wants to adjust its own game expects.
+    type: bool
+    default: false
+    group: World
+    file: { path: server.config.json, format: json, section: NewOptions, key: DifficultyIsLocked }
+
+  # ---- ServerSettings: how the server presents itself and who may join ----
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under in the in-game server browser and the
+      name a Steam friend sees in the join prompt.
+    type: string
+    default: Gamekeeper Colony Server
+    group: Server
+    file: { path: server.config.json, format: json, section: ServerSettings, key: ServerName }
+    validation:
+      min_length: 1
+      max_length: 64
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player must enter to join. Empty leaves the server open to
+      anyone who can reach it. The game stores it as plain text in
+      server.config.json on the host, so the field is masked and write-only in
+      the panel: it is sealed here and written into the file on save.
+    type: password
+    group: Server
+    file: { path: server.config.json, format: json, section: ServerSettings, key: ServerPassword }
+    validation:
+      max_length: 32
+  - key: network_type
+    label: Network type
+    description: >-
+      How the server is reached. SteamOnline is internet play: it registers with
+      Steam and relays players through it. SteamLAN keeps Steam networking but
+      lists to the LAN only; LAN answers local discovery without Steam
+      relaying; Singleplayer is a local session that a dedicated host cannot
+      use. The shipped example is SteamOnline.
+    type: select
+    default: SteamOnline
+    group: Server
+    options: [Singleplayer, LAN, SteamLAN, SteamOnline]
+    file: { path: server.config.json, format: json, section: ServerSettings, key: NetworkType }
+  - key: list_publicly
+    label: List in the server browser
+    description: >-
+      Whether the server registers with the in-game server browser's master
+      list. Off keeps it out of the public list while Steam friends can still
+      join through the rich-presence prompt, which is the usual shape for a
+      private server.
+    type: bool
+    default: true
+    group: Server
+    file: { path: server.config.json, format: json, section: ServerSettings, key: ServerListPublicly }
+  - key: list_lan
+    label: Answer LAN discovery
+    description: >-
+      Whether the server answers LAN discovery probes, which is how a client on
+      the same network finds it without an address.
+    type: bool
+    default: true
+    group: Server
+    file: { path: server.config.json, format: json, section: ServerSettings, key: ServerListLAN }
+  - key: list_friends
+    label: Publish the Steam friends join target
+    description: >-
+      Whether Steam friends see a join target through rich presence. Off stops
+      the server publishing it without changing the browser listing above.
+    type: bool
+    default: true
+    group: Server
+    file: { path: server.config.json, format: json, section: ServerSettings, key: ServerListFriends }
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once. The shipped value is 10; the
+      game documents no hard ceiling, and every additional colony is simulation
+      the host's tick has to carry.
+    type: int
+    default: 10
+    group: Server
+    file: { path: server.config.json, format: json, section: ServerSettings, key: MaxPlayerCount }
+    validation:
+      min: 1
+      max: 64
+  - key: max_draw_distance
+    label: Maximum draw distance
+    description: >-
+      The furthest a client is allowed to draw the world, in world units; the
+      shipped value is 1024. A larger number lets players see more of the map
+      and costs every connected client's frame time, not the server's.
+    type: int
+    default: 1024
+    group: Server
+    file: { path: server.config.json, format: json, section: ServerSettings, key: MaxDrawDistance }
+    validation:
+      min: 64
+      max: 4096
+  - key: use_vac
+    label: Require VAC-secure clients
+    description: >-
+      Whether the server filters for VAC status, so a client with a VAC ban on
+      record cannot join.
+    type: bool
+    default: false
+    group: Server
+    file: { path: server.config.json, format: json, section: ServerSettings, key: UseVAC }
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      The password the game's own RCON client expects. Empty leaves RCON
+      unreachable. The panel's console cannot speak this protocol — Colony
+      Survival ships colonyserverrcon.exe, which is not Source RCON — so the
+      password is here for an operator running that tool, and it is masked and
+      write-only like the join password.
+    type: password
+    group: Server
+    file: { path: server.config.json, format: json, section: ServerSettings, key: RCONPassword }
+    validation:
+      max_length: 64
+
+  # ---- ServerSettings, network interface ----
+  - key: server_ip
+    label: Bind address
+    description: >-
+      The interface the direct-connection socket listens on. 0.0.0.0 listens on
+      every address the host has; a specific address is for a host with more
+      than one interface and a firewall that only forwards one of them.
+    type: string
+    default: 0.0.0.0
+    group: Network
+    file: { path: server.config.json, format: json, section: ServerSettings, key: ServerIP }
+    validation:
+      min_length: 7
+      max_length: 15
+      pattern: '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+  - key: port
+    label: Game port
+    description: >-
+      The TCP port for direct connections, allocated by the panel for this
+      instance and written into the file. Players who join through Steam do not
+      type it; it is the port a client uses for a direct connection and the one
+      a firewall has to forward.
+    type: int
+    group: Network
+    port: game
+    file: { path: server.config.json, format: json, section: ServerSettings, key: ServerGamePort }
+
+install:
+  # One anonymous SteamCMD download. The Tool is free and needs no owning
+  # account; its depots carry the whole server, so no step follows.
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+# The process takes no console input when it is started with its arguments:
+# `help` and `quit` written to stdin changed nothing in a real run, and the
+# interactive console the wiki describes belongs to the no-argument menu mode
+# the dedicated server shows when run bare. RCON is the game's own protocol,
+# not the Source dialect the panel's rcon console speaks, so no console
+# transport is declared at all.
+console:
+  mode: none
+
+# No query protocol: this build registers with its own master server over
+# HTTPS and relays players through Steam networking, and answers neither A2S
+# nor a text query on any port. `ss` on a running server shows the
+# direct-connection TCP socket and an ephemeral Steam UDP socket, nothing
+# queryable.
+queries: []
+
+backup:
+  # The world is a folder of SQLite databases under gamedata/savegames, one
+  # directory per world name. server.config.json is included so a restore comes
+  # back with the world's public listing and ports; gamedata/mods holds the
+  # mods a world's ModConfigEntries names, including hand-uploaded ones that no
+  # store can fetch again.
+  include:
+    - gamedata/savegames
+    - server.config.json
+    - gamedata/mods
+
+health:
+  # Readiness is the line the server prints once the world has loaded and the
+  # socket is bound: "Hosting on 0.0.0.0:<port>". It comes after the mod load,
+  # the world load and the chunk queue, so a probe on the port would call a
+  # generating world ready; the line is the moment the server can be joined.
+  type: none
+  log_pattern: 'Hosting on '
+  ready_timeout: 10m
+
+mods:
+  # Colony Survival loads its own mods: a folder under gamedata/mods whose
+  # modInfo.json names the mod. There is no loader to install, so the module
+  # declares none, and it may then declare stores but no providers.
+  loader: none
+  sources:
+    - provider: workshop
+      app_id: 366090
+      label: Steam Workshop
+    - provider: manual
+      label: Upload a mod folder
+  # No activation block: activation is per world in
+  # gamedata/savegames/<world>/worldconfig.json, whose ModConfigEntries is an
+  # array of objects (ModName, ModVersionLastKnown, Enabled). The activation
+  # schema edits one key's separated value, an XML element list or a KeyValues
+  # set, and none of those describes a JSON array of objects, so a block here
+  # would write a file the game cannot read. See docs/games/colony-survival.md.
+
+workshop:
+  enabled: true
+  # The items are published under the game, which is the app the client runs;
+  # the dedicated-server Tool has no workshop of its own.
+  app_id: 366090
+  # Each item lands as its own folder here, which is the directory the server
+  # scans. The folder name need not match the mod's name: a probe mod in a
+  # folder called gk-scan-probe loaded under the name its modInfo.json gave it.
+  mod_dir: gamedata/mods

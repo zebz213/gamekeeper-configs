@@ -1,0 +1,479 @@
+schema: 1
+id: pre-fortress-2
+name: Pre-Fortress 2
+version: 1.0.0
+homepage: https://prefortress.com/
+description: >-
+  Pre-Fortress 2 is a free Team Fortress 2 demake — the 2007-era classes and
+  maps rebuilt on the Source SDK 2013 engine — and its dedicated server is the
+  SDK's own srcds started with -game pf2. The engine is the free Source SDK
+  Base 2013 Dedicated Server Tool (244310), whose depots carry srcds_linux and
+  srcds.exe with the bin/ tree they load; the game's content is not a depot at
+  all but a 2.84 GB 7z archive the mod publishes in two split volumes on its
+  GitHub release, which the panel's extract step reads as one archive. A full
+  install is 6.5 GB of content beside 1.0 GB of engine, so a host needs about
+  12 GB free while the volumes are still on disk. Operator settings live in
+  pf2/cfg/server.cfg, the console script the engine runs at start and again at
+  every map load; the module binds the commands it exposes there, so a value
+  set on the page is the value the game runs with and every command it does
+  not declare survives.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The SDK 2013 dedicated server is an x86 build on every platform — Linux
+    ships an i386 srcds_linux and Windows a 32-bit srcds.exe — and Valve
+    publishes no arm64 Source 2013 server. An arm64 host would need an x86
+    emulation layer this module does not declare, and none was tried.
+
+# Facts cross-checked against the community AMP template set
+# (MIT) at 93c2d1da8aeb7e482b41f6d66f67ecaadbf38cd0,
+# 2026-11-17: the tool app id, the executable names, the working directory, the
+# launch flags, the ports and the config path. Everything else — the install,
+# the descriptions, the settings surface — is measured from the release itself
+# and from the engine's own behaviour.
+#
+# From api.steamcmd.net/v1/info/244310 on 2026-11-19: type Tool, freetodownload
+# 1, depots 244311 (729,415,899), 244312 (228,029,997) and 244313 (75,244,858),
+# 1,032,690,754 bytes in total. The engine joins Steam's session as the game it
+# serves, app 243750 (Source SDK Base 2013 Multiplayer), which is what the
+# vendor template sets in SteamAppId.
+steam:
+  app_id: 244310
+  # The vendor template installs into server/ and runs the engine there, so
+  # the layout this module declares is the one the mod's own instructions and
+  # every community recipe use.
+  install_dir: "server"
+
+# The release is a split 7z set: one 2,835,542,141-byte container cut into two
+# volumes at 7-Zip's own byte boundary. Each volume is its own download step
+# with its own digest, because a split set is not one pinnable file — the two
+# digests below are the ones GitHub publishes in the release's asset metadata
+# and the ones the bytes were measured to have. The extract step names the
+# .001 and opens the .002 beside it.
+#
+# Measured from the archive on 2026-11-19: 404 files, 18 folders,
+# 6,505,733,666 bytes, a `pf2/` tree at the root and three blocks of
+# LZMA2/LZMA with a BCJ2 filter. The largest member is a 240,409,472-byte
+# sound VPK; nothing approaches the per-file cap. The engine's bin/ tree and
+# the mod's pf2/bin/ plugins are separate: the first comes from the depot, the
+# second from this archive.
+install:
+  - { type: steamcmd, app_id: 244310 }
+  - type: download
+    url: "https://github.com/Pre-Fortress-2/pf2/releases/download/0.7.6/pf2_0.7.6.7z.001"
+    path: .dist/pf2_0.7.6.7z.001
+    sha256: "c320d8ab79a5165a0f88c4833d29d28ebfbda07951a6b080255fd88b731f12fe"
+  - type: download
+    url: "https://github.com/Pre-Fortress-2/pf2/releases/download/0.7.6/pf2_0.7.6.7z.002"
+    path: .dist/pf2_0.7.6.7z.002
+    sha256: "3fc7b3361fbee483397eb07f9072bf27ebaaa9db50ec6ecc10681c759d8e3125"
+  - type: extract
+    archive: .dist/pf2_0.7.6.7z.001
+    path: server
+    # The volumes are 2.84 GB; the tree they produce is what the server
+    # reads, and remove_archive deletes both of them on success.
+    remove_archive: true
+update:
+  # The same plan: the tool's app_update replaces the engine, and the release's
+  # volumes replace the content. A hotfix release changes the version in the
+  # three URLs and the two digests.
+  - { type: steamcmd, app_id: 244310, validate: true }
+  - type: download
+    url: "https://github.com/Pre-Fortress-2/pf2/releases/download/0.7.6/pf2_0.7.6.7z.001"
+    path: .dist/pf2_0.7.6.7z.001
+    sha256: "c320d8ab79a5165a0f88c4833d29d28ebfbda07951a6b080255fd88b731f12fe"
+  - type: download
+    url: "https://github.com/Pre-Fortress-2/pf2/releases/download/0.7.6/pf2_0.7.6.7z.002"
+    path: .dist/pf2_0.7.6.7z.002
+    sha256: "3fc7b3361fbee483397eb07f9072bf27ebaaa9db50ec6ecc10681c759d8e3125"
+  - type: extract
+    archive: .dist/pf2_0.7.6.7z.001
+    path: server
+    remove_archive: true
+
+runtime:
+  # srcds_linux, not the depot's srcds_run wrapper: srcds_run re-execs the
+  # engine after a crash, and a panel that already restarts a dead process
+  # would end up with two restart loops racing for the same port.
+  executable: server/srcds_linux
+  windows_executable: server/srcds.exe
+  # -game pf2, pf2/cfg/server.cfg and pf2/maps all resolve against server/,
+  # which is where the tool's depots and the mod's archive both land.
+  working_dir: "server"
+  env:
+    # srcds_linux opens libtier0_srv.so, libsteam_api.so and the rest from
+    # bin/, platform/ and the mod's own pf2/bin; a Linux loader searches none
+    # of them. Windows finds the same DLLs beside srcds.exe without help.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/server:{{ .install_dir }}/server/bin:{{ .install_dir }}/server/pf2/bin"
+    # The tool is not a game: the process joins Steam's session as the game it
+    # serves, Source SDK Base 2013 Multiplayer.
+    SteamAppId: "243750"
+  args:
+    # The mod folder, never a setting: -game names the directory the engine
+    # loads and runs from.
+    - "-game"
+    - "pf2"
+    # The panel's console is this process's standard input.
+    - "-console"
+    # Opens the Source RCON listener on the game port, for an operator's own
+    # client; the panel's console does not need it.
+    - "-usercon"
+    # No breakpad crash handler; the panel collects the exit status and console.
+    - "-nobreakpad"
+    # The game port: game protocol and Steam queries on UDP, RCON on TCP.
+    - "-port"
+    - "{{ .game_port }}"
+    # Bind every interface; the host's firewall decides who may reach it.
+    - "-ip"
+    - "0.0.0.0"
+    # The player cap, read once at start.
+    - "-maxplayers"
+    - "{{ .max_players }}"
+    # Server simulation rate. Source accepts 33, 66 or 100.
+    - "-tickrate"
+    - "{{ .tickrate }}"
+    # SourceTV's socket, held whether or not the broadcast is switched on.
+    - "+tv_port"
+    - "{{ .source_tv_port }}"
+    # The client port a listening server would use; on a dedicated server it is
+    # still reserved, so it is declared and passed together with the game port.
+    - "+clientport"
+    - "{{ .client_port }}"
+    - "+sv_logfile"
+    - "1"
+    # server.cfg is the script the game executes at start and at every map load.
+    - "+exec"
+    - "server.cfg"
+    # The map to load first. Without one the server starts with nothing loaded
+    # and accepts no connection, so it is required.
+    - "+map"
+    - "{{ .start_map }}"
+    - "+log"
+    - "on"
+  stop:
+    # The engine has no handler for either signal and saves nothing on the way
+    # out; the timeout only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, two protocols: game traffic and Steam's A2S queries arrive on
+  # UDP, and the Source RCON listener opened by -usercon is TCP on the same one.
+  - { key: game, label: Game and Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON on the game port, protocol: tcp, default: 27015 }
+  - { key: client, label: Client port, protocol: udp, default: 27005 }
+  - { key: source_tv, label: SourceTV, protocol: udp, default: 27020 }
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Launch
+
+variables:
+  # Every key in Server, Gameplay and Network is one command in
+  # pf2/cfg/server.cfg, the console script the engine executes at start and at
+  # every map load. The panel writes the file from these declarations and edits
+  # one command's value in place on a save; a command this module does not
+  # declare, a comment and the file's own order survive.
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the game's own browser and in Steam's server
+      list. Written to pf2/cfg/server.cfg as hostname.
+    type: string
+    required: true
+    default: Pre-Fortress 2 server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: pf2/cfg/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect; an empty value leaves the server
+      open. Written to pf2/cfg/server.cfg as sv_password, which the engine keeps
+      in clear text and the panel masks. It is not the RCON password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: pf2/cfg/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the panel's console and any external RCON client send. The
+      engine serves RCON over TCP on the game port once -usercon is passed, and
+      refuses a remote console while this is empty, so the field is required.
+      Written to pf2/cfg/server.cfg rather than passed on the command line, so
+      the process table does not show it.
+    type: password
+    required: true
+    group: Server
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: pf2/cfg/server.cfg, format: source, key: rcon_password }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server reports itself in. Source's codes are -1 for none,
+      0 East Coast US, 1 West Coast US, 2 South America, 3 Europe, 4 Asia,
+      5 Australia, 6 Middle East, 7 Africa and 255 the whole world. -1 is the
+      vendor template's value and leaves the entry out of every regional filter.
+    type: int
+    default: -1
+    group: Server
+    validation: { min: -1, max: 255 }
+    file: { path: pf2/cfg/server.cfg, format: source, key: sv_region }
+
+  - key: lan_only
+    label: LAN only
+    description: >-
+      Keeps the server off Steam's master list: no heartbeat, no
+      authentication and no non-class-C addresses. Off is the vendor template's
+      value and the right one for a public server. Written to
+      pf2/cfg/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: pf2/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: time_limit
+    label: Map time limit
+    description: >-
+      Game time on one map before it changes, in MINUTES: Source counts this
+      value in minutes, so 20 is twenty minutes. 0 disables the limit. Written
+      to pf2/cfg/server.cfg as mp_timelimit.
+    type: int
+    default: 30
+    group: Gameplay
+    validation: { min: 0, max: 120 }
+    file: { path: pf2/cfg/server.cfg, format: source, key: mp_timelimit }
+
+  - key: win_limit
+    label: Rounds before the map changes
+    description: >-
+      Rounds one team must win before the map rotates; 0 disables the limit and
+      is the vendor template's value. Written to pf2/cfg/server.cfg as
+      mp_winlimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 100 }
+    file: { path: pf2/cfg/server.cfg, format: source, key: mp_winlimit }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Let teammates damage each other. Off is the vendor template's value.
+      Written to pf2/cfg/server.cfg as mp_friendlyfire.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: pf2/cfg/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Let a player watch without joining a side. On is the vendor template's
+      value, and it is what makes a full server tolerable for someone waiting
+      for a slot. Written to pf2/cfg/server.cfg as mp_allowspectators.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: pf2/cfg/server.cfg, format: source, key: mp_allowspectators }
+
+  - key: auto_team_balance
+    label: Automatic team balancing
+    description: >-
+      How Source evens the teams: 0 off, 1 forcibly switch a player, 2 ask for
+      volunteers. 1 is the vendor template's value. Written to
+      pf2/cfg/server.cfg as mp_autoteambalance.
+    type: select
+    group: Gameplay
+    default: "1"
+    options: ["0", "1", "2"]
+    file: { path: pf2/cfg/server.cfg, format: source, key: mp_autoteambalance }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Let a client fetch maps and models from the server itself when it joins
+      without them. On is the vendor template's value. Written to
+      pf2/cfg/server.cfg as sv_allowdownload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: pf2/cfg/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: allow_upload
+    label: Allow clients to upload files
+    description: >-
+      Accept the customisation files a client offers, sprays among them. Off is
+      the vendor template's value and keeps an unknown client from adding a
+      file to the server. Written to pf2/cfg/server.cfg as sv_allowupload.
+    type: bool
+    default: false
+    group: Network
+    file: { path: pf2/cfg/server.cfg, format: source, key: sv_allowupload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address a client downloads custom content from instead of the game
+      server, the usual FastDL web host. Empty keeps the server itself as the
+      source and is the vendor template's value. Written to
+      pf2/cfg/server.cfg as sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 400
+      pattern: '^(|https?://[^\s"]+)$'
+    file: { path: pf2/cfg/server.cfg, format: source, key: sv_downloadurl }
+
+  - key: max_file_size
+    label: Largest custom file
+    description: >-
+      Ceiling in MEGABYTES on one file a client may download from the server;
+      16 is the vendor template's value and the engine's own ceiling is 1023.
+      It has no effect while custom downloads are off. Written to
+      pf2/cfg/server.cfg as net_maxfilesize.
+    type: int
+    default: 16
+    group: Network
+    validation: { min: 1, max: 1023 }
+    file: { path: pf2/cfg/server.cfg, format: source, key: net_maxfilesize }
+
+  - key: min_rate
+    label: Minimum client rate
+    description: >-
+      Floor on the bandwidth one client may ask for, in bytes per second; 0
+      means no floor. 3500 is the vendor template's value and stops a client
+      configured for a modem from lagging the round. Written to
+      pf2/cfg/server.cfg as sv_minrate.
+    type: int
+    default: 3500
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: pf2/cfg/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_rate
+    label: Maximum client rate
+    description: >-
+      Highest bandwidth in bytes per second the server grants one client; 0 is
+      unlimited and is the vendor template's value. Written to
+      pf2/cfg/server.cfg as sv_maxrate.
+    type: int
+    default: 0
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: pf2/cfg/server.cfg, format: source, key: sv_maxrate }
+
+  - key: pure_server
+    label: sv_pure mode
+    description: >-
+      How strictly the engine checks a client's content: -1 no restriction,
+      0 and 1 allow files from the whitelist and refuse the rest, 2 allows only
+      whitelisted content. -1 is the vendor template's value. Written to
+      pf2/cfg/server.cfg as sv_pure.
+    type: int
+    default: -1
+    group: Network
+    validation: { min: -1, max: 2 }
+    file: { path: pf2/cfg/server.cfg, format: source, key: sv_pure }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as -maxplayers. The engine reads it once
+      at start; 24 is the vendor template's value and the game's own ceiling is
+      33 players (Team Fortress 2's limit, which this mod inherits).
+    type: int
+    default: 24
+    group: Launch
+    validation: { min: 1, max: 33 }
+
+  - key: tickrate
+    label: Tick rate
+    description: >-
+      Server simulation rate, passed as -tickrate. Source accepts 33, 66 or
+      100; 66 is the engine's own default and the vendor template's value.
+      Raising it costs CPU on every connected player.
+    type: select
+    default: "66"
+    group: Launch
+    options: ["33", "66", "100"]
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map. The prefix picks the mode:
+      ctf_ capture the flag, cp_ control points, koth_ king of the hill,
+      pl_ payload, plr_ payload race, ad_ attack-defend, arena_ or tc_. A custom
+      map is named the same way, by its file name without the .bsp extension,
+      once its BSP or VPK is in pf2/maps.
+    type: string
+    required: true
+    default: ctf_2fort
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+# pf2/cfg/server.cfg is the game's own console script: nothing renders it, every
+# setting above is bound to the command it sets and the panel edits that one
+# value in place. The release ships no server.cfg — its pf2/cfg holds the
+# engine's own files — so the panel creates the file from these declarations on
+# create, install or start, and the page says so.
+
+health:
+  # Source answers A2S on the game port; that is how Steam's server browser
+  # lists a server, so a server that answers nothing fails its start here
+  # instead of sitting "running" and unjoinable.
+  type: a2s
+  port_key: game
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 5m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # The engine reads commands from standard input and answers on standard
+  # output; the runtime attaches a stdin console's streams to a pseudo-terminal.
+  # The rcon listener exists for an operator's own client, not for the panel.
+  mode: stdin
+
+backup:
+  # The engine and the mod's own content come back with app_update 244310 and
+  # the release's volumes, so neither is in this set. What an operator cannot
+  # get back is the configuration the panel wrote, any map or addon placed by
+  # hand, and the logs the engine appends to.
+  include:
+    - server/pf2/cfg
+    - server/pf2/custom
+    - server/pf2/maps
+    - server/pf2/logs
+
+mods:
+  # Pre-Fortress 2 has no Steam Workshop of its own; its content is the mod's
+  # own maps and models, and a server-side plugin is a VDF/CFG addition under
+  # pf2/custom with no key/value list this schema binds. The module declares
+  # the manual source only and the Mods view shows what is installed without an
+  # order.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a map or addon

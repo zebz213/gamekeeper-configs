@@ -1,0 +1,145 @@
+schema: 1
+id: project-5-sightseer
+name: "Project 5: Sightseer Dedicated Server"
+version: 1.0.0
+homepage: https://project-5-sightseer.fandom.com/wiki/Project_5:_Sightseer_Wiki
+description: >-
+  Project 5: Sightseer's dedicated server. The server is the game itself (Steam
+  app 655780, a Windows/macOS/Linux title), so the install is a SteamCMD step
+  and an anonymous login is refused: a host needs a Steam account that owns the
+  game, configured in the panel's Steam credential store. The player is a .NET
+  Framework assembly, P5SServer.exe, so Linux runs it on the host's Mono
+  (mono-complete) and Windows runs the same .exe on the .NET Framework the
+  operating system ships. Every setting the server has is a launch argument:
+  the port, the server name, the world file and the public listing. -localPath
+  keeps the world and ServerConfig/ under the install instead of the OS user
+  profile, and ServerConfig/ is created here because the server expects it to
+  exist.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The game has no arm64 build and its server is a .NET Framework assembly,
+    which runs on Mono only where Mono is packaged. Nothing here was measured
+    on an arm64 host, so the module claims none.
+
+# Read from api.steamcmd.net/v1/info/655780 on 2026-11-19: type Game (not a
+# Tool), oslist windows,macos,linux, osarch 64, not free to download. The Linux
+# depot is 655782 at 1,454,129,839 bytes; the Windows depot is 655781 at
+# 1,444,490,704 and the two borrowed Steamworks redistributables (228983 at
+# 19,265,607 and 228987 at 29,664,201) are Windows-only. An anonymous login
+# answers "No subscription" (measured on CT201 against a real module), which is
+# why the install needs an account that owns the game.
+steam:
+  app_id: 655780
+  install_dir: "655780"
+
+# The player is a .NET Framework assembly: Linux needs the host's Mono package,
+# Windows does not. versions is optional (6 is the only upstream Linux line);
+# the panel prepends `mono` and checks `mono --version`.
+runtimes:
+  - kind: mono
+    versions: [6]
+    platforms: [linux-amd64]
+
+runtime:
+  # The depot installs into 655780/ and the player resolves its assets
+  # (linux64/, ServerConfig/) against its own directory, so the launch starts
+  # there. The panel prepends `mono` on Linux and runs the .exe directly on
+  # Windows.
+  executable: 655780/P5SServer.exe
+  windows_executable: 655780/P5SServer.exe
+  working_dir: "655780"
+  args:
+    - -port
+    - "{{ .game_port }}"
+    # The HTTP listener is what the in-game browser and a direct connect use;
+    # the community launch lines all carry it, so it is not a variable.
+    - -http
+    # Keep the world, ServerConfig/ and the log under the install instead of the
+    # OS user profile (Documents/Sightseer on Windows, the XDG data directory
+    # under Mono). The community launch line carries the same bare flag.
+    - -localPath
+    - -name
+    - "{{ .server_name }}"
+    - -fn
+    - "{{ .world_file }}"
+    - "{{ if .public }}-public{{ end }}"
+  env:
+    # The Linux depot's native libraries sit in 655780/linux64 beside the
+    # assembly. Mono adds no library path of its own, so the module names it.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/655780/linux64"
+  stop:
+    # The server's own graceful stop is the console command q (the vendor
+    # template exits with "q\n"); the signal is the panel's fallback, and Mono
+    # terminates the managed process on SIGTERM. Unmeasured: whether the world
+    # is written before the process exits.
+    signal: SIGTERM
+    timeout: 60s
+  ready_delay: 5s
+
+ports:
+  # The vendor's port list has one entry: TCP 5190 for game traffic. The
+  # community lines use 5180 and 5137 as examples, so 5190 is a default, not a
+  # requirement.
+  - { key: game, label: Game traffic, default: 5190, protocol: tcp }
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under in the in-game browser. It is passed
+      as -name and is the only human-readable identifier the server has.
+    type: string
+    required: true
+    default: "Project 5: Sightseer Server"
+    flag: -name
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^\x00\r\n]+$'
+  - key: world_file
+    label: World file
+    description: >-
+      The save the server loads, and creates when it does not exist, as -fn.
+      It is a file name rather than a path: with -localPath the server keeps
+      the world under its own directory. Two instances that share a world file
+      share the world.
+    type: string
+    default: World.dat
+    flag: -fn
+    validation:
+      min_length: 1
+      pattern: '^[^/\\\x00\r\n]+$'
+  - key: public
+    label: List the server publicly
+    description: >-
+      Adds -public so the server registers with the public lobby and appears in
+      the in-game browser. Off keeps it reachable only by address and port,
+      which is what a private group wants.
+    type: bool
+    default: true
+    flag: -public
+
+install:
+  - { type: steamcmd }
+  # The server expects a ServerConfig directory to exist for its admin and ban
+  # lists (the community's setup notes create it by hand). Creating it here
+  # gives the operator a place for admin.txt without a first-start failure.
+  - { type: mkdir, path: 655780/ServerConfig }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  # The player has a console and the vendor stops it with the command q on
+  # stdin.
+  mode: stdin
+
+health:
+  # Readiness is the line the server prints once it is listening; the vendor's
+  # own ready pattern matches it. No query protocol is declared because the
+  # player has none.
+  type: none
+  log_pattern: 'Game server started on port '
+  ready_timeout: 10m

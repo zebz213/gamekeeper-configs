@@ -1,0 +1,529 @@
+schema: 1
+id: call-of-duty-black-ops-plutonium-mod
+name: "Call of Duty: Black Ops (Plutonium Mod)"
+version: 1.0.0
+homepage: https://plutonium.pw/docs/server/t5/setting-up-a-server/
+description: >-
+  Call of Duty: Black Ops dedicated server for the Plutonium mod (T5, the
+  game's own engine name for Black Ops), Steam app 42700. Plutonium is a
+  Windows mod: its launcher fetches a bootstrapper plus the mod's own storage
+  directory, and that bootstrapper starts the game as a dedicated server on
+  t5mp. The module therefore deploys on windows-amd64; Linux needs Wine, which
+  this tree does not provision yet, so no Linux platform is claimed here. The
+  install finishes by running the official launcher once with -update-only,
+  which writes the bootstrapper and storage/t5 that the launch line needs; the
+  update plan runs the same command, because that is also how Plutonium updates
+  itself. The game files still need a Steam account that owns Black Ops. A
+  server key from Plutonium's platform is required too: the server registers
+  with Plutonium's backend, and the name players see in the server list comes
+  from that key rather than from any setting in the game's config. The operator
+  surface is Plutonium's storage/t5/dedicated.cfg, a Call of Duty console script
+  of `set <dvar> "<value>"` lines, so every setting the panel exposes is bound
+  to its dvar there and edited in place; commands the module does not declare —
+  the map rotation the operator wrote, rconWhitelistAdd lines, loadmod calls —
+  survive a save byte for byte.
+platforms: [windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Black Ops is a Windows x86_64 game: Steam reports the app as oslist windows
+    (plus an old macOS build of the same game) and the Plutonium bootstrapper is
+    a 32-bit Windows program, which the mod's own launcher setup fact pins as
+    WINEARCH=win32 in the community template. On an arm64 Linux host that would
+    need Wine plus an x86 emulation layer under a display; nothing of that was
+    attempted here, and no platform is claimed that was not rendered.
+
+# The game's own app: 42700 is what SteamCMD downloads, and the depots are
+# Windows depots. The instance keeps the game files in server/T5 and the
+# Plutonium tree beside them in server/Plutonium, which is the layout Plutonium's
+# own T5 setup page describes (a game folder, the launcher's tree next to it, the
+# start script in the parent folder).
+steam:
+  app_id: 42700
+  install_dir: server/T5
+
+# What the panel can do on its own: the game files, the directories Plutonium
+# expects, the official launcher, and running it once. `plutonium.exe
+# -update-only` is the config pack's own update script: it writes
+# bin/plutonium-bootstrapper-win32.exe and storage/t5, which the runtime
+# executable below needs. The program is inside the instance, the arguments are
+# an argv and there is no shell, so the launcher cannot become a second command.
+install:
+  - { type: steamcmd }
+  - { type: mkdir, path: server/Plutonium }
+  - type: download
+    url: https://cdn.plutonium.pw/updater/plutonium.exe
+    path: server/Plutonium/plutonium.exe
+  - type: run
+    path: server/Plutonium/plutonium.exe
+    args: [-update-only]
+    working_dir: server/Plutonium
+    # The launcher downloads the bootstrapper and the mod's storage tree; a
+    # fresh install on a slow host takes minutes. The step stops it at 15m.
+    timeout: 15m
+
+update:
+  # The Steam content is the game's own files; Plutonium's launcher is also its
+  # updater, so the update plan re-runs it with the same argument. The
+  # bootstrapper re-checks its own version when it starts, but the files it
+  # loads come from this tree.
+  - { type: steamcmd, validate: true }
+  - type: run
+    path: server/Plutonium/plutonium.exe
+    args: [-update-only]
+    working_dir: server/Plutonium
+    timeout: 15m
+
+runtime:
+  # The bootstrapper is what Plutonium's own start script runs, not the launcher:
+  # it is the process that boots the game in dedicated mode and it re-checks its
+  # own version on every start. It lives under the Plutonium tree, which is the
+  # working directory the start script changes into before running it.
+  windows_executable: bin/plutonium-bootstrapper-win32.exe
+  working_dir: server/Plutonium
+  args:
+    # t5mp is the multiplayer mode token. The sibling mode is t5sp, which boots
+    # the single-player/Zombies executable and executes dedicated_sp.cfg; a
+    # module cannot switch a bound file per mode, so this module is the
+    # multiplayer server and the doc names the Zombies shape.
+    - t5mp
+    # The game directory: the folder that holds BlackOps.exe and main/. Plutonium
+    # takes it as one argument, so it is passed absolute rather than relative to
+    # the working directory.
+    - "{{ .install_dir }}/server/T5"
+    - -dedicated
+    # The server key from platform.plutonium.pw/serverkeys. One key per server:
+    # the backend uses it to register the server and to authorise it.
+    - "+set"
+    - key
+    - "{{ .server_key }}"
+    # The mod folder the server loads from storage/t5/mods, empty for none. It is
+    # set before the config is executed, so a mod's own dvars can still be set by
+    # a file the operator adds there.
+    - "+set"
+    - fs_game
+    - "{{ .mod_name }}"
+    # The operator's settings, executed before the first map loads.
+    - "+exec"
+    - dedicated.cfg
+    # The port and the slot count are command-line dvars in Plutonium's own start
+    # script, set after the config is executed so they win over any value an
+    # operator left in dedicated.cfg.
+    - "+set"
+    - net_port
+    - "{{ .game_port }}"
+    - "+set"
+    - sv_maxclients
+    - "{{ .max_players }}"
+    # Load the first map of sv_maprotation once the config is in force; without
+    # it the server registers and then waits for a map.
+    - "+map_rotate"
+  stop:
+    # The launcher's own page says to close the console window first, which is a
+    # console close and therefore this signal. It was NOT measured: the module is
+    # rendered, not run, and the bootstrapper starts the game as a child process,
+    # so the signal may reach the launcher and leave the game running. See
+    # docs/games/call-of-duty-black-ops-plutonium-mod.md.
+    signal: SIGTERM
+    timeout: 45s
+
+ports:
+  # One UDP port carries the game. Plutonium's start script says so itself
+  # ("will load ... and listen on port %port% UDP!"), and its rcon is the Quake
+  # world rcon over that same UDP socket, not a TCP listener — which is why this
+  # module declares no separate rcon port and no TCP row.
+  - { key: game, label: Game and RCON, default: 28960, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: Network
+  - name: Gameplay
+  - name: Administration
+  - name: Mods
+
+variables:
+  # ---- Launch-line settings: they reach the game as +set flags ----
+
+  - key: server_key
+    label: Plutonium server key
+    description: >-
+      Key from Plutonium's server-key page, one per server. It is what registers
+      the server with Plutonium's backend and authorises it; without a valid key
+      the server does not come up in the server list. The name players see is
+      entered on that page and stored with the key, so it is not a setting in
+      the game's config and cannot be changed from here. The value is a secret:
+      the panel redacts it and never shows it back.
+    type: password
+    required: true
+    group: Server
+    validation:
+      min_length: 8
+      max_length: 128
+      pattern: '^[A-Za-z0-9_.:\-]+$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as sv_maxclients. Black Ops' multiplayer
+      playlists are written for 12 and 18 players, so a value above 18 has no
+      playlist to fill and the standard playlists reserve 18.
+    type: int
+    default: 18
+    group: Server
+    validation:
+      min: 1
+      max: 18
+
+  - key: mod_name
+    label: Mod folder
+    description: >-
+      Folder under Plutonium/storage/t5/mods that the server loads, passed as
+      fs_game; empty starts the unmodified game. The panel does not deploy mods
+      for this title — a Black Ops mod is a folder the game loads by this name,
+      not a plugin a loader discovers — so the folder is uploaded into the
+      instance and named here. Changing it restarts the server.
+    type: string
+    default: ""
+    group: Mods
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9_.\-]*$'
+
+  # ---- Server identity and rotation ----
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must enter to join; empty leaves the server open. Stored
+      as plain text in dedicated.cfg, so it is an ordinary field and not a
+      masked secret. It is not the RCON password.
+    type: string
+    default: ""
+    group: Server
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: g_password }
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n;]*$'
+
+  - key: gametype
+    label: Game type
+    description: >-
+      Game mode the rotation starts in, set as g_gametype. The rotation itself
+      can switch mode between maps with its own `gametype` tokens; this value is
+      the one in force before the first map and for maps that do not name one.
+    type: select
+    default: tdm
+    group: Server
+    options: [dm, tdm, dom, dem, sd, sab, koth, ctf]
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: g_gametype }
+
+  - key: maprotation
+    label: Map rotation
+    description: >-
+      The rotation the server walks, set as sv_maprotation and started by the
+      launch line's map_rotate. The value is a list of tokens the game reads in
+      order: `map <mapname>` loads a map and `gametype <mode>` sets the mode for
+      the maps that follow it, so `gametype tdm map mp_nuked gametype dm map
+      mp_hotel` is a two-map rotation in two modes. The default is the
+      distributed file's own rotation: its fourteen base maps followed by the
+      twelve DLC maps in the order the file lists them. A map the server does not
+      have ends the rotation at that point.
+    type: string
+    default: "map mp_array map mp_cracked map mp_crisis map mp_firingrange map mp_duga map mp_hanoi map mp_cairo map mp_havoc map mp_cosmodrome map mp_nuked map mp_radiation map mp_mountain map mp_villa map mp_russianbase map mp_berlinwall2 map mp_discovery map mp_kowloon map mp_stadium map mp_gridlock map mp_hotel map mp_outskirts map mp_zoo map mp_drivein map mp_area51 map mp_golfcourse map mp_silo"
+    group: Server
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: sv_maprotation }
+    validation:
+      min_length: 1
+      max_length: 2048
+      pattern: '^[^"\x00\r\n;]+$'
+
+  # ---- Network behaviour ----
+
+  - key: max_ping
+    label: Maximum ping
+    description: >-
+      Highest ping a player may have, in milliseconds; 0 disables the check. A
+      player above it is refused at connect, which is how a server keeps a
+      distant player from lagging the match.
+    type: int
+    default: 0
+    group: Network
+    unit: milliseconds
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: sv_maxPing }
+    validation:
+      min: 0
+      max: 1000
+
+  - key: timeout
+    label: Connection timeout
+    description: >-
+      Seconds a connection may stall before the player is dropped. The game's own
+      shipped value is 15; a higher value tolerates a lossy link but holds a dead
+      slot longer.
+    type: int
+    default: 15
+    group: Network
+    unit: seconds
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: sv_timeout }
+    validation:
+      min: 1
+      max: 600
+
+  - key: private_clients
+    label: Reserved slots
+    description: >-
+      Slots kept free for players who know the private password. They count
+      against the player limit rather than adding to it.
+    type: int
+    default: 0
+    group: Network
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: sv_privateClients }
+    validation:
+      min: 0
+      max: 18
+
+  - key: flood_protect
+    label: Chat flood protection
+    description: >-
+      How strictly the server rate-limits chat and command spam. The game's own
+      value is 4; Plutonium's config pack suggests 20 when an external admin tool
+      sends many commands over rcon, because a low value makes the server drop
+      them.
+    type: int
+    default: 4
+    group: Network
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: sv_floodProtect }
+    validation:
+      min: 0
+      max: 100
+
+  - key: reconnect_limit
+    label: Reconnect attempts
+    description: >-
+      How many times a client may retry a connection before the server refuses
+      it for a while.
+    type: int
+    default: 3
+    group: Network
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: sv_reconnectlimit }
+    validation:
+      min: 0
+      max: 100
+
+  - key: pure
+    label: Enforce pure clients
+    description: >-
+      Refuse a client whose game files differ from the server's. Off is what the
+      shipped config uses; on is the anti-cheat setting for a public server, at
+      the cost of refusing players with modified files.
+    type: bool
+    default: false
+    group: Network
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: sv_pure }
+
+  - key: fastdownload_url
+    label: Fast download URL
+    description: >-
+      HTTP address a client fetches mod content from instead of pulling it from
+      the game port. Empty disables it. The address must serve the mod's file
+      layout, and the mod folder it serves has to match the mod this server
+      loads.
+    type: string
+    default: ""
+    group: Network
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: sv_wwwBaseURL }
+    validation:
+      max_length: 256
+      pattern: '^(|https?://[^"\x00\r\n ;]+)$'
+
+  # ---- Gameplay ----
+
+  - key: allow_vote
+    label: Allow map vote
+    description: >-
+      Let players start a vote on the next map and game mode. Off is the shipped
+      value; a vote ends a rotation the operator wrote, which is why public
+      servers usually leave it off.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: g_allowvote }
+
+  - key: team_balance
+    label: Balance teams
+    description: >-
+      Move players to keep the two teams even. The shipped config has this on;
+      it is the one gameplay rule the distributed file leaves enabled.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: scr_teambalance }
+
+  - key: double_cod_points
+    label: Double COD points
+    description: >-
+      Award double experience for a finished match. Account progression is
+      Plutonium's, not the game's, so this changes the rate at which a player on
+      this server earns it.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: sv_doubleCoDPoints }
+
+  - key: wager_matches
+    label: Wager matches
+    description: >-
+      Enable the wager game modes (One in the Chamber, Gun Game, Sharpshooter,
+      Sticks and Stones). With it off, the four modes cannot be selected in the
+      rotation, and Plutonium's own config pack warns that starting one without
+      it causes script errors.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: xblive_wagermatch }
+
+  - key: voice
+    label: Voice chat
+    description: >-
+      Enable in-game voice chat. Off silences the server entirely; a competitive
+      server usually keeps it on and uses the quality setting below.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: sv_voice }
+
+  - key: voice_quality
+    label: Voice quality
+    description: >-
+      Voice codec quality, 1 to 9. Higher is clearer and costs more bandwidth per
+      talking player; the shipped value is 5.
+    type: int
+    default: 5
+    group: Gameplay
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: sv_voicequality }
+    validation:
+      min: 1
+      max: 9
+
+  # ---- Administration ----
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an external admin tool sends with each rcon command. Plutonium's
+      rcon is the Quake world rcon on the game port, so the panel's own console
+      cannot use it (its RCON client speaks the Source dialect) and this field is
+      for a tool such as IW4MAdmin. Empty disables remote commands. The game
+      stores it in plain text, and the panel writes it on every save without ever
+      reading it back.
+    type: password
+    secret: true
+    group: Administration
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: rcon_password }
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\x00\r\n;]+$'
+
+  - key: log_file
+    label: Game log file
+    description: >-
+      File the game writes its own match log to, relative to the game directory.
+      An external admin tool reads it, so the name must be unique per server when
+      several instances share a machine. The panel keeps its own console log
+      separately.
+    type: string
+    default: 'logs\games_mp.log'
+    group: Administration
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: g_log }
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[^"\x00\r\n;]+$'
+
+  - key: log_sync
+    label: Flush the log continuously
+    description: >-
+      Flush the game log as it is written instead of at the end of a match. Keep
+      it on when an admin tool tails the file; off saves a little I/O and loses
+      the lines leading to a crash.
+    type: bool
+    default: true
+    group: Administration
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: g_logSync }
+
+  - key: inactivity
+    label: Idle kick
+    description: >-
+      Seconds a player may sit idle before being kicked. The shipped value is
+      190; 0 disables the kick, which is what a server for spectators wants.
+    type: int
+    default: 190
+    group: Administration
+    unit: seconds
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: g_inactivity }
+    validation:
+      min: 0
+      max: 3600
+
+  - key: kick_ban_time
+    label: Kick-ban duration
+    description: >-
+      Seconds a kicked player stays banned and cannot rejoin. It applies to a kick
+      issued with a ban, not to an ordinary kick.
+    type: int
+    default: 300
+    group: Administration
+    unit: seconds
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: sv_kickBanTime }
+    validation:
+      min: 0
+      max: 86400
+
+  - key: allow_client_console
+    label: Allow the client console
+    description: >-
+      Let players open their own game console and run client commands. Off is the
+      shipped value, and on is only for a server whose players are trusted: the
+      console reaches server dvars a client should not change.
+    type: bool
+    default: false
+    group: Administration
+    file: { path: server/Plutonium/storage/t5/dedicated.cfg, format: cod, key: sv_disableClientConsole }
+
+  # ---- The file itself ----
+
+# dedicated.cfg is executed as console commands, so nothing renders it: every
+# dvar above is bound to its `set` line in the file and the panel edits that one
+# value in place. A commented-out setting, the operator's own rconWhitelistAdd
+# lines, a `loadmod` call and the file's order survive a save by construction.
+# Two facts force the file to be the store: Plutonium's config pack ships it with
+# the dvars an operator is expected to change, and the launch line executes it
+# (+exec dedicated.cfg) before the first map loads.
+
+# No health probe. The module's probes are A2S, a TCP connect, an HTTP request
+# and a log line, and this title offers none of them: its game port is UDP, its
+# query is the status request the Call of Duty series inherited from Quake 3, and
+# nothing here was measured to show an A2S reply. A declared probe would either
+# never pass or pass on a socket that is open before the server can accept a
+# player, so the module declares none rather than a check that lies; the doc
+# records the same gap for the console.
+
+console:
+  # The game's rcon is the Quake world rcon over the UDP game port; the panel's
+  # RCON client is the Source dialect and cannot speak it. The rcon_password
+  # setting above exists for an external tool, not for this console.
+  mode: none
+
+backup:
+  # The install is re-downloadable: the game from Steam, Plutonium's own tree from
+  # its launcher. What an operator cannot get back is the configuration the panel
+  # and the operator wrote, the mod folders, custom maps and fast-download
+  # content — all of it under Plutonium's storage directory. The game's own log
+  # directory is excluded: it is written on every match and can be large.
+  include:
+    - server/Plutonium/storage
+    - server/T5/main
+  exclude:
+    - server/Plutonium/storage/t5/logs
+    - server/T5/main/*.iwd

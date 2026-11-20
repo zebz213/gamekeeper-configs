@@ -1,0 +1,176 @@
+schema: 1
+id: windward-horizon
+name: Windward Horizon Dedicated Server
+version: 1.0.0
+homepage: https://www.tasharen.com/
+description: >-
+  Windward Horizon's dedicated server is a single .NET Framework assembly,
+  WHServer.exe, published as an unversioned WHServer.zip over HTTPS by the
+  game's own developer. The module pins the archive by its measured SHA-256 and
+  extracts the one member into server/; Linux runs the assembly on the host's
+  Mono and Windows runs the same .exe on the .NET Framework it ships. The
+  listen port, the bind address, the world, the server name and the public
+  listing are launch flags, and -app names the server's own directory so it
+  resolves Worlds/ and ServerConfig/ inside the instance rather than against
+  whatever directory it was started from. The admin and ban lists under
+  ServerConfig/ are plain text files the file manager owns.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The zip holds one x86 PE32 .NET assembly — the same file on every platform —
+    but Mono is an operating-system package the panel provisions nothing for,
+    and no arm64 host was tested. The module claims no arm64 lane.
+
+# Not a Steam title: the vendor publishes the server itself. t_7cd49f7c pinned
+# this source on 2026-11-19 (HTTPS, TLS verified, 95,849 bytes, sha256
+# ecba98d31f6a10013fc668d011135d1e41d4851e6725c51b38716ddae181675c). The
+# vendor rebuilt the archive during the batch — this module pins the bytes
+# measured on 2026-11-19T18:09Z: 96,952 bytes, sha256
+# b3a13b4b982728fecb0ee352d4cf8e3d2321f2898ee7b30197a660d715f3ac43,
+# Last-Modified Thu, 19 Nov 2026 17:19:19 GMT, one member WHServer.exe at
+# 223,232 bytes, zip entry 2026-11-19 12:16. The URL has no version and the
+# vendor publishes no checksum, so the digest is the pin: a replacement fails
+# the step rather than installing code nobody measured, and a rebuild needs a
+# new measurement in this block before the digest moves.
+install:
+  - type: download
+    url: "https://www.tasharen.com/wh/WHServer.zip"
+    path: .dist/WHServer.zip
+    sha256: "b3a13b4b982728fecb0ee352d4cf8e3d2321f2898ee7b30197a660d715f3ac43"
+  # The archive's root is the executable itself, so extracting at server/
+  # gives server/WHServer.exe and the working directory the vendor uses.
+  - type: extract
+    archive: .dist/WHServer.zip
+    path: server
+  # The game reads its admin list from ServerConfig/admin.txt beside the
+  # executable; creating the directory gives an operator somewhere to put it.
+  - { type: mkdir, path: server/ServerConfig }
+
+update:
+  - type: download
+    url: "https://www.tasharen.com/wh/WHServer.zip"
+    path: .dist/WHServer.zip
+    sha256: "b3a13b4b982728fecb0ee352d4cf8e3d2321f2898ee7b30197a660d715f3ac43"
+  - type: extract
+    archive: .dist/WHServer.zip
+    path: server
+
+# A .NET Framework assembly: mono on Linux, the system Framework on Windows.
+runtimes:
+  - kind: mono
+    versions: [6]
+    platforms: [linux-amd64]
+
+runtime:
+  executable: server/WHServer.exe
+  windows_executable: server/WHServer.exe
+  working_dir: server
+  args:
+    # This build names the socket -port rather than Windward's -tcp; the binary
+    # carries both tokens but the vendor template and the server's own line use
+    # -port.
+    - -port
+    - "{{ .game_port }}"
+    # -lan is the address the server binds, in the form the vendor template
+    # passes its application binding.
+    - -lan
+    - "{{ .bind_address }}"
+    - -http
+    # -app names the server's own directory so Worlds/ and ServerConfig/ are
+    # resolved inside the instance instead of against the shell's working
+    # directory. The vendor line passes the base directory the same way.
+    - -app
+    - "{{ .install_dir }}/server"
+    - -name
+    - "{{ .server_name }}"
+    - -world
+    - "{{ .world }}"
+    # Presence-only switch: passed when the listing is on, and an empty entry
+    # when it is off, which the token scanner has no flag to match.
+    - '{{ if .public }}-public{{ end }}'
+  stop:
+    # The server's own graceful exit is the console command q. The panel's stop
+    # is SIGTERM, which ends the Mono process; whether a world is written first
+    # is unmeasured.
+    signal: SIGTERM
+    timeout: 60s
+  ready_delay: 5s
+
+ports:
+  # The vendor's port list has one TCP socket, 5137, which is also the value
+  # its template uses.
+  - { key: game, label: Game traffic, default: 5137, protocol: tcp }
+
+console:
+  # The server has a writable console: q is its exit command.
+  mode: stdin
+
+health:
+  # Readiness is the line the executable prints once it is listening: the
+  # strings "Game server started on port " and " using protocol version " are
+  # in this binary, and the vendor template's ready expression matches the
+  # whole line.
+  type: none
+  log_pattern: 'Game server started on port [0-9]+ using protocol version [0-9]+'
+  ready_timeout: 5m
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Network
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the in-game browser, passed as -name. It matters
+      only when the server is listed publicly; a private server is joined by
+      address.
+    type: string
+    required: true
+    default: Windward Horizon Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: world
+    label: World name
+    description: >-
+      The world the server loads, or creates when it does not exist, passed as
+      -world. Give the name without a file suffix. A world that does not exist
+      yet is created by an admin in-game after connecting.
+    type: string
+    required: true
+    default: World
+    group: World
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^/\\\x00\r\n]+$'
+
+  - key: public
+    label: List the server publicly
+    description: >-
+      Adds -public so the server registers with the public lobby and appears in
+      the in-game browser. Off leaves a private server joined by address.
+    type: bool
+    default: false
+    group: Network
+
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The address the server binds, passed as -lan. 0.0.0.0 is every interface,
+      which is what a host with one address wants; a machine with several can
+      name the one its port forwarding points at. This build has no -ipv6 token
+      in its flag set, so the module claims no IPv6 lane.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    validation:
+      min_length: 1
+      max_length: 45
+      pattern: '^[0-9A-Fa-f:.]+$'

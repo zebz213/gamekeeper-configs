@@ -1,0 +1,515 @@
+schema: 1
+id: empyrion-galactic-survival
+name: Empyrion - Galactic Survival
+version: 0.1.0
+homepage: https://empyriongame.com/
+description: >-
+  Empyrion - Galactic Survival dedicated server, Steam tool 530870 (the game is
+  383120): the free server app Eleon publishes beside the game, whose depot
+  carries a Windows x86_64 Unity player and nothing else. The module runs it on
+  windows-amd64; Linux would need Wine plus an X display, which this tree does
+  not provision, so that lane is recorded in the catalogue rather than claimed.
+  One launch line starts the dedicated server itself — the shipped
+  EmpyrionDedicated.cmd goes through a launcher stub that spawns it as a child —
+  and the whole operator surface is one YAML file the panel edits key by key:
+  a ServerConfig block for the process and a GameConfig block for the world.
+  The panel's file is its own, because a Steam update rewrites the stock
+  dedicated.yaml and would take every setting with it.
+platforms: [windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 530870 declares osarch 64 and its one content depot, 530871, carries a
+    Windows x86_64 PE; Steam publishes no arm64 build of the server. Nothing was
+    attempted with an emulated prefix, and the module claims no platform it was
+    not rendered for.
+
+# App 530870 is "Empyrion - Galactic Survival Dedicated Server", type Tool,
+# freetodownload=1, parent 383120, oslist windows, osarch 64, installdir
+# "Empyrion - Dedicated Server"; read from api.steamcmd.net/v1/info/530870 on
+# 2026-11-18 (public build 26660180, built 2026-11-14). Depot 530871 is the
+# content: the public manifest is 11,886,918,128 bytes compressed and
+# 18,911,616,187 bytes installed, which is what the catalogue records. Depots
+# 1004 (Windows) and 1006 (Linux) are Steam's shared client libraries, and
+# 228988 is a sharedinstall depot borrowed from app 228980. The app's own launch
+# entry names EmpyrionLauncher.exe with -startDediWithGfx, which is the launcher
+# the module deliberately does not run.
+steam:
+  app_id: 530870
+  install_dir: .
+
+install:
+  # The app is windows-only, so SteamCMD would install the host's own platform
+  # and get nothing but Linux Steamworks libraries on a Linux host. AMP's
+  # template carries the same instruction as ForceDownloadPlatform=Windows.
+  - { type: steamcmd, force_platform: windows }
+
+update:
+  # A validate re-checks the depot. It also restores the stock dedicated.yaml
+  # the depot ships, which is why the module's settings live in its own file
+  # (see runtime) rather than in the one an update rewrites.
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+runtime:
+  # The shipping dedicated server. The app also ships EmpyrionLauncher.exe,
+  # which Steam's own launch entry names and EmpyrionDedicated.cmd runs; it
+  # starts the real server as a child and exits, so a supervisor that watched
+  # the launcher would be signalling a process the game does not listen to.
+  # AlphaGSM's module wiki records the same split from the other side: on Linux
+  # the launcher's detached child is torn down with the display it was given,
+  # and the direct binary is the contract.
+  windows_executable: DedicatedServer/EmpyrionDedicated.exe
+  # The depot root. The server resolves its DedicatedServer/, Content/ and
+  # Saves/ trees against it, and the shipped .cmd files run from there.
+  working_dir: .
+  args:
+    # -batchmode and -nographics are the headless Unity switches the shipped
+    # EmpyrionDedicated_NoGraphics.cmd exists for; the community AMP template
+    # and AlphaGSM's validated Linux line both pass them.
+    - -batchmode
+    - -nographics
+    # Two argv entries: the switch and its file name. The game takes the path as
+    # the next argument, and a single "-dedicated x.yaml" entry would reach it as
+    # one string the parser does not split.
+    - -dedicated
+    - instance-dedicated.yaml
+    # Unity writes Player.log under the account's AppData/LocalLow directory
+    # unless it is told otherwise. "-" sends the log to standard output, which is
+    # what the panel captures and what the readiness line below arrives on.
+    - -logFile
+    - "-"
+  stop:
+    # A Unity player has no console command to ask for a clean shutdown: the
+    # game's own save-on-exit command (saveandexit) is on the Telnet console,
+    # which the panel cannot drive yet. A stop therefore delivers the console
+    # interrupt the game's window takes, and whatever changed since the last
+    # autosave is lost. The timeout leaves room for the playfield servers the
+    # dedi spawns to be torn down.
+    signal: SIGINT
+    timeout: 60s
+  ready_delay: 10s
+
+ports:
+  # The game derives a contiguous range from ServerConfig.Srv_Port: its own
+  # guide tells an operator to forward 30000-30004, and AlphaGSM measured the
+  # playfield-status listener on Srv_Port+3. Only Srv_Port and Tel_Port are
+  # written by the panel; the numbers here are declared so the allocator keeps
+  # two instances' ranges apart, and they have to move as a block.
+  - { key: game, label: Game, default: 30000, protocol: udp }
+  - { key: query, label: Steam query, default: 30001, protocol: udp }
+  # 30002 is part of the range the game's guide asks for; no published recipe
+  # says which socket it carries.
+  - { key: playfield, label: Playfield traffic, default: 30002, protocol: udp }
+  # Srv_Port+3, where the dedi listens for its own playfield server processes.
+  - { key: status, label: Playfield status, default: 30003, protocol: tcp }
+  - { key: telnet, label: Telnet console, default: 30004, protocol: tcp }
+
+console:
+  # The server's admin console is a raw Telnet listener (Tel_Port) that takes
+  # the password as its first line and then the game's own commands — saveandexit,
+  # plys, setrole, stoppf. It is not Source RCON, which is the only remote console
+  # this panel speaks, so there is no mode to declare here: an input box on
+  # standard input would promise a console a -batchmode player does not read.
+  mode: none
+
+health:
+  # Readiness is the dedi's own listening line, the text the community template's
+  # ready regex matches ("-LOG- Server started listening on port …"). No probe is
+  # declared: the Steam query socket has no recipe that answers A2S from the
+  # server, and AlphaGSM's validated readiness surface is the TCP playfield
+  # listener on Srv_Port+3, whose address binding nobody has observed. The first
+  # start generates the galaxy and can take minutes, so the window is wide.
+  type: none
+  log_pattern: 'Server started listening on port [0-9]+'
+  ready_timeout: 20m
+
+backup:
+  # Saves is the world (SaveDirectory), including the per-save copies of the
+  # scenario data the server writes there, and the panel's YAML file is the
+  # settings it ran under. Content/Scenarios holds the installed scenarios and
+  # the depot itself is ~19 GB; both are re-installable, so the archive leaves
+  # them out. Logs are what a restore does not need.
+  include:
+    - Saves
+    - instance-dedicated.yaml
+  exclude:
+    - Logs
+    - Saved/Logs
+
+mods:
+  # The game loads every folder under Content/mods itself — a Game API mod is a
+  # directory of ECF/asset files with no load order and no list to reorder — so
+  # there is no activation block to declare. The Steam Workshop items this
+  # title's servers consume are scenarios and blueprints: a scenario is installed
+  # into Content/Scenarios and then named by the scenario setting below, which is
+  # not a mod store the panel can deploy into, so the module offers the manual
+  # store only.
+  loader: none
+  sources:
+    - provider: manual
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: World
+  - name: Rules
+  - name: Capacity
+  - name: Network
+
+variables:
+  # Everything below is a key in instance-dedicated.yaml, the file the launch
+  # line names. The panel created that file from these defaults, so its own
+  # defaults match the values the game's stock dedicated.yaml ships; a key the
+  # module does not declare is left to the game's compiled default, and an entry
+  # an operator adds by hand survives every save.
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server browser shows. The game publishes no length limit of
+      its own; the field caps it at 64 characters, which is what the hosted
+      panels for this title allow.
+    type: string
+    required: true
+    default: "Empyrion Server"
+    group: Server
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: Srv_Name }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: "^[^\\x00\\r\\n]*$"
+
+  - key: server_description
+    label: Description
+    description: >-
+      The line a player reads under the server name. The game's own
+      documentation gives it 127 characters and the value is one line, so a line
+      break would end it early.
+    type: string
+    default: ""
+    group: Server
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: Srv_Description }
+    validation:
+      max_length: 127
+      pattern: "^[^\\x00\\r\\n]*$"
+
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player gives to connect. Empty leaves the server open; the
+      game stores it in clear text in the file, and the panel masks the field
+      and writes it without reading it back.
+    type: password
+    group: Server
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: Srv_Password }
+    validation:
+      max_length: 64
+      pattern: "^[^\\x00\\r\\n]*$"
+
+  - key: public_server
+    label: List in the server browser
+    description: >-
+      Publish the server to Empyrion's own list. Off hides it from the browser
+      while a player who knows the address can still connect.
+    type: bool
+    default: true
+    group: Server
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: Srv_Public }
+
+  - key: save_directory
+    label: Save folder
+    description: >-
+      The directory below the install root the server keeps its worlds and
+      player data in. It is the folder this module's backup archives, so pointing
+      it somewhere else takes the world out of the archive; changing it on a
+      server that already has a world starts a new one, because the old saves are
+      not looked at. One directory name, no separators.
+    type: string
+    default: "Saves"
+    group: Server
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: SaveDirectory }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: "^[A-Za-z0-9][A-Za-z0-9 _.-]*$"
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: telnet_enabled
+    label: Telnet console
+    description: >-
+      Open the server's own admin console on the Telnet port. The console takes
+      its password first and then the game's commands (saveandexit, plys,
+      setrole, stoppf); the panel cannot drive it, so this is for an operator
+      with a raw client and should stay off on a host exposed to the internet.
+    type: bool
+    default: false
+    group: Access
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: Tel_Enabled }
+
+  - key: telnet_password
+    label: Telnet password
+    description: >-
+      The password the Telnet console asks for. It is stored in clear text in
+      the file and travels in clear text over TCP, so it is worth no more than
+      the network it crosses and should never be the join password.
+    type: password
+    group: Access
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: Tel_Pwd }
+    validation:
+      max_length: 64
+      pattern: "^[^\\x00\\r\\n]*$"
+
+  - key: easy_anti_cheat
+    label: Easy Anti-Cheat
+    description: >-
+      Ask clients to prove they run the game unmodified. A player joins an EAC
+      server only with EAC enabled in the game's options, so switching this on
+      locks out everyone who has not.
+    type: bool
+    default: true
+    group: Access
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: EACActive }
+
+  - key: deny_steam_family_sharing
+    label: Refuse Steam Family Sharing
+    description: >-
+      Turn away players who are playing the game through another account's
+      library. Off lets a Family Sharing player join; on limits the server to
+      accounts that own the game.
+    type: bool
+    default: false
+    group: Access
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: DisableSteamFamilySharing }
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: game_name
+    label: Save name
+    description: >-
+      The name of the save the server loads and writes: a new name starts a new
+      galaxy on the next start, and the old one stays on disk under that name.
+      The game's own file uses one token here, so spaces become part of the
+      directory name; the field refuses separators and path characters.
+    type: string
+    required: true
+    default: "DediGame"
+    group: World
+    file: { path: instance-dedicated.yaml, format: yaml, section: GameConfig, key: GameName }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: "^[A-Za-z0-9][A-Za-z0-9 _.-]*$"
+
+  - key: mode
+    label: Game mode
+    description: >-
+      Survival is the game with hunger, oxygen, resource gathering and hostile
+      life; Creative gives infinite blocks and no threats. The choice is written
+      into the world when it is created, so changing it on an existing save does
+      not convert that save.
+    type: select
+    default: Survival
+    options: [Survival, Creative]
+    group: World
+    file: { path: instance-dedicated.yaml, format: yaml, section: GameConfig, key: Mode }
+
+  - key: seed
+    label: World seed
+    description: >-
+      The number the galaxy is generated from. The same seed makes the same
+      galaxy, and the game's own file rejects 0 and negative numbers. It is used
+      when the world is created, so a running save keeps the galaxy it has.
+    type: int
+    default: 1011345
+    group: World
+    file: { path: instance-dedicated.yaml, format: yaml, section: GameConfig, key: Seed }
+    validation:
+      min: 1
+      max: 9999999
+
+  - key: scenario
+    label: Scenario
+    description: >-
+      The scenario folder under Content/Scenarios the galaxy is built from.
+      "Default Multiplayer" is the vanilla galaxy; a community scenario such as
+      Reforged Eden is installed into Content/Scenarios first and named here
+      exactly as its folder is spelled. The server reads the scenario from the
+      save once the world exists, so switching it on a running save does not
+      swap the galaxy.
+    type: string
+    default: "Default Multiplayer"
+    group: World
+    file: { path: instance-dedicated.yaml, format: yaml, section: GameConfig, key: CustomScenario }
+    validation:
+      max_length: 96
+      pattern: "^[^\\x00\\r\\n]*$"
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: allowed_blueprints
+    label: Blueprints
+    description: >-
+      What a player may produce in the factory. None switches the blueprint
+      system off entirely, StockOnly allows the game's own blueprints, and All
+      allows everything published.
+    type: select
+    default: All
+    options: [All, StockOnly, None]
+    group: Rules
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: AllowedBlueprints }
+
+  - key: max_allowed_size_class
+    label: Largest blueprint class
+    description: >-
+      The size class a spawned or produced structure may have, by device count:
+      1 is the smallest and 50 the largest the file documents, 0 removes the
+      limit. The game's own warning is that a very large structure costs the
+      server real performance, which is why 10 is the shipped value.
+    type: int
+    default: 10
+    group: Rules
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: MaxAllowedSizeClass }
+    validation:
+      min: 0
+      max: 50
+
+  - key: playfield_boot_timeout
+    label: Playfield boot timeout
+    description: >-
+      Seconds a playfield server process is given to start before the dedi kills
+      it and disconnects everyone on it. A large scenario or a slow disk needs
+      more than the shipped 90; too low and a warp arrives as a timeout.
+    type: int
+    default: 90
+    unit: seconds
+    group: Rules
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: TimeoutBootingPfServer }
+    validation:
+      min: 30
+      max: 600
+
+  # ---------------------------------------------------------------------------
+  # Capacity
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may be connected at once. The shipped value is 8. The
+      real limit is memory, because every planet, moon or sector someone stands
+      on runs its own playfield server process: eight players on one planet are
+      cheap, eight on eight planets are not.
+    type: int
+    default: 8
+    group: Capacity
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: Srv_MaxPlayers }
+    validation:
+      min: 1
+      max: 100
+
+  - key: reserved_playfields
+    label: Idle playfield servers
+    description: >-
+      How many playfield server processes are kept warm and idle. A higher
+      number shortens the wait when a player warps to an unloaded playfield and
+      costs memory while nobody is there; the game's own documentation suggests
+      at least 2 for a busy public server.
+    type: int
+    default: 1
+    group: Capacity
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: Srv_ReservePlayfields }
+    validation:
+      min: 0
+      max: 10
+
+  - key: parallel_logins
+    label: Simultaneous logins
+    description: >-
+      How many players may be logging in at the same time; the rest wait their
+      turn in a queue. The game added both the queue and this limit so a busy
+      restart does not lock the server up.
+    type: int
+    default: 5
+    group: Capacity
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: PlayerLoginParallelCount }
+    validation:
+      min: 1
+      max: 50
+
+  - key: login_queue_size
+    label: Login queue length
+    description: >-
+      How many players are held in the queue while the server is full or busy
+      logging others in. A player past the end of it is refused rather than
+      left waiting.
+    type: int
+    default: 10
+    group: Capacity
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: PlayerLoginFullServerQueueCount }
+    validation:
+      min: 0
+      max: 100
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  # The two numbers below are the panel's allocations carried into the file:
+  # the game reads its port from the file and nowhere else, and the rest of its
+  # range is derived from Srv_Port.
+  - key: server_port
+    label: Game port
+    description: >-
+      The port game traffic uses, and the number the rest of the game's range is
+      derived from: the query socket follows it and the playfield-status
+      listener sits three above it. The panel allocated this number and writes
+      it into the file.
+    type: int
+    group: Network
+    port: game
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: Srv_Port }
+
+  - key: console_port
+    label: Telnet port
+    description: >-
+      The port the admin console listens on, TCP only. It is independent of the
+      game port, and the panel allocated it.
+    type: int
+    group: Network
+    port: telnet
+    file: { path: instance-dedicated.yaml, format: yaml, section: ServerConfig, key: Tel_Port }
+
+# Not exposed, and why:
+#
+#   Srv_StopPeriod is the timer that stops every playfield server every n real
+#   hours. The stock file switches it off by commenting the line out, and a
+#   binding cannot express "commented out": writing the key would either leave a
+#   number the game obeys or a number it cannot parse. An operator who wants the
+#   periodic restart edits the file in the Files tab.
+#
+#   PlayerLoginVipNames and AdminConfigFile name lists and files rather than
+#   values: the first is a comma-separated set of SteamIDs, the second is a path
+#   to adminconfig.yaml, whose entries are lists of SteamIDs under permission
+#   levels. This schema binds one key to one value, and adminconfig.yaml is a
+#   repeated-key file the panel would rewrite a single line of. Both are managed
+#   in the file by hand.
+#
+#   The Diff* difficulty block is commented out in the stock file and only
+#   applies to a world that does not exist yet. Writing an explicit value for a
+#   dozen settings the operator never opened would turn the game's own defaults
+#   into the panel's opinion of them, so the block is left to the file.
+#
+#   HeartbeatServer, HeartbeatClient, LogFlags and KickPlayerWithPing are
+#   documented tuning keys whose wrong value costs a healthy server: a heartbeat
+#   timeout that is too short kills playfields, a ping cap that is too low locks
+#   honest players out. They stay in the file where the stock comments explain
+#   them.
+#
+#   SaveDirectory is declared because the panel's own backup archives it; nothing
+#   else in the file is left out of the settings page for a reason other than the
+#   ones above.

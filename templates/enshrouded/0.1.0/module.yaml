@@ -1,0 +1,534 @@
+schema: 1
+id: enshrouded
+name: Enshrouded
+version: 0.1.0
+homepage: https://enshrouded.com/
+description: >-
+  Enshrouded dedicated server, Steam tool 2278520 (the game is app 1203620):
+  Keen Games ships the server as a free Tool whose one content depot carries a
+  Windows x86_64 program and no Linux build, so the module runs that program on
+  windows-amd64 and, on linux-amd64, under the Proton build the panel
+  provisions. The server is started with no arguments: one JSON document beside
+  the executable, enshrouded_server.json, carries the whole operator surface —
+  the browser name, the single UDP port the browser and the game share, the
+  player cap, the chat switches and the difficulty preset with the keys behind
+  it. The panel edits the keys it declares in that file in place, so the four
+  user groups the server generates with their own passwords, the ban list and
+  every key the page does not expose survive a save. A start that gets as far as
+  hosting prints "[Session] 'HostOnline' (up)!", which is the readiness line;
+  the server has no command input, so the panel offers no console.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 2278520 declares osarch 64 and its one content depot, 2278521, is
+    oslist windows and carries an x86_64 PE. Steam publishes no arm64 build and
+    Proton is an amd64 program, so this module claims no arm64 lane. Emulating
+    the Windows build with Wine and box64 was not attempted and is not claimed.
+
+# App 2278520 is "Enshrouded Dedicated Server", type Tool, freetodownload=1,
+# parent game 1203620, oslist windows, osarch 64, installdir
+# "EnshroudedServer"; read from api.steamcmd.net/v1/info/2278520 on 2026-11-18
+# (public branch build 26430253, updated 2026-11-04). Depot 2278521 is the
+# content: its public manifest is 3,602,183,216 bytes compressed and
+# 8,047,349,315 installed. Depot 1004 (Windows) is Steam's shared client
+# library borrowed from app 1007 at 67,863,136, 1006 (Linux) is its Linux
+# sibling at 111,284,048, and 228989 is a sharedinstall depot from app 228980.
+# Its one launch entry is enshrouded_server.exe with no arguments.
+steam:
+  app_id: 2278520
+  install_dir: .
+
+install:
+  # The depot is windows-only. SteamCMD on a Linux host would otherwise install
+  # nothing but the Linux Steamworks libraries and report success, which is the
+  # same trap Astroneer documents for its Windows-only tool.
+  - { type: steamcmd, force_platform: windows }
+
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+runtimes:
+  # The same Windows program on both platforms: Proton on Linux only, which the
+  # panel prepends itself (`runtime/proton/<build>/proton run <program>` with
+  # STEAM_COMPAT_DATA_PATH inside the instance). No build is pinned: nothing has
+  # measured this title against a specific Proton release, so the module takes
+  # the panel's newest pinned build rather than inventing a preference. If a run
+  # ever stalls before the server prints anything, GE-Proton10-34 is the build
+  # the panel also carries — Astroneer's measured case for the 11.x shim.
+  - kind: proton
+    platforms: [linux-amd64]
+
+runtime:
+  # The depot root holds enshrouded_server.exe, and the server writes
+  # enshrouded_server.json, savegame/ and logs/ beside it, resolving every one
+  # of those relative paths against its own working directory.
+  executable: enshrouded_server.exe
+  windows_executable: enshrouded_server.exe
+  working_dir: .
+  env:
+    # The server is a Tool whose Steam integration registers as its parent
+    # game: the in-game browser and the Steam favourites list key off the game's
+    # app id, not the tool's. The community template sets the same value.
+    SteamAppId: "1203620"
+  # No arguments at all. The game's own installation guide starts the executable
+  # bare, and every setting this module owns reaches it through the JSON file.
+  args: []
+  stop:
+    # The world is autosaved every five minutes (Keen's dedicated-server FAQ),
+    # and the server documents no shutdown command and no save-on-signal. A stop
+    # is a service SIGTERM, so it can lose whatever changed since the last
+    # autosave; the timeout leaves room for the process to write its log and
+    # exit rather than be killed mid-write.
+    signal: SIGTERM
+    timeout: 60s
+  ready_delay: 15s
+
+ports:
+  # One port, named by the file's queryPort: Keen's FAQ says the server uses it
+  # and otherwise only Steam's own ports, and current builds have no second
+  # gamePort (older guides still name 15636, which a 1.0 server does not open).
+  # It is UDP, which is what the server browser query and Steam networking use;
+  # the file key is the authority, so the variable below carries the allocation.
+  - { key: game, label: Game and query, default: 15637, protocol: udp }
+
+console:
+  # The server has no command input: administration is the in-game menu, the
+  # ban list and the user groups in the JSON file. Declaring stdin would offer a
+  # console whose lines go nowhere, so this title has none. The process's output
+  # is still captured, which is where the readiness line below comes from.
+  mode: none
+
+health:
+  # No probe. The declared port is UDP and the server documents no query
+  # protocol of its own; the browser listing goes through Steam. Readiness is
+  # the line Keen's FAQ names as the "fully started" indicator, which the server
+  # prints once it is hosting: "[Session] 'HostOnline' (up)!". A first start
+  # builds the world before that, so the window is wide.
+  type: none
+  log_pattern: '\[Session\] ''HostOnline'' \(up\)!$'
+  ready_timeout: 15m
+
+backup:
+  # The world is what a restore cannot regenerate: savegame/ holds one file per
+  # world (Keen measures 1 MB at the start and up to about 100 MB for built-up
+  # ones). The JSON file is included because the four user groups' passwords and
+  # the ban list live only there and the panel binds neither, so a restore
+  # without it would lose the passwords and the game would generate new ones.
+  # logs/ is left out: the server archives its own previous logs and a restore
+  # does not need them.
+  include:
+    - savegame
+    - enshrouded_server.json
+
+# No mods block. The game has no mod loader, no ordered activation list and no
+# Workshop; Keen documents none, and the server reads no directory of plugins.
+# The Mods view therefore has nothing to offer for this title rather than a
+# store it cannot deploy from.
+
+variable_groups:
+  - name: Server
+  - name: Network
+  - name: Players
+  - name: Chat
+  - name: Difficulty
+  - name: Survival
+  - name: World
+  - name: Enemies
+  - name: Time of day
+
+variables:
+  # Every setting below is a member of enshrouded_server.json at the instance
+  # root, bound with `format: json` and the object path as its section. The
+  # panel writes only the keys it declares, so the arrays the server owns —
+  # userGroups (with its generated passwords), bannedAccounts and tags — and any
+  # key a later game version adds survive a save byte for byte.
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the in-game server list shows. Keen's configuration article asks
+      for a non-offensive name because every player browsing sees it, and
+      documents no length limit; the field refuses a line break, which would end
+      the JSON string early. The game's own default is "Enshrouded Server".
+    type: string
+    required: true
+    default: "Enshrouded Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: enshrouded_server.json
+      format: json
+      key: name
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: server_port
+    label: Server port
+    description: >-
+      The one port the server binds, written to the file's queryPort. The
+      server browser queries it, the game's traffic travels over it, and Keen's
+      FAQ names it as the only port besides Steam's own that has to be reachable.
+      The panel allocates it, writes the number into the file on create and on
+      every later write, and opens it for UDP; there is no second game port in
+      current builds.
+    type: int
+    group: Network
+    port: game
+    file:
+      path: enshrouded_server.json
+      format: json
+      key: queryPort
+
+  # ---------------------------------------------------------------------------
+  # Players
+  # ---------------------------------------------------------------------------
+  - key: slot_count
+    label: Player slots
+    description: >-
+      How many players may be connected at once, 1 to 16. Keen's article gives
+      that range and warns that every slot adds load on the host. The file's
+      user groups can reserve slots for themselves; keep their total at or below
+      this number, because a reservation is taken out of the same 16.
+    type: int
+    default: 16
+    group: Players
+    validation:
+      min: 1
+      max: 16
+    file:
+      path: enshrouded_server.json
+      format: json
+      key: slotCount
+
+  # ---------------------------------------------------------------------------
+  # Chat
+  # ---------------------------------------------------------------------------
+  - key: enable_voice_chat
+    label: Voice chat
+    description: >-
+      Turn voice chat on for the server. Keen's file defaults it off, and the
+      mode below only matters when this is on.
+    type: bool
+    default: false
+    group: Chat
+    file:
+      path: enshrouded_server.json
+      format: json
+      key: enableVoiceChat
+
+  - key: voice_chat_mode
+    label: Voice chat mode
+    description: >-
+      Proximity is the game's default: voices carry as far as the characters
+      can hear each other. Global sends every voice to the whole server.
+    type: select
+    options: [Proximity, Global]
+    default: Proximity
+    group: Chat
+    file:
+      path: enshrouded_server.json
+      format: json
+      key: voiceChatMode
+
+  - key: enable_text_chat
+    label: Text chat
+    description: >-
+      Turn the server's text chat on. It is off in the file the game writes, so
+      a fresh server has no chat until this is turned on.
+    type: bool
+    default: false
+    group: Chat
+    file:
+      path: enshrouded_server.json
+      format: json
+      key: enableTextChat
+
+  # ---------------------------------------------------------------------------
+  # Difficulty
+  # ---------------------------------------------------------------------------
+  - key: difficulty_preset
+    label: Difficulty preset
+    description: >-
+      The world's difficulty as a whole. Default continues how Enshrouded played
+      up to 0.7.3.0; Relaxed brings fewer enemies and more loot; Hard makes
+      enemies more numerous and more aggressive; Survival adds survival
+      mechanics on top of that; Custom is the only setting under which the
+      individual values on the other tabs are read at all. The presets themselves
+      are the game's, and a value the server does not recognise stops it at
+      start, so the field offers exactly the five words Keen documents.
+    type: select
+    options: [Default, Relaxed, Hard, Survival, Custom]
+    default: Default
+    group: Difficulty
+    file:
+      path: enshrouded_server.json
+      format: json
+      key: gameSettingsPreset
+
+  # ---------------------------------------------------------------------------
+  # Survival
+  # ---------------------------------------------------------------------------
+  - key: enable_durability
+    label: Weapon durability
+    description: >-
+      Weapons wear out and break. Off makes them last forever. Only applied when
+      the difficulty preset is Custom; the game's own default is on.
+    type: bool
+    default: true
+    group: Survival
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: enableDurability
+
+  - key: enable_starving_debuff
+    label: Hunger and starvation
+    description: >-
+      Turn hunger on: a character that eats and drinks nothing loses health
+      periodically until it dies. Off in the game's own default file. Only
+      applied when the difficulty preset is Custom.
+    type: bool
+    default: false
+    group: Survival
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: enableStarvingDebuff
+
+  - key: hunger_to_starving
+    label: Hungry state duration
+    description: >-
+      How long a character stays hungry before starvation sets in, in
+      nanoseconds — the unit Keen uses for this key and the time keys below. The
+      documented window is five to twenty minutes, which is 300000000000 to
+      1200000000000; the game's default is ten minutes (600000000000). Only
+      applied when the difficulty preset is Custom.
+    type: int
+    default: 600000000000
+    group: Survival
+    validation:
+      min: 300000000000
+      max: 1200000000000
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: fromHungerToStarving
+
+  - key: tombstone_mode
+    label: Items lost on death
+    description: >-
+      What a dead character leaves behind in its tombstone. Lose backpack
+      materials is the game's default, Everything drops the whole backpack, and
+      Keep everything leaves no tombstone at all. Only applied when the
+      difficulty preset is Custom.
+    type: select
+    options: [AddBackpackMaterials, Everything, NoTombstone]
+    default: AddBackpackMaterials
+    group: Survival
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: tombstoneMode
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: weather_frequency
+    label: Weather frequency
+    description: >-
+      How often new weather phenomena appear. Normal is the game's default;
+      Disabled removes them. Only applied when the difficulty preset is Custom.
+    type: select
+    options: [Disabled, Rare, Normal, Often]
+    default: Normal
+    group: World
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: weatherFrequency
+
+  - key: fishing_difficulty
+    label: Fishing difficulty
+    description: >-
+      How strong the fish fight in the fishing minigame: a stronger fish keeps
+      the minigame going longer. Normal is the game's default. Only applied when
+      the difficulty preset is Custom.
+    type: select
+    options: [VeryEasy, Easy, Normal, Hard, VeryHard]
+    default: Normal
+    group: World
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: fishingDifficulty
+
+  - key: taming_startle
+    label: Taming startle penalty
+    description: >-
+      What happens when a player startles wildlife while taming it. Lose some
+      progress is the game's default, Keep all progress removes the penalty and
+      Lose all progress starts the animal over. Only applied when the difficulty
+      preset is Custom.
+    type: select
+    options: [KeepProgress, LoseSomeProgress, LoseAllProgress]
+    default: LoseSomeProgress
+    group: World
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: tamingStartleRepercussion
+
+  - key: curse_modifier
+    label: Shroud curse
+    description: >-
+      Whether the Shroud curse can be caught from the enemies that carry it. Easy
+      turns it off, Hard doubles the chance relative to Normal, which is the
+      game's default. Only applied when the difficulty preset is Custom.
+    type: select
+    options: [Easy, Normal, Hard]
+    default: Normal
+    group: World
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: curseModifier
+
+  - key: glider_turbulences
+    label: Air turbulence while gliding
+    description: >-
+      Air turbulence pushes the glider around. Off is how the game behaved before
+      the setting existed; the game's default is on. Only applied when the
+      difficulty preset is Custom.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: enableGliderTurbulences
+
+  - key: flame_level_fog_removal
+    label: Flame level that clears the Shroud
+    description: >-
+      The Flame level a world must reach before Flame Altars can be placed inside
+      the Shroud, 1 to 11. Eleven is the final level, so a lower value unlocks
+      the feature sooner. Keen's 1.0 article gives the range as 0 to 20, but the
+      server clamps to 1 through 11 and plays 0 as 1 and 20 as 11, so the field
+      stops at what the game really accepts. Only applied when the difficulty
+      preset is Custom.
+    type: int
+    default: 11
+    group: World
+    validation:
+      min: 1
+      max: 11
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: flameLevelFogRemoval
+
+  # ---------------------------------------------------------------------------
+  # Enemies
+  # ---------------------------------------------------------------------------
+  - key: enemy_amount
+    label: Enemy amount
+    description: >-
+      How many enemies the world spawns. Automatic, new in 1.0 and the value the
+      server itself writes, scales a spawn to the number of players nearby. Only
+      applied when the difficulty preset is Custom.
+    type: select
+    options: [Few, Normal, Automatic, Many, Extreme]
+    default: Automatic
+    group: Enemies
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: randomSpawnerAmount
+
+  - key: aggro_pool_amount
+    label: Enemies attacking at once
+    description: >-
+      How many enemies are allowed to attack simultaneously. Normal is the
+      game's default. Only applied when the difficulty preset is Custom.
+    type: select
+    options: [Few, Normal, Many, Extreme]
+    default: Normal
+    group: Enemies
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: aggroPoolAmount
+
+  - key: pacify_all_enemies
+    label: Pacify all enemies
+    description: >-
+      Enemies ignore players until they are attacked. Bosses are exempt. Off in
+      the game's default. Only applied when the difficulty preset is Custom.
+    type: bool
+    default: false
+    group: Enemies
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: pacifyAllEnemies
+
+  # ---------------------------------------------------------------------------
+  # Time of day
+  # ---------------------------------------------------------------------------
+  - key: day_duration
+    label: Daytime length
+    description: >-
+      How long daytime lasts, in nanoseconds — Keen's unit for this key. The
+      documented window is two to sixty minutes, which is 120000000000 to
+      3600000000000; the game's default is thirty minutes
+      (1800000000000). Only applied when the difficulty preset is Custom.
+    type: int
+    default: 1800000000000
+    group: Time of day
+    validation:
+      min: 120000000000
+      max: 3600000000000
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: dayTimeDuration
+
+  - key: night_duration
+    label: Nighttime length
+    description: >-
+      How long nighttime lasts, in nanoseconds. Two to sixty minutes, which is
+      120000000000 to 3600000000000; the game's default is twelve minutes
+      (720000000000). Only applied when the difficulty preset is Custom.
+    type: int
+    default: 720000000000
+    group: Time of day
+    validation:
+      min: 120000000000
+      max: 3600000000000
+    file:
+      path: enshrouded_server.json
+      format: json
+      section: gameSettings
+      key: nightTimeDuration

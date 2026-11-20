@@ -1,0 +1,777 @@
+schema: 1
+id: counter-strike-condition-zero
+name: "Counter-Strike: Condition Zero"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/80/
+description: >-
+  Counter-Strike: Condition Zero dedicated server on the GoldSrc engine, from
+  the same free Half-Life Dedicated Server tool (Steam app 90) that serves
+  Counter-Strike 1.6. The difference is one SteamCMD step: this game's content
+  lives in a depot that names its mod, so app_update alone installs the
+  Half-Life base content and cstrike/ and the install is completed by
+  +app_set_config 90 mod czero, which is what steam.mod declares. SteamCMD then
+  writes czero/ beside cstrike/ — 22 maps, the game DLL (cs.so on Linux,
+  mp.dll on Windows), liblist.gam and the server.cfg the engine executes at
+  every map start — 1.38 GB in one anonymous install. The server takes one UDP
+  port for the game protocol, Steam's queries and rcon together, the panel's
+  console is the standard-input pipe rather than rcon, and every operator
+  setting is a command in czero/server.cfg, which the panel edits in place.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The engine is a 32-bit x86 program (hlds_linux is i386 and needs the i386 C
+    and C++ runtime through /lib/ld-linux.so.2). An amd64 host runs it, which is
+    the measured path on CT201; an arm64 host would need an x86 emulation layer
+    this module does not declare, and no arm64 host was tried.
+
+steam:
+  # App 90 is the free "Half-Life Dedicated Server" tool. An anonymous SteamCMD
+  # login installs it, and one install can host several GoldSrc games because
+  # each game's content is a depot of its own.
+  app_id: 90
+  install_dir: .
+  # The depot that carries this game's content names its mod (czero), so
+  # app_update 90 alone never fetches it. Measured on CT201 on 2026-11-18:
+  # app_update 90 wrote valve/ (529.8 MB) and cstrike/ (292.3 MB) and no czero/
+  # at all, and app_set_config 90 mod czero added czero/ (415.1 MB). The
+  # installed appmanifest lists depot 81 of app 80 as a shared depot only on the
+  # run that passed the config, which is the check that this field is
+  # load-bearing rather than decorative.
+  mod: czero
+install:
+  - { type: steamcmd, app_id: 90 }
+update:
+  - { type: steamcmd, app_id: 90, validate: true }
+
+runtime:
+  # The engine itself, not the depot's hlds_run wrapper: hlds_run is a shell
+  # script that restarts the engine in a loop, so a stop signal aimed at it
+  # would land on the script and leave the server running.
+  executable: hlds_linux
+  windows_executable: hlds.exe
+  # -game czero, czero/liblist.gam and czero/server.cfg all resolve against the
+  # directory the engine starts in, which is where SteamCMD wrote the install.
+  working_dir: .
+  # The engine dlopen()s libsteam_api.so, libtier0.so and the rest from files
+  # beside it, and a Linux loader does not search the working directory: started
+  # without this the engine printed "Error:libsteam_api.so: cannot open shared
+  # object file" and died (measured). Windows finds the same DLLs beside
+  # hlds.exe by itself, so the variable is inert there.
+  env:
+    LD_LIBRARY_PATH: "{{ .install_dir }}"
+  args:
+    # Keep the console attached: the engine reads commands from standard input,
+    # which is how the panel talks to it.
+    - "-console"
+    # The game folder, never a setting: -game names the directory the engine
+    # loads (czero/) and runs the mod from, so it cannot live inside that
+    # directory's own config.
+    - "-game"
+    - "czero"
+    # The one port the server opens: the game protocol and Steam queries on
+    # UDP, and GoldSrc rcon on UDP under the same number.
+    - "-port"
+    - "{{ .game_port }}"
+    # The engine's frame rate. Measured: the -sys_ticrate spelling is ignored by
+    # this build (the cvar kept its own value) while +sys_ticrate 66 read back as
+    # sys_ticrate 66 through the console.
+    - "+sys_ticrate"
+    - "{{ .tickrate }}"
+    # Do not install the breakpad crash handler; the panel collects the exit
+    # status and the console. A Windows build ignores the unknown flag.
+    - "-nobreakpad"
+    # maxplayers is read once when the server is created rather than being a
+    # cvar the panel could set later, so it is passed as +maxplayers.
+    - "+maxplayers"
+    - "{{ .max_players }}"
+    # The map to load first. Without one the server starts with nothing loaded
+    # and accepts no connection.
+    - "+map"
+    - "{{ .start_map }}"
+    # Engine logging to czero/logs/, one file per map unless sv_log_onefile is
+    # set. It also echoes the log lines to the console, which is the panel's log.
+    - "+log"
+    - "on"
+  stop:
+    # Measured on CT201: SIGTERM ends the engine and frees the port, while the
+    # same process ignored SIGINT and kept serving two minutes later. There is
+    # nothing to flush — a round is the round, and bans are written by the
+    # commands that add them — so the timeout only bounds a slow disk.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, one protocol. The game protocol and Steam's A2S queries arrive
+  # on UDP under this port, and GoldSrc rcon shares the number as UDP, asking
+  # for a challenge first. Moving the port moves the game, the query and rcon
+  # together, which is why the module declares a single port.
+  - key: game
+    label: Game, Steam query and rcon (UDP)
+    default: 27015
+    protocol: udp
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Bots
+  - name: Network
+  - name: Logging
+  - name: Launch
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the game's own server browser and in Steam's
+      server list. Written to czero/server.cfg as hostname, which the engine
+      executes when the server starts. The file wins over a +hostname on the
+      command line, which is why this is the only place the name is set.
+    type: string
+    required: true
+    default: Condition Zero
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 120
+    file: { path: czero/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect; empty leaves the server open.
+      Written to czero/server.cfg as sv_password. It is not the rcon password,
+      which controls the remote console.
+    type: password
+    group: Server
+    file: { path: czero/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password for the server's rcon, which this engine serves over UDP on the
+      game port. Empty turns rcon off. The panel's own console does not use it —
+      the engine reads commands from standard input — so this is for an
+      operator's external rcon client.
+    type: password
+    group: Server
+    file: { path: czero/server.cfg, format: source, key: rcon_password }
+
+  - key: contact
+    label: Contact address
+    description: >-
+      Address the server publishes as its contact, for a player who needs to
+      reach an admin rather than report a bug. Empty is the engine's own value
+      and publishes nothing. Written to czero/server.cfg as sv_contact.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: czero/server.cfg, format: source, key: sv_contact }
+
+  - key: lan_only
+    label: LAN server
+    description: >-
+      Runs the server as a LAN server: clients connect without Steam
+      authentication and it does not register with Steam's master server. Off is
+      the engine's own value. Written to czero/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: czero/server.cfg, format: source, key: sv_lan }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Whether a player may join and watch instead of taking a slot. On is the
+      game's own value. Written to czero/server.cfg as allow_spectators.
+    type: bool
+    default: true
+    group: Server
+    file: { path: czero/server.cfg, format: source, key: allow_spectators }
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  # ---------------------------------------------------------------------------
+  - key: time_limit
+    label: Time limit per map
+    description: >-
+      Minutes a map is played before the server moves to the next map in
+      czero/mapcycle.txt; 0 plays a map until its round or win limit ends it.
+      The game's own value is 20, which its shipped server.cfg sets. Written to
+      czero/server.cfg as mp_timelimit — minutes, the unit the engine counts.
+    type: int
+    default: 20
+    group: Gameplay
+    validation:
+      min: 0
+      max: 1440
+    file: { path: czero/server.cfg, format: source, key: mp_timelimit }
+
+  - key: round_limit
+    label: Round limit
+    description: >-
+      Rounds played on a map before the next map starts; 0 leaves the map to the
+      time limit alone. Written to czero/server.cfg as mp_maxrounds.
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+      max: 9999
+    file: { path: czero/server.cfg, format: source, key: mp_maxrounds }
+
+  - key: win_limit
+    label: Win limit
+    description: >-
+      Rounds a team must win before the map ends; 0 turns the check off. Written
+      to czero/server.cfg as mp_winlimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+      max: 9999
+    file: { path: czero/server.cfg, format: source, key: mp_winlimit }
+
+  - key: round_time
+    label: Round time
+    description: >-
+      Minutes a round may last before it ends in the defenders' favour. The
+      engine reads a fraction too (1.5 is ninety seconds), so the field is text;
+      the game's own value is 5. Written to czero/server.cfg as mp_roundtime.
+    type: string
+    default: "5"
+    group: Gameplay
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+      max_length: 8
+    file: { path: czero/server.cfg, format: source, key: mp_roundtime }
+
+  - key: freeze_time
+    label: Freeze time
+    description: >-
+      Seconds players are held in place at the start of a round while they buy;
+      the game's own value is 6. Written to czero/server.cfg as mp_freezetime.
+    type: int
+    default: 6
+    unit: seconds
+    group: Gameplay
+    validation:
+      min: 0
+      max: 60
+    file: { path: czero/server.cfg, format: source, key: mp_freezetime }
+
+  - key: buy_time
+    label: Buy time
+    description: >-
+      Minutes after a round starts during which players may buy; the game's own
+      value is 1.5, and it accepts a fraction, so the field is text. Written to
+      czero/server.cfg as mp_buytime.
+    type: string
+    default: "1.5"
+    group: Gameplay
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+      max_length: 8
+    file: { path: czero/server.cfg, format: source, key: mp_buytime }
+
+  - key: bomb_timer
+    label: Bomb timer
+    description: >-
+      Seconds from the moment the bomb is planted until it explodes; the game's
+      own value is 45. Written to czero/server.cfg as mp_c4timer.
+    type: int
+    default: 45
+    unit: seconds
+    group: Gameplay
+    validation:
+      min: 10
+      max: 120
+    file: { path: czero/server.cfg, format: source, key: mp_c4timer }
+
+  - key: start_money
+    label: Starting money
+    description: >-
+      Money every player starts with, in dollars; the game's own value is 800.
+      Written to czero/server.cfg as mp_startmoney.
+    type: int
+    default: 800
+    group: Gameplay
+    validation:
+      min: 0
+      max: 16000
+    file: { path: czero/server.cfg, format: source, key: mp_startmoney }
+
+  - key: auto_team_balance
+    label: Automatic team balance
+    description: >-
+      Lets the game move the next joining player to the smaller team. The game
+      turns this on by default. Written to czero/server.cfg as
+      mp_autoteambalance.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: czero/server.cfg, format: source, key: mp_autoteambalance }
+
+  - key: team_difference
+    label: Team size difference
+    description: >-
+      How many players one team may have more than the other before the balance
+      rule moves a joiner; 0 turns the check off. The game's own value is 2.
+      Written to czero/server.cfg as mp_limitteams.
+    type: int
+    default: 2
+    group: Gameplay
+    validation:
+      min: 0
+      max: 32
+    file: { path: czero/server.cfg, format: source, key: mp_limitteams }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether players can damage their own team. Off is the game's own value.
+      Written to czero/server.cfg as mp_friendlyfire.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: czero/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: auto_kick
+    label: Kick idle and team-killing players
+    description: >-
+      Lets the game kick a player who idles or who team-kills repeatedly. On is
+      the game's own value. Written to czero/server.cfg as mp_autokick.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: czero/server.cfg, format: source, key: mp_autokick }
+
+  - key: team_kill_timeout
+    label: Team-kill kick timeout
+    description: >-
+      Seconds a team kill is remembered towards the kick above; -1, the game's
+      own value, counts team kills for the whole map. Written to
+      czero/server.cfg as mp_autokick_timeout.
+    type: int
+    default: -1
+    unit: seconds
+    group: Gameplay
+    validation:
+      min: -1
+      max: 3600
+    file: { path: czero/server.cfg, format: source, key: mp_autokick_timeout }
+
+  - key: punish_team_killers
+    label: Kill team killers
+    description: >-
+      Kills a player at the start of the next round after a team kill. Off is
+      the game's own value. Written to czero/server.cfg as mp_tkpunish.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: czero/server.cfg, format: source, key: mp_tkpunish }
+
+  - key: hostage_kill_limit
+    label: Hostage kill limit
+    description: >-
+      Hostages a player may kill before the game kicks them; 0 turns the kick
+      off. The game's own value is 13. Written to czero/server.cfg as
+      mp_hostagepenalty.
+    type: int
+    default: 13
+    group: Gameplay
+    validation:
+      min: 0
+      max: 999
+    file: { path: czero/server.cfg, format: source, key: mp_hostagepenalty }
+
+  - key: fade_to_black
+    label: Fade to black when dead
+    description: >-
+      Replaces the death camera with a black screen. Off is the game's own
+      value. Written to czero/server.cfg as mp_fadetoblack.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: czero/server.cfg, format: source, key: mp_fadetoblack }
+
+  - key: death_camera
+    label: Death camera
+    description: >-
+      What a dead player may watch: any player (0, the game's own value), their
+      own team only (1), or only their own first-person view (2). Written to
+      czero/server.cfg as mp_forcecamera.
+    type: select
+    default: "0"
+    options: ["0", "1", "2"]
+    group: Gameplay
+    file: { path: czero/server.cfg, format: source, key: mp_forcecamera }
+
+  - key: chat_time
+    label: End-of-map chat time
+    description: >-
+      Seconds a finished map stays up so players can read the scoreboard before
+      the next map loads; the game's own value is 10. Written to
+      czero/server.cfg as mp_chattime.
+    type: int
+    default: 10
+    unit: seconds
+    group: Gameplay
+    validation:
+      min: 1
+      max: 120
+    file: { path: czero/server.cfg, format: source, key: mp_chattime }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice and text from every player to every player instead of team
+      only. Off is the engine's own value. Written to czero/server.cfg as
+      sv_alltalk.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: czero/server.cfg, format: source, key: sv_alltalk }
+
+  - key: voice_enable
+    label: Voice chat
+    description: >-
+      Whether the server carries voice at all; on by default. Written to
+      czero/server.cfg as sv_voiceenable.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: czero/server.cfg, format: source, key: sv_voiceenable }
+
+  - key: cheats
+    label: Allow cheats
+    description: >-
+      Enables the engine's cheat commands (god, noclip and the rest) for
+      everyone. Leave it off on a public server: the engine also stops marking
+      the server secure while it is on. Written to czero/server.cfg as
+      sv_cheats.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: czero/server.cfg, format: source, key: sv_cheats }
+
+  # ---------------------------------------------------------------------------
+  # Bots
+  # ---------------------------------------------------------------------------
+  - key: bot_quota
+    label: Bots
+    description: >-
+      How many computer-controlled players the server fills its free slots with;
+      0, the game's own value, means bots join only when an operator adds one.
+      This is the official bot AI the game ships with, not a plugin. Written to
+      czero/server.cfg as bot_quota.
+    type: int
+    default: 0
+    group: Bots
+    validation:
+      min: 0
+      max: 32
+    file: { path: czero/server.cfg, format: source, key: bot_quota }
+
+  - key: bot_difficulty
+    label: Bot difficulty
+    description: >-
+      Skill of the bots above: 0 easy, 1 normal, 2 hard, 3 expert, the four
+      levels the game's own bot menu offers. 0 is the shipped value. Written to
+      czero/server.cfg as bot_difficulty.
+    type: select
+    default: "0"
+    options: ["0", "1", "2", "3"]
+    group: Bots
+    file: { path: czero/server.cfg, format: source, key: bot_difficulty }
+
+  - key: bot_join_after_player
+    label: Bots wait for a human
+    description: >-
+      Keeps the bots out until a human has joined, so an empty server shows as
+      empty and the bots fill in behind the first player. On is the shipped
+      value. Written to czero/server.cfg as bot_join_after_player.
+    type: bool
+    default: true
+    group: Bots
+    file: { path: czero/server.cfg, format: source, key: bot_join_after_player }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: min_rate
+    label: Minimum rate
+    description: >-
+      Smallest bandwidth in bytes per second a client may ask for; the engine's
+      own value is 0, which applies no floor. Written to czero/server.cfg as
+      sv_minrate.
+    type: int
+    default: 0
+    group: Network
+    validation:
+      min: 0
+      max: 100000
+    file: { path: czero/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_rate
+    label: Maximum rate
+    description: >-
+      Largest bandwidth in bytes per second a client may ask for; 0 applies no
+      ceiling and is the engine's own value. Written to czero/server.cfg as
+      sv_maxrate.
+    type: int
+    default: 0
+    group: Network
+    validation:
+      min: 0
+      max: 100000
+    file: { path: czero/server.cfg, format: source, key: sv_maxrate }
+
+  - key: min_update_rate
+    label: Minimum update rate
+    description: >-
+      Fewest state updates per second the server sends a client; the engine's
+      own value is 10. Written to czero/server.cfg as sv_minupdaterate.
+    type: int
+    default: 10
+    group: Network
+    validation:
+      min: 1
+      max: 200
+    file: { path: czero/server.cfg, format: source, key: sv_minupdaterate }
+
+  - key: max_update_rate
+    label: Maximum update rate
+    description: >-
+      Most state updates per second the server sends a client; the engine's own
+      value is 30. Written to czero/server.cfg as sv_maxupdaterate.
+    type: int
+    default: 30
+    group: Network
+    validation:
+      min: 1
+      max: 200
+    file: { path: czero/server.cfg, format: source, key: sv_maxupdaterate }
+
+  - key: client_timeout
+    label: Client timeout
+    description: >-
+      Seconds a client may be silent before the server drops the connection; the
+      engine's own value is 60. Written to czero/server.cfg as sv_timeout.
+    type: int
+    default: 60
+    unit: seconds
+    group: Network
+    validation:
+      min: 5
+      max: 600
+    file: { path: czero/server.cfg, format: source, key: sv_timeout }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Lets clients fetch custom maps, sounds and models from the server itself
+      when they join without them. On is the engine's own value. Written to
+      czero/server.cfg as sv_allowdownload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: czero/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: allow_upload
+    label: Allow custom file uploads
+    description: >-
+      Lets clients send their own files, sprays among them, to the server. On is
+      the engine's own value. Written to czero/server.cfg as sv_allowupload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: czero/server.cfg, format: source, key: sv_allowupload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address a client downloads custom content from instead of the game
+      server, the usual FastDL web host. Empty serves custom content from the
+      server itself. Written to czero/server.cfg as sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 200
+      pattern: '^(|https?://[^\s]+)$'
+    file: { path: czero/server.cfg, format: source, key: sv_downloadurl }
+
+  # ---------------------------------------------------------------------------
+  # Logging
+  # ---------------------------------------------------------------------------
+  - key: log_messages
+    label: Log player messages
+    description: >-
+      Writes player chat and game messages to the log; on is the engine's own
+      value. Written to czero/server.cfg as mp_logmessages.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: czero/server.cfg, format: source, key: mp_logmessages }
+
+  - key: log_to_file
+    label: Write the game log to a file
+    description: >-
+      Writes the game log into czero/logs/ as well as to the console; on is the
+      engine's own value. Written to czero/server.cfg as mp_logfile.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: czero/server.cfg, format: source, key: mp_logfile }
+
+  - key: log_detail
+    label: Log detail
+    description: >-
+      How much of a kill is written to the log, and whose: 0 nothing (the
+      engine's own value), 1 enemy kills, 2 own-team kills, 3 every kill and its
+      weapon. Written to czero/server.cfg as mp_logdetail.
+    type: select
+    default: "0"
+    options: ["0", "1", "2", "3"]
+    group: Logging
+    file: { path: czero/server.cfg, format: source, key: mp_logdetail }
+
+  - key: log_bans
+    label: Log bans
+    description: >-
+      Records each ban in the log. Off is the engine's own value; the ban file
+      czero/banned.cfg is written either way when an operator bans someone.
+      Written to czero/server.cfg as sv_logbans.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: czero/server.cfg, format: source, key: sv_logbans }
+
+  - key: single_log_file
+    label: One log file for the whole run
+    description: >-
+      Appends every map to one growing file instead of starting a new log at
+      each map. Off is the engine's own value. Written to czero/server.cfg as
+      sv_log_onefile.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: czero/server.cfg, format: source, key: sv_log_onefile }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as +maxplayers. The engine reads it once
+      when the server is created and offers no way to raise it at runtime; 32 is
+      the most the GoldSrc protocol carries. 16 is the engine's own default.
+    type: int
+    default: 16
+    group: Launch
+    validation:
+      min: 1
+      max: 32
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map; the rotation in
+      czero/mapcycle.txt takes over from there. The 22 maps the depot installs
+      are as_oilrig, cs_downed_cz, cs_havana_cz, cs_italy_cz, cs_militia_cz,
+      cs_office_cz, de_airstrip_cz, de_aztec_cz, de_cbble_cz, de_chateau_cz,
+      de_corruption_cz, de_dust_cz, de_dust2_cz, de_fastline_cz, de_inferno_cz,
+      de_piranesi_cz, de_prodigy_cz, de_sienna_cz, de_stadium_cz, de_tides_cz,
+      de_torn_cz and de_vostok_cz. A custom map is named the same way, by its
+      file name without the extension, once its .bsp is in czero/maps.
+    type: string
+    required: true
+    default: de_dust_cz
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+  - key: tickrate
+    label: Tick rate
+    description: >-
+      Frames per second the engine simulates, passed as +sys_ticrate. The
+      engine's own value is 100; raising it costs CPU on every connected slot.
+      The -sys_ticrate spelling is ignored by this build, which is why the launch
+      line uses the + form.
+    type: int
+    default: 100
+    group: Launch
+    validation:
+      min: 1
+      max: 1000
+
+# czero/server.cfg is the game's own console script, so nothing renders it: every
+# setting above is bound to the command it sets and the panel edits that one
+# value in place. Hand-written commands, comments and the file's order therefore
+# survive a save by construction. The file the depot installs is the settings
+# store because the engine executes it at every map start — measured: its
+# hostname and mp_timelimit were the values the server ran with, and they won
+# over the engine's own defaults (mp_timelimit 0, pausable 1).
+
+# GoldSrc answers A2S on the game port as a Source-format 'I' reply — measured:
+# 96 bytes, protocol 48, name "Condition Zero", folder czero, app id 80 — so the
+# panel's own query client parses it. The engine prints its Steam connection line
+# only once it has registered with Steam, so the start waits for both.
+health:
+  type: a2s
+  port_key: game
+  log_pattern: '^Connection to Steam servers successful\.$'
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 3m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # The engine reads commands from standard input and answers on stdout:
+  # measured, a status typed into that pipe printed the server's report, a cvar
+  # set through it took effect, and quit ended the process. RCON is not usable
+  # here — GoldSrc serves it over UDP on the game port behind a challenge, not
+  # the Source TCP protocol — so the panel's console is the stdin pipe.
+  mode: stdin
+
+backup:
+  # The install is re-downloadable, so the two content trees are not in this set:
+  # valve/ is 530 MB of Half-Life base content and czero/models, sound, sprites
+  # and the 22 stock maps ship with the depot. What an operator cannot get back
+  # is the configuration the panel wrote, the rotation, the message of the day,
+  # the ban lists the game appends to, the plugins under czero/addons and any
+  # custom map dropped into czero/maps.
+  include:
+    - czero/server.cfg
+    - czero/mapcycle.txt
+    - czero/motd.txt
+    - czero/listip.cfg
+    - czero/banned.cfg
+    - czero/addons
+    - czero/maps
+
+mods:
+  # This game has no Workshop and no ordered mod list the module can own. CZ's
+  # plugins are Metamod (czero/addons/metamod, with a plugins.ini of per-platform
+  # binary paths) and AMX Mod X (czero/addons/amxmodx, with one plugin name per
+  # line), and neither file ships with the game — they appear only once an
+  # operator installs the tool. So the module declares the manual source only and
+  # the Mods view shows what is installed without an order. See
+  # docs/games/counter-strike-condition-zero.md.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a plugin archive

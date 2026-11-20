@@ -1,0 +1,244 @@
+schema: 1
+id: core-keeper
+name: Core Keeper
+version: 1.0.0
+homepage: https://corekeeper.atma.io/
+description: >-
+  Core Keeper dedicated server (Steam app 1963720, a free Tool whose parent game
+  is 1621690). Pugstorm ships a Unity player that runs from the install root,
+  writes its own ServerConfig.json into the data path on the first start and
+  reads that file back on every later one: world slot, name and seed, the player
+  cap and the fixed Game ID are file keys, while the difficulty, the join
+  password and the port are launch arguments. The data path is pinned inside the
+  instance because the default is the OS user profile, which is outside the
+  instance and outside every backup. The Linux build is real but needs an X
+  display — the game's own launcher starts Xvfb around the player — and the
+  Windows build has the same requirement under Wine, which is why the Linux
+  lane claims Wine plus a panel-seated Xvfb rather than the native player.
+  There is no query protocol, no RCON and no console input, and the server
+  ignores a console break, so the stop is a kill.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Both content depots carry x86_64 binaries only (a Windows PE player and a
+    Linux ELF player), and the app's own metadata declares osarch 64 with no
+    arm64 launch option. Nothing was attempted under Windows-on-arm64, so the
+    module claims no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/1963720 on 2026-11-17: type Tool,
+# freetodownload 1, parent 1621690, oslist windows,linux, installdir "Core
+# Keeper Dedicated Server", Windows depot 1963721 at 417,460,684 bytes and
+# Linux depot 1963722 at 480,598,016. The shared depots 1004 and 1006 are the
+# Steam client libraries the player links, borrowed from app 1007.
+steam:
+  app_id: 1963720
+  install_dir: .
+
+# Both platforms claim the same Windows player. Linux runs it under Wine with
+# the per-instance X display the engine needs: the game's own Linux launcher
+# seats an Xvfb around it, and a Unity player started with -batchmode alone
+# (no -nographics, because world generation uses the GPU) creates a window and
+# dies without one.
+runtimes:
+  - kind: wine
+    display: xvfb
+    platforms: [linux-amd64]
+
+runtime:
+  # The depot's own launch options are Launch.bat (windows) and launch.sh
+  # (linux), and both are wrappers: Launch.ps1 starts the player and then reads
+  # GameInfo.txt, launch.sh opens a terminal window around _launch.sh. The player
+  # itself is CoreKeeperServer.exe at the root of the tree, next to
+  # CoreKeeperServer_Data and the Steam libraries.
+  executable: CoreKeeperServer.exe
+  windows_executable: CoreKeeperServer.exe
+  working_dir: .
+  args:
+    # The game's README is explicit that a server needs -batchmode and must not
+    # be given -nographics: part of world generation runs on the GPU. A measured
+    # start of the Linux player with -nographics died in scene setup
+    # (NullReferenceException in SceneHandler.Awake) before any world existed.
+    - -batchmode
+    # Unity writes its log to the file named here; "-" is standard output, which
+    # is the only way the panel sees the server's log at all.
+    - -logfile
+    - "-"
+    # Difficulty stays on the command line because the file stores it as a
+    # bare integer with a gap in the sequence (0 normal, 1 hard, 2 creative,
+    # 4 casual), while the argument takes the word the game documents.
+    - -worldmode
+    - "{{ .world_mode }}"
+    - -password
+    - "{{ .server_password }}"
+    # Direct connections, and therefore cross-play: without -port the server
+    # joins the Steam relay network instead and refuses an address-and-port
+    # join. Measured bound sockets with -port 27099 were UDP 27099 and UDP 27100.
+    - -port
+    - "{{ .game_port }}"
+    # The documented default, written out so the bind is visible in the launch
+    # line rather than implied.
+    - -ip
+    - 0.0.0.0
+    # The data path holds ServerConfig.json, Admins.json, the modloader
+    # directory, the mods directory and — once a world is saved — worlds/.
+    # Unset, the player writes all of it into
+    # %USERPROFILE%\AppData\LocalLow\Pugstorm\Core Keeper\DedicatedServer.
+    - -datapath
+    - "{{ .install_dir }}/DedicatedServer"
+  stop:
+    # Measured on Windows: CTRL_BREAK, the console break the runtime delivers
+    # for SIGINT and SIGTERM, is ignored — the server kept running more than two
+    # minutes after the event with no shutdown line. The vendor's own launcher
+    # stops it with taskkill and warns that closing its window leaves the
+    # process alive, so there is no graceful signal to name and the stop is the
+    # immediate kill.
+    signal: SIGKILL
+    timeout: 20s
+  ready_delay: 5s
+
+ports:
+  # -port binds the game port and, measured on a Windows run, the next port up
+  # as well; both were UDP. A port declaration carries one protocol and the
+  # allocator refuses the same number twice, so the pair is declared as two
+  # ports.
+  - { key: game, label: Game, default: 27015, protocol: udp }
+  - { key: query, label: Steam session, default: 27016, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: World
+
+variables:
+  # ---- launch arguments ----
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player needs when joining by address and port. It is not
+      used for Game ID joins, where the ID itself is the credential. The server
+      copies this value into ServerConfig.json, so the file holds it in plain
+      text next to the world it protects.
+    type: password
+    required: true
+    group: Server
+    flag: -password
+    validation:
+      min_length: 1
+      max_length: 28
+      pattern: '^[^\x00\r\n]+$'
+  - key: world_mode
+    label: World mode
+    description: >-
+      The difficulty a world is created with: Normal, Hard, Creative or Casual.
+      Moving a world between Creative and the other modes after it exists is not
+      supported by the game, so this is a decision for the first start, not a
+      setting to change later.
+    type: select
+    default: Normal
+    group: World
+    flag: -worldmode
+    options: [Normal, Hard, Creative, Casual]
+
+  # ---- ServerConfig.json, written by the server and read back on every start ----
+  - key: world_name
+    label: World name
+    description: >-
+      The name a player sees for this world in the game's join screen. The
+      server writes it to ServerConfig.json, and the file is the copy it reads
+      on the next start.
+    type: string
+    required: true
+    default: Core Keeper
+    group: World
+    file: { path: DedicatedServer/ServerConfig.json, format: json, key: worldName }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+  - key: world_slot
+    label: World slot
+    description: >-
+      Which save slot to load, 0 to 29. One server keeps several worlds in its
+      data path and this is how it picks between them; the slot names the save
+      file, so changing it after a world exists starts a different world.
+    type: int
+    default: 0
+    group: World
+    file: { path: DedicatedServer/ServerConfig.json, format: json, key: world }
+    validation:
+      min: 0
+      max: 29
+  - key: world_seed
+    label: World seed
+    description: >-
+      The seed for a new world. The game reads it only while the world is first
+      created, so it changes nothing on a world that already exists. Any text is
+      accepted, exactly as in the game client; leave it empty for a random seed.
+    type: string
+    group: World
+    file: { path: DedicatedServer/ServerConfig.json, format: json, key: worldSeed }
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once. The game's documentation says 8
+      and warns that a higher count may need more of the host and can make the
+      session unstable; a measured first start with no config file wrote 100. The
+      panel defaults to the documented 8.
+    type: int
+    default: 8
+    group: Server
+    file: { path: DedicatedServer/ServerConfig.json, format: json, key: maxNumberPlayers }
+    validation:
+      min: 1
+  - key: game_id
+    label: Game ID
+    description: >-
+      The ID a Steam player types to join, 15 to 28 letters and digits without
+      Y, y, x, 0 or O. Leave it empty and the server generates one, prints it in
+      GameInfo.txt and remembers it in GameID.txt; set it when the ID itself is
+      the thing you hand to players.
+    type: string
+    group: Server
+    file: { path: DedicatedServer/ServerConfig.json, format: json, key: gameId }
+    validation:
+      max_length: 28
+      pattern: '^$|^[A-XZa-wz1-9]{15,28}$'
+
+install:
+  # The Linux lane runs the Windows player, so the step asks SteamCMD for the
+  # Windows depot: without the flag a Linux host installs the Linux depot and
+  # every path the launch line names points at a file that is not there.
+  - { type: steamcmd, force_platform: windows }
+  # The player creates this directory on its first start; creating it now means
+  # the -datapath above points at a directory that exists before that start and
+  # the backup below has something to include on an instance that never ran.
+  - { type: mkdir, path: DedicatedServer }
+
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+console:
+  # The server reads nothing from standard input: no console commands, no RCON.
+  # Declaring stdin would put an input box on a page nothing consumes.
+  mode: none
+
+health:
+  # Measured readiness line: the player prints "Started session with info:
+  # <ip>;<port>;<gameid>;<password>" once the world exists and the session is
+  # up. No query protocol answers on either port, so the log line is the only
+  # signal there is. The timeout covers the first start, which generates a world
+  # on the GPU before the line can appear.
+  type: none
+  log_pattern: '^Started session with info: '
+  ready_timeout: 15m
+
+backup:
+  # The world saves, the ServerConfig.json the game reads back, its .pugbackup
+  # sibling, Admins.json and the modloader directory all live under the data
+  # path. GameInfo.txt and GameID.txt sit next to the executable instead, which
+  # is why the Game ID is set here rather than protected by a backup.
+  include:
+    - DedicatedServer

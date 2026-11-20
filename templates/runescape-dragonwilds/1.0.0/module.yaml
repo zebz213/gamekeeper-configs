@@ -1,0 +1,206 @@
+schema: 1
+id: runescape-dragonwilds
+name: "RuneScape: Dragonwilds"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1374490/RuneScape_Dragonwilds/
+description: >-
+  RuneScape: Dragonwilds dedicated server, the free Steam Tool app 4019830 for
+  game app 1374490. SteamCMD writes the Unreal build under
+  4019830/RSDragonwilds/Binaries/ into the install root, and the server is
+  started with the project name, the game socket and the engine's log switches
+  on the command line. The operator surface is
+  RSDragonwilds/Saved/Config/<Platform>Server/DedicatedServer.ini, a sectioned
+  Unreal document the depot does not ship; the panel writes it from the
+  declarations below, both platform paths in one render because a config entry
+  carries no platform field. Readiness is the engine's own world line.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 4019830 lists a Linux depot (3501791) and a Windows depot (4019831),
+    both x86-64 Unreal builds, and no arm64 depot. No arm64 host is claimed.
+
+# Read from api.steamcmd.net/v1/info/4019830 on 2026-11-18: type Tool, name
+# "RuneScape: Dragonwilds Dedicated Server", freetodownload 1, public build
+# 20307712. Depot 3501791 is the Linux build (5,142,086,498 bytes) and 4019831
+# the Windows one (4,607,307,393). The app lists no borrowed Steam library
+# depot, so a Linux install measures 5,142,086,498 bytes - the figure the
+# catalogue row carries. The game itself is app 1374490: the server
+# initialises its Steam session as it and the client asks for it.
+steam:
+  app_id: 4019830
+  install_dir: 4019830
+
+install:
+  - { type: steamcmd, app_id: 4019830 }
+  # The bindings write DedicatedServer.ini before the server has ever run, so
+  # the config directories the engine would create on its first start are made
+  # here. The Windows path is written on a Linux host as well: a module's config
+  # list carries no platform field, and each build reads the path its own
+  # platform uses.
+  - { type: mkdir, path: RSDragonwilds/Saved/Config/LinuxServer }
+  - { type: mkdir, path: RSDragonwilds/Saved/Config/WindowsServer }
+update:
+  - { type: steamcmd, app_id: 4019830, validate: true }
+
+runtime:
+  # The depot's own binary names under each platform's tree.
+  executable: 4019830/RSDragonwilds/Binaries/Linux/RSDragonwildsServer-Linux-Shipping
+  windows_executable: 4019830/RSDragonwilds/Binaries/Win64/RSDragonwildsServer-Win64-Shipping.exe
+  # The engine resolves RSDragonwilds/Saved against the directory the process
+  # starts in, which is the app directory the depot wrote.
+  working_dir: 4019830
+  env:
+    # The Unreal build loads its bundled .so files from linux64/ beside the
+    # executable; a Linux loader does not search it on its own.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/4019830/linux64:{{ .install_dir }}/4019830"
+    # The server authenticates as the game, not as the Tool it was installed
+    # from. That id is also what a client matches on.
+    SteamAppId: "1374490"
+  args:
+    # The project argument the binary takes before anything else; the engine
+    # has no default project and exits without it.
+    - "RSDragonwilds"
+    # The game socket: one UDP port, the same number the module writes into the
+    # document as the server's advertised port.
+    - "-Port={{ .game_port }}"
+    # The engine's log switches: stdout carries the lines the panel matches for
+    # readiness, and the full form writes every category rather than the
+    # default subset.
+    - "-stdout"
+    - "-FullStdOutLogOutput"
+  stop:
+    # The engine has no handler for a signal and saves nothing on the way out;
+    # the timeout only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # One UDP socket. The vendor template declares a single game port and derives
+  # everything else from it.
+  - { key: game, label: Game traffic, protocol: udp, default: 7777 }
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Access
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every variable is a key of the [/Script/Dominion.DedicatedServerSettings]
+  # section in DedicatedServer.ini. The module renders that whole section, so a
+  # key it does not declare keeps the engine's default.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server list shows, written to DedicatedServer.ini as ServerName.
+    type: string
+    required: true
+    default: "Dragonwilds Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^=\x00\r\n]+$'
+
+  - key: owner_id
+    label: Owner account id
+    description: >-
+      The RuneScape account id that owns the world, written to
+      DedicatedServer.ini as OwnerId. The server refuses to start without it;
+      the vendor's documentation says to use the numeric account id the game
+      shows.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[0-9]*$'
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: world_name
+    label: World name
+    description: >-
+      Save the server loads or creates, written to DedicatedServer.ini as
+      DefaultWorldName.
+    type: string
+    required: true
+    default: "World-12345"
+    group: World
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9 _.-]+$'
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: world_password
+    label: World password
+    description: >-
+      Password a player must present to join, written to DedicatedServer.ini as
+      WorldPassword. Empty leaves the world open.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^=\x00\r\n]*$'
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password for the in-game admin commands, written to DedicatedServer.ini as
+      AdminPassword. Empty leaves admin commands to the owner account only.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^=\x00\r\n]*$'
+
+# The whole settings document. Both platform paths are written because a config
+# entry has no platform field; each build reads its own and ignores the other.
+config:
+  - path: RSDragonwilds/Saved/Config/LinuxServer/DedicatedServer.ini
+    mode: "0644"
+    template: |
+      [/Script/Dominion.DedicatedServerSettings]
+      ServerName={{ .server_name }}
+      OwnerId={{ .owner_id }}
+      DefaultWorldName={{ .world_name }}
+      WorldPassword={{ .world_password }}
+      AdminPassword={{ .admin_password }}
+  - path: RSDragonwilds/Saved/Config/WindowsServer/DedicatedServer.ini
+    mode: "0644"
+    template: |
+      [/Script/Dominion.DedicatedServerSettings]
+      ServerName={{ .server_name }}
+      OwnerId={{ .owner_id }}
+      DefaultWorldName={{ .world_name }}
+      WorldPassword={{ .world_password }}
+      AdminPassword={{ .admin_password }}
+
+health:
+  # The engine's own line once the world is brought up; every Unreal server
+  # prints it, and it precedes the listen socket accepting players.
+  type: none
+  log_pattern: 'LogWorld: Bringing World'
+  interval: 2s
+  ready_timeout: 5m
+
+console:
+  # The Unreal shipping build reads stdin as its console; the vendor's template
+  # stops it with the "exit" console command.
+  mode: stdin
+
+backup:
+  # The saved world and the settings document; the build comes back with
+  # app_update.
+  include:
+    - RSDragonwilds/Saved
+  exclude:
+    - RSDragonwilds/Saved/Logs

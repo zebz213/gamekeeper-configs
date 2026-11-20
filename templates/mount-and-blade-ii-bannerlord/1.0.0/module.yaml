@@ -1,0 +1,537 @@
+schema: 1
+id: mount-and-blade-ii-bannerlord
+name: "Mount & Blade II: Bannerlord Dedicated Server"
+version: 1.0.0
+homepage: https://moddocs.bannerlord.com/multiplayer/hosting_server/
+description: >-
+  Mount & Blade II: Bannerlord custom (multiplayer) server, the free Steam Tool
+  app 1863440 beside game app 261550. SteamCMD writes Modules/, bin/ and Shaders/
+  at the install root, and the Linux build carries its own .NET 8 host under
+  bin/Linux64_Shipping_Server/dotnet — but not the ASP.NET Core framework the
+  Multiplayer module's web dashboard is compiled against, so the install adds
+  that framework's assemblies beside the program; without them the server aborts
+  while it reflects over the dashboard's types. Settings are a console script the
+  server executes line by line at startup: one command per line, its value after
+  it, no separator. The panel writes Modules/Native/ds_config_gamekeeper.txt and
+  passes it with /dedicatedcustomserverconfigfile. Hosting also needs a custom
+  server token, generated once in the game client and tied to that account; the
+  token is a required setting and is passed on the launch line. Without it the
+  server starts, serves its dashboard and then refuses to register. The game's
+  own start command takes no value and is typed in the panel's console after a
+  start, the way the game's hosting guide starts a server.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports the tool (1863440) as oslist windows,linux with osarch 64 and
+    one content depot (1863441) at 2,552,698,917 bytes holding both the
+    bin/Linux64_Shipping_Server and bin/Win64_Shipping_Server trees; neither is
+    arm64. Nothing was attempted under box64 or an arm64 Windows host.
+
+# Read from api.steamcmd.net/v1/info/1863440 and SteamCMD's own app_info_print
+# on 2026-11-19: type Tool, parent game 261550, freetodownload 1, public build
+# 26569029 (v1.5.7), installdir "Mount & Blade II Dedicated Server". Depot
+# 1863441 is the only content depot and carries no oslist, so SteamCMD installs
+# the Windows and Linux trees together on either host; an anonymous install of
+# the public branch measured 2,552,698,917 bytes in the instance directory. The
+# app config still tags its Linux launch entry BetaKey linux_test, but no such
+# branch exists today: the public depot carries the Linux build, which is why
+# this module installs anonymously with no branch.
+steam:
+  app_id: 1863440
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 1863440 }
+  # The dashboard's missing framework. The Linux depot ships the .NET host and
+  # Microsoft.NETCore.App 8.0.33 inside bin/Linux64_Shipping_Server/dotnet, and
+  # the dashboard's own runtimeconfig asks for Microsoft.AspNetCore.App 8.0.0.
+  # The server loads the dashboard's types with Assembly.LoadFrom, which probes
+  # the program's own directory and not a shared framework, so the framework's
+  # assemblies have to sit beside the program. The package is Microsoft's own
+  # ASP.NET Core runtime package for linux-x64; the 139 managed assemblies under
+  # runtimes/linux-x64/lib/net8.0 (with the framework's runtimeconfig and deps
+  # list beside them) are exactly the shared framework's file set,
+  # and stripping its four path segments reproduces Microsoft's shared-framework
+  # directory flat in bin/. Measured: without the step the server aborts with
+  # "Could not load file or assembly 'Microsoft.AspNetCore.Mvc.Razor'"; with it
+  # the dashboard comes up.
+  - type: download
+    path: aspnet8.zip
+    url: https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.linux-x64/8.0.34/microsoft.aspnetcore.app.runtime.linux-x64.8.0.34.nupkg
+    sha256: e4cce27e014a363d954f8a9c04de31dd494e1f882ec2862410b844582c88ffb4
+  - type: extract
+    archive: aspnet8.zip
+    path: bin/Linux64_Shipping_Server
+    # runtimes/linux-x64/lib/net8.0/<assembly>.dll becomes <assembly>.dll.
+    # Members shorter than four segments (the package's _rels, nuspec and
+    # content types) resolve to the destination itself and are skipped; one
+    # .psmdcp metadata file also lands there, which the game never reads.
+    strip_components: 4
+  # /LogOutputPath points at this directory. The server creates a logs/ child
+  # inside it and writes rgl_log_*.txt there; making the parent now keeps the
+  # first start from depending on the game's own mkdir.
+  - { type: mkdir, path: logs }
+
+update:
+  # A validating SteamCMD pass restores the depot's own files; the framework
+  # step is repeated because the game update may rewrite the bin directory.
+  - { type: steamcmd, validate: true }
+  - type: download
+    path: aspnet8.zip
+    url: https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.linux-x64/8.0.34/microsoft.aspnetcore.app.runtime.linux-x64.8.0.34.nupkg
+    sha256: e4cce27e014a363d954f8a9c04de31dd494e1f882ec2862410b844582c88ffb4
+  - type: extract
+    archive: aspnet8.zip
+    path: bin/Linux64_Shipping_Server
+    strip_components: 4
+
+runtime:
+  # The depot's own host and the assemblies beside it. The starter resolves
+  # TaleWorlds.Library.dll and the module list against the process's current
+  # directory — measured: started from the instance root it looked for
+  # <instance>/TaleWorlds.Library.dll and threw FileNotFoundException — so the
+  # working directory is the shipping directory, as Steam's own launch entry
+  # has it.
+  executable: bin/Linux64_Shipping_Server/dotnet/dotnet
+  working_dir: bin/Linux64_Shipping_Server
+  env:
+    # The host is the game's own; pointing DOTNET_ROOT at it makes the runtime
+    # it loads explicit. A relative value is ignored by .NET, so this is
+    # absolute.
+    DOTNET_ROOT: "{{ .install_dir }}/bin/Linux64_Shipping_Server/dotnet"
+  args:
+    # The custom-server mode and its socket. The same number serves the game
+    # (UDP) and the dashboard (TCP); the module declares it once.
+    - /dedicatedcustomserver
+    - "{{ .game_port }}"
+    # The seed template's platform arguments, verbatim, and the mode that makes
+    # this a player-hosted dedicated server rather than a matchmaking one.
+    - USER
+    - "0"
+    - /playerhosteddedicatedserver
+    # The configuration script the panel writes, by bare name: the server looks
+    # for it in Modules/Native/ and in no other directory.
+    - /dedicatedcustomserverconfigfile
+    - ds_config_gamekeeper.txt
+    # The operator's token. It replaces the token file the game client writes
+    # under its Documents folder, which a headless host does not have.
+    - /dedicatedcustomserverauthtoken
+    - "{{ .auth_token }}"
+    # No crash-uploader dialog and no automatic error reporting.
+    - /DisableErrorReporting
+    # The game's own log files, inside the instance. One argv element, so the
+    # path needs no quotes: the runtime execs the program directly.
+    - /LogOutputPath
+    - "{{ .install_dir }}/logs"
+    - -log
+    # The module load order. Multiplayer depends on Native, so both load and
+    # nothing else does; a mod's module name is inserted here, between the two
+    # markers, in the order the game should load it.
+    - "_MODULES_*Native*Multiplayer*_MODULES_"
+  stop:
+    # Measured on Linux: SIGTERM ended the process within ten seconds. SIGINT
+    # printed "Application is shutting down..." but the process had not exited
+    # after sixty seconds in a server that never finished its login, so the
+    # module does not rely on the console break. The timeout bounds a slow
+    # shutdown, not the measured one.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The game listens on UDP and the dashboard on TCP, on one number. The
+  # module declares the number once and labels both halves: the panel allocates
+  # it, and the launch line hands the same number to the server, whose dashboard
+  # follows it. TCP 7210 is what makes the dashboard reachable from another
+  # machine; the game's own hosting page says so.
+  - { key: game, label: "Game (UDP) and dashboard (TCP)", protocol: udp, default: 7210 }
+
+variable_groups:
+  - name: Server
+  - name: Players
+  - name: Match
+  - name: Teams
+  - name: Polls
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every variable in this group except auth_token is one line of
+  # Modules/Native/ds_config_gamekeeper.txt, the console script the server
+  # executes when it starts. The file's own shape is "command value": the
+  # command first, one space, the rest of the line is the value, no separator.
+  # The panel writes the file from these declarations and edits one value in
+  # place; a comment or a command the module does not declare survives a save.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server appears under in the server browser. One word: the panel's
+      console-script format quotes any value containing a space, and this server
+      keeps the quotes as part of the name (measured: ServerName "Quoted Name"
+      was stored with the quote marks). Use a hyphen or an underscore instead of
+      a space until the panel can write a raw line.
+    type: string
+    required: true
+    default: "Bannerlord-Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^\S+$'
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: ServerName
+
+  - key: game_type
+    label: Game type
+    description: >-
+      The multiplayer mode the server runs. The six names are the ones the
+      game's own hosting guide lists; the value is case-sensitive and written to
+      the script as GameType.
+    type: select
+    default: "Siege"
+    group: Server
+    options: ["Siege", "TeamDeathmatch", "Captain", "Skirmish", "Duel", "Battle"]
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: GameType
+
+  - key: map
+    label: Map
+    description: >-
+      The map the server loads when it starts. The game's own sample scripts use
+      a single map name such as mp_siege_map_007_battania. A map a mod ships has
+      to be in the Multiplayer module's SceneObj directory to be served to
+      clients; the file's Map command is what selects it.
+    type: string
+    required: true
+    default: "mp_siege_map_007_battania"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^\S+$'
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: Map
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password that opens the web dashboard on TCP 7210 and the in-game admin
+      panel. The game's hosting guide warns that the key is blank by default, so
+      an unset dashboard is open to anyone who can reach the port; this module
+      requires one. One word — the panel's console-script format quotes a value
+      with a space, and the server would compare the quotes too. The value is
+      stored in clear text in the script file, so use a password of its own, not
+      one shared with anything else.
+    type: password
+    required: true
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^\S+$'
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: AdminPassword
+
+  - key: auth_token
+    label: Custom server token
+    description: >-
+      The TaleWorlds custom server token, generated once in the Bannerlord
+      multiplayer client with the console command customserver.gettoken. It is
+      tied to the account that generated it and expires after about three
+      months, after which the server starts and then fails to register. Passed
+      on the launch line as /dedicatedcustomserverauthtoken, which the game's
+      hosting guide documents as the alternative to copying the token file to
+      the host.
+    type: password
+    required: true
+    secret: true
+    group: Server
+    validation:
+      min_length: 1
+      pattern: '^\S+$'
+
+  # ---------------------------------------------------------------------------
+  # Players
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players the server admits, written to the script as
+      MaxNumberOfPlayers. The game's own scripts use 32 for a duel server and
+      100 for siege or team deathmatch; the guide quotes 8 GB of memory for the
+      larger modes, so the slot count is a memory decision as much as a rules
+      one.
+    type: int
+    default: 32
+    group: Players
+    validation: { min: 1, max: 200 }
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: MaxNumberOfPlayers
+
+  - key: min_players_to_start
+    label: Players needed to start
+    description: >-
+      How many players must be present before a match starts, written as
+      MinNumberOfPlayersForMatchStart. The game's own scripts set 0, which starts
+      the match with whoever is there.
+    type: int
+    default: 0
+    group: Players
+    validation: { min: 0 }
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: MinNumberOfPlayersForMatchStart
+
+  - key: team_balance_threshold
+    label: Team balance threshold
+    description: >-
+      How far the two teams may differ before the server balances them, written
+      as AutoTeamBalanceThreshold. The game's own scripts set 3 for siege and 0
+      for battle, so 0 is the value that turns balancing off.
+    type: int
+    default: 3
+    group: Players
+    validation: { min: 0 }
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: AutoTeamBalanceThreshold
+
+  # ---------------------------------------------------------------------------
+  # Match
+  # ---------------------------------------------------------------------------
+  - key: map_time_limit
+    label: Map time limit
+    description: >-
+      Minutes a map stays in play, written as MapTimeLimit. The game's own
+      scripts use 30 for siege and team deathmatch and 8 for battle.
+    type: int
+    default: 30
+    group: Match
+    validation: { min: 1 }
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: MapTimeLimit
+
+  - key: warmup_time
+    label: Warmup time
+    description: >-
+      Warmup length in seconds, written as WarmupTimeLimitInSeconds — the unit
+      is the key's own name. The game's scripts use 180 for siege and 120 for
+      battle.
+    type: int
+    default: 180
+    group: Match
+    unit: seconds
+    validation: { min: 0 }
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: WarmupTimeLimitInSeconds
+
+  - key: rounds
+    label: Rounds
+    description: >-
+      How many rounds a match runs, written as RoundTotal. The game's battle
+      script sets 5.
+    type: int
+    default: 5
+    group: Match
+    validation: { min: 1 }
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: RoundTotal
+
+  # ---------------------------------------------------------------------------
+  # Teams
+  # ---------------------------------------------------------------------------
+  - key: culture_team1
+    label: First team's culture
+    description: >-
+      Culture the first team plays as, written as CultureTeam1. The ids are the
+      ones Modules/Native/ModuleData/mpcultures.xml defines, lower case; the
+      game's own scripts pair khuzait with vlandia.
+    type: select
+    default: "khuzait"
+    group: Teams
+    options: ["empire", "aserai", "sturgia", "vlandia", "battania", "khuzait"]
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: CultureTeam1
+
+  - key: culture_team2
+    label: Second team's culture
+    description: >-
+      Culture the second team plays as, written as CultureTeam2.
+    type: select
+    default: "vlandia"
+    group: Teams
+    options: ["empire", "aserai", "sturgia", "vlandia", "battania", "khuzait"]
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: CultureTeam2
+
+  - key: friendly_fire_melee_friend
+    label: Friendly melee damage to allies
+    description: >-
+      Percentage of melee damage a player deals to their own team, written as
+      FriendlyFireDamageMeleeFriendPercent. The game's battle script uses 50,
+      which scales the damage in half rather than disabling it.
+    type: int
+    default: 50
+    group: Teams
+    validation: { min: 0, max: 100 }
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: FriendlyFireDamageMeleeFriendPercent
+
+  - key: friendly_fire_melee_self
+    label: Melee damage to self
+    description: >-
+      Percentage of melee damage a player deals to themselves, written as
+      FriendlyFireDamageMeleeSelfPercent. The game's battle script sets 0.
+    type: int
+    default: 0
+    group: Teams
+    validation: { min: 0, max: 100 }
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: FriendlyFireDamageMeleeSelfPercent
+
+  - key: friendly_fire_ranged_friend
+    label: Friendly ranged damage to allies
+    description: >-
+      Percentage of ranged damage a player deals to their own team, written as
+      FriendlyFireDamageRangedFriendPercent. The game's battle script uses 50.
+    type: int
+    default: 50
+    group: Teams
+    validation: { min: 0, max: 100 }
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: FriendlyFireDamageRangedFriendPercent
+
+  - key: friendly_fire_ranged_self
+    label: Ranged damage to self
+    description: >-
+      Percentage of ranged damage a player deals to themselves, written as
+      FriendlyFireDamageRangedSelfPercent. The game's battle script sets 0.
+    type: int
+    default: 0
+    group: Teams
+    validation: { min: 0, max: 100 }
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: FriendlyFireDamageRangedSelfPercent
+
+  # ---------------------------------------------------------------------------
+  # Polls
+  #
+  # The game spells these switches True and False, so each is a two-option
+  # select: a bool variable would render 1/0 in a console script.
+  # ---------------------------------------------------------------------------
+  - key: allow_polls_kick
+    label: Allow kick votes
+    description: >-
+      Whether players may start a vote to kick another player, written as
+      AllowPollsToKickPlayers with the capitalisation the game's own scripts
+      use. The game's siege and team-deathmatch scripts set False for event
+      servers; the module defaults to True.
+    type: select
+    default: "True"
+    group: Polls
+    options: ["True", "False"]
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: AllowPollsToKickPlayers
+
+  - key: allow_polls_ban
+    label: Allow ban votes
+    description: >-
+      Whether players may start a vote to ban another player, written as
+      AllowPollsToBanPlayers.
+    type: select
+    default: "True"
+    group: Polls
+    options: ["True", "False"]
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: AllowPollsToBanPlayers
+
+  - key: allow_polls_change_maps
+    label: Allow map votes
+    description: >-
+      Whether players may start a vote to change the map, written as
+      AllowPollsToChangeMaps.
+    type: select
+    default: "True"
+    group: Polls
+    options: ["True", "False"]
+    file:
+      path: Modules/Native/ds_config_gamekeeper.txt
+      format: source
+      key: AllowPollsToChangeMaps
+
+health:
+  # Readiness is the dashboard's own line: the server prints it once the ASP.NET
+  # host is listening, which is after the runtime and module load and before the
+  # token login. Measured at about forty seconds on a two-core container. The
+  # line the server prints when it is actually visible to clients
+  # ("Server: I finished loading and I am now visible to clients in the server
+  # list.") only appears after a successful token login, so it is not the gate:
+  # a missing or expired token is a token problem, not a failed start.
+  type: none
+  log_pattern: 'Dedicated Custom Server Dashboard is live at port [0-9]+'
+  interval: 1s
+  ready_timeout: 5m
+
+console:
+  # The server reads console commands from standard input and prints the prompt
+  # "is ready! You can now enter console commands" once the dashboard is up.
+  # The game's own start command is typed here: it takes no value, so it cannot
+  # be written into the configuration script by the panel.
+  mode: stdin
+
+mods:
+  # The game has no mod loader of its own: a mod is a module folder under
+  # Modules/ with a SubModule.xml, and the server loads exactly the modules named
+  # in the launch line's _MODULES_*...*_MODULES_ argument, in that order. The
+  # panel's mod pipeline cannot express that yet: an activation block addresses a
+  # file and this order lives on the command line, and a module that declares
+  # loader none is refused a plugin directory, so there is nowhere for the panel
+  # to deploy a Workshop item. The module therefore names no store — a store it
+  # cannot install from would be worse than none — and the page records the
+  # list's real shape and the Workshop app id. See the module page.
+  loader: none
+
+backup:
+  # The build and the shipped content come back with app_update 1863440. What an
+  # operator cannot get back is the script this module writes: every setting on
+  # this page lives in it, and the panel creates it from these declarations on a
+  # fresh install. Mod modules the operator added under Modules/ are left out on
+  # purpose — they are as large as the game and are re-downloaded, not restored.
+  include:
+    - Modules/Native/ds_config_gamekeeper.txt

@@ -1,0 +1,221 @@
+schema: 1
+id: xonotic
+name: Xonotic
+version: 1.0.0
+homepage: https://xonotic.org/
+description: >-
+  Xonotic dedicated server, published by the project as one versioned archive
+  per release rather than through Steam: 0.8.6's zip carries the Linux x86-64
+  dedicated binary, the Windows one and the whole game data tree. The server is
+  started with +serverconfig and -userdir, and the document it reads is a
+  Quake-style console script of cvars and commands, so the module renders the
+  whole file from its declarations. One UDP socket carries both the game and the
+  remote console. Readiness is the server's own "Server listening on address"
+  line.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The 0.8.6 archive carries x86-64 binaries only (xonotic-linux64-dedicated and
+    the Windows dedicated build) and the project publishes no arm64 server
+    binary. No card has attempted it under an emulator, so this module claims no
+    arm64 host.
+
+# The asset was fetched once on 2026-11-18 and hashed here, because the project
+# publishes no digest of its own beside the release:
+#   xonotic-0.8.6.zip  1,238,439,495 bytes packed, 2,894 files and
+#   1,353,022,920 bytes unpacked. The archive's root is the game tree itself
+#   (Xonotic/), so the extract step strips nothing. A Linux install measures
+#   1,353,022,920 bytes, the figure the catalogue row carries.
+#
+# The archive carries three Windows executables beside the client:
+# xonotic-dedicated.exe, xonotic-x86-dedicated.exe and the client xonotic.exe.
+# The module runs the 64-bit dedicated one: the vendor's community template
+# names the client, which opens a window this panel does not have.
+
+install:
+  - type: download
+    url: "https://dl.xonotic.org/xonotic-0.8.6.zip"
+    path: xonotic-0.8.6.zip
+    sha256: "50850f8d800e7499722f6ea61e478e96464a375494b5a24da93aa0598cbe964d"
+  - type: extract
+    archive: xonotic-0.8.6.zip
+    path: xonotic
+  # -userdir names a directory the archive does not ship, and the rendered
+  # server.cfg lives under it, so the tree is made here rather than left to the
+  # first start.
+  - { type: mkdir, path: xonotic/Xonotic/ServerData/data }
+update:
+  # A pinned build: an update re-fetches the same archive, which is what a runner
+  # that already has it costs. Moving the pin is a module change with a fresh
+  # digest, not an operator setting.
+  - type: download
+    url: "https://dl.xonotic.org/xonotic-0.8.6.zip"
+    path: xonotic-0.8.6.zip
+    sha256: "50850f8d800e7499722f6ea61e478e96464a375494b5a24da93aa0598cbe964d"
+  - type: extract
+    archive: xonotic-0.8.6.zip
+    path: xonotic
+
+runtime:
+  # The archive's own binary names under each platform's tree.
+  executable: xonotic/Xonotic/xonotic-linux64-dedicated
+  windows_executable: xonotic/Xonotic/xonotic-dedicated.exe
+  # The engine resolves its data tree against the directory the process starts
+  # in, and -userdir is relative to it.
+  working_dir: xonotic/Xonotic
+  args:
+    # The vendor's own line: +serverconfig names the console script to execute,
+    # -userdir the directory the operator's own cfgs, maps and logs live in.
+    - +serverconfig
+    - server.cfg
+    - -userdir
+    - ServerData
+  stop:
+    # The engine's own quit command on standard input; the timeout covers a
+    # process that stopped answering it.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One UDP socket carries the game and the remote console; the vendor's own
+  # port list declares the single 26000.
+  - { key: game, label: Game and RCON traffic, protocol: udp, default: 26000 }
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every variable in this module reaches the game through the rendered
+  # server.cfg: the file is a console script of cvars, one per line, so a key
+  # binding has no address to name and the panel writes the document instead.
+  # ---------------------------------------------------------------------------
+  - key: hostname
+    label: Server name
+    description: >-
+      Name the server browser shows, written to server.cfg as hostname.
+    type: string
+    required: true
+    default: "Xonotic Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, written to server.cfg as maxplayers.
+    type: int
+    default: 16
+    group: Server
+    validation: { min: 1, max: 64 }
+
+  - key: maplist
+    label: Map list
+    description: >-
+      Maps the server rotates through, written to server.cfg as g_maplist, one
+      semicolon-separated list of map names without their .pk3 extension. The
+      default is three stock maps; an operator adding their own keeps the list
+      inside the quotes.
+    type: string
+    default: "solarium;stormkeep;hub"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 512
+      pattern: '^[A-Za-z0-9_;.-]+$'
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      Message a player sees on joining, written to server.cfg as sv_motd.
+    type: string
+    default: "Welcome to the server"
+    group: Server
+    validation:
+      max_length: 256
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: public_server
+    label: Publish to the master server
+    description: >-
+      Whether the server announces itself to the master list, written to
+      server.cfg as sv_public, spelled 1 or 0. The engine's own default is 1.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Server
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: rcon_password
+    label: Remote console password
+    description: >-
+      Password for the remote console, written to server.cfg as rcon_password.
+      Empty leaves the remote console passwordless, which an internet-facing
+      server should not do.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: start_delay
+    label: Warm-up before a match
+    description: >-
+      Seconds the server waits in warm-up before a match starts, written to
+      server.cfg as g_start_delay. The engine's own default is 15.
+    type: int
+    default: 15
+    group: Launch
+    validation: { min: 0, max: 120 }
+
+# The whole console script. The engine executes one cvar per line, so a key
+# binding has no address to name and the panel writes the document instead: the
+# port is the panel's allocation, which is also why the file and the launch line
+# cannot disagree about it. A cvar the module does not declare keeps the
+# engine's default.
+config:
+  - path: xonotic/Xonotic/ServerData/data/server.cfg
+    mode: "0644"
+    template: |
+      hostname "{{ .hostname }}"
+      maxplayers {{ .max_players }}
+      port {{ .game_port }}
+      sv_public {{ .public_server }}
+      sv_motd "{{ .motd }}"
+      g_maplist "{{ .maplist }}"
+      g_start_delay {{ .start_delay }}{{ if .rcon_password }}
+      rcon_password "{{ .rcon_password }}"{{ end }}
+
+health:
+  # Readiness is the engine's own listening line, printed once the socket is
+  # bound and the map list is loaded.
+  type: none
+  log_pattern: 'Server listening on address'
+  interval: 2s
+  ready_timeout: 5m
+
+console:
+  # The dedicated binary reads console commands from standard input and answers
+  # on standard output; "quit" is its own shutdown command.
+  mode: stdin
+
+backup:
+  # The build and its data tree come back from the pinned archive. What an
+  # operator cannot get back is the userdir: the rendered server.cfg, downloaded
+  # maps, the map rotation the engine writes and the server's own logs.
+  include:
+    - xonotic/Xonotic/ServerData

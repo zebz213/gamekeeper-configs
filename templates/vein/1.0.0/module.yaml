@@ -1,0 +1,230 @@
+schema: 1
+id: vein
+name: VEIN
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1857950/VEIN/
+description: >-
+  VEIN dedicated server, the free Steam Tool app 2131400 beside game app
+  1857950. SteamCMD writes the Unreal build under 2131400/Vein/Binaries/ and
+  the server is started from 2131400 with the project name, both sockets and
+  -UseGameSaveDir, which keeps the save tree inside the instance. Its settings
+  are three sections of 2131400/Vein/Saved/Config/<Platform>Server/Game.ini;
+  the two platforms read different directories, so the module renders both
+  copies from one declaration set.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The Tool lists a Windows depot (2131401) and a Linux one (2131402), both
+    x86-64 Unreal builds, and no arm64 depot. No card has tried this build
+    under an emulator, so this module claims no arm64 host.
+steam:
+  app_id: 2131400
+  install_dir: "2131400"
+
+# Read from api.steamcmd.net/v1/info/2131400 on 2026-11-18: type Tool ("VEIN
+# Dedicated Server"), public build 25969514, an `experimental` branch on
+# 26751541 and a series of dated rollback branches. Depot 2131402 is the Linux
+# build (9,671,423,125 bytes) and 2131401 the Windows one (11,226,608,462).
+# The app lists no borrowed Steam library depot, so a Linux install is
+# 2131402 alone — 9,671,423,125 bytes, the figure the catalogue row carries —
+# and a Windows install is 2131401 alone at 11,226,608,462.
+install:
+  - { type: steamcmd, app_id: 2131400 }
+  - { type: mkdir, path: 2131400/Vein/Saved/Config/LinuxServer }
+  - { type: mkdir, path: 2131400/Vein/Saved/Config/WindowsServer }
+update:
+  - { type: steamcmd, app_id: 2131400, validate: true }
+
+runtime:
+  executable: 2131400/Vein/Binaries/Linux/VeinServer-Linux-Test
+  windows_executable: 2131400/Vein/Binaries/Win64/VeinServer-Win64-Test.exe
+  # The engine resolves Vein/Saved and its content packages against the
+  # directory SteamCMD wrote, which is why it is the working directory.
+  working_dir: "2131400"
+  env:
+    # The engine loads its bundled .so files from beside the binary and from
+    # the tree's linux64 directory; a Linux loader does not search the working
+    # directory.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/2131400/Vein/Binaries/Linux:{{ .install_dir }}/2131400/linux64"
+    SteamAppId: "1857950"
+  args:
+    # The Unreal project name, then both sockets. The vendor template also
+    # offers -MultiHome=<bind address>; the panel already binds the process to
+    # the host's interfaces, so the module leaves it to the extra-argument
+    # field rather than passing 0.0.0.0 twice.
+    - Vein
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    # Keep the save tree under the instance directory instead of the user's
+    # home, which is what makes the instance portable and backuppable.
+    - -UseGameSaveDir
+    - -stdout
+    - -FullStdOutLogOutput
+  stop:
+    # Unreal ships a SIGTERM handler; the server saves the world on the way
+    # out, so the timeout covers a save rather than a bare exit.
+    signal: SIGTERM
+    timeout: 90s
+
+ports:
+  # The vendor template also declares a 7878/udp RCON socket, but its launch
+  # line never passes it and the game reads no rcon setting from Game.ini, so
+  # this module does not offer a number the panel could allocate and the
+  # server would ignore.
+  - key: game
+    label: Game (UDP)
+    default: 7777
+    protocol: udp
+  - key: query
+    label: Steam query (UDP)
+    default: 27015
+    protocol: udp
+
+variable_groups:
+  - name: Server
+  - name: Network
+
+# Game.ini is the only settings file, and each build reads its own copy under
+# Saved/Config/<Platform>Server/. One binding names one path, so the module
+# renders the whole document into both trees; that also keeps the join
+# password out of the process table.
+config:
+  - path: 2131400/Vein/Saved/Config/LinuxServer/Game.ini
+    mode: "0644"
+    template: &veinini |
+      [/Script/Engine.GameSession]
+      MaxPlayers={{ .max_players }}
+
+      [/Script/Vein.VeinGameSession]
+      ServerName={{ .server_name }}
+      ServerDescription={{ .server_description }}
+      bPublic={{ .public_listing }}
+      Password={{ .join_password }}
+      BindAddr=0.0.0.0
+      HeartbeatInterval={{ .heartbeat_interval }}
+
+      [OnlineSubsystemSteam]
+      bVACEnabled={{ .vac_enabled }}
+
+      [/Script/Vein.ServerSettings]
+      GS_ShowScoreboardBadges={{ .scoreboard_badges }}
+  - path: 2131400/Vein/Saved/Config/WindowsServer/Game.ini
+    mode: "0644"
+    template: *veinini
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server lists under in the game's browser. Written to ServerName
+      in both Game.ini trees.
+    type: string
+    required: true
+    default: VEIN Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: server_description
+    label: Server description
+    description: >-
+      Free text the server browser shows under the name. Written to
+      ServerDescription; empty leaves the line empty.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to join; an empty value leaves the server
+      open. Written to Password in both Game.ini trees, which the game reads,
+      so the process table never shows it.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, written to MaxPlayers under
+      [/Script/Engine.GameSession]. The vendor's own cap is 16.
+    type: int
+    default: 16
+    group: Server
+    validation: { min: 1, max: 100 }
+
+  - key: public_listing
+    label: Public server listing
+    description: >-
+      Whether the server registers in Steam's server list. The file spells the
+      values True and False; True is the vendor's own value.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Network
+
+  - key: heartbeat_interval
+    label: Listing heartbeat (seconds)
+    description: >-
+      Seconds between the server's registrations with the listing service. The
+      vendor's own value is 5.0; a longer interval makes the server look
+      offline sooner after it stops.
+    type: string
+    default: "5.0"
+    group: Network
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+
+  - key: vac_enabled
+    label: Valve Anti-Cheat
+    description: >-
+      Whether the server asks Steam to run VAC on connected clients. The file
+      spells the values True and False; True is the vendor's own value.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Network
+
+  - key: scoreboard_badges
+    label: Admin scoreboard badges
+    description: >-
+      Whether administrators are marked on the scoreboard. The file spells the
+      values 1 and 0; 0 is the vendor's own value.
+    type: select
+    default: "0"
+    options: ["0", "1"]
+    group: Server
+
+health:
+  # The engine's own initialisation line, printed once the game session is up.
+  type: none
+  log_pattern: 'LogInit: Display: Game Engine Initialized\.$'
+  ready_timeout: 5m
+
+console:
+  mode: stdin
+
+backup:
+  # The build comes back with app_update and Game.ini is rendered by the panel;
+  # what only the running server holds is the world it saves under the
+  # instance because of -UseGameSaveDir.
+  include:
+    - 2131400/Vein/Saved/SaveGames
+    - 2131400/Vein/Saved/Config
+
+mods:
+  # VEIN has no Workshop of its own and no folder loader this schema can name.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a server-side mod archive

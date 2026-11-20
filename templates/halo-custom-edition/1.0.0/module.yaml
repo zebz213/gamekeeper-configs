@@ -1,0 +1,379 @@
+schema: 1
+id: halo-custom-edition
+name: "Halo: Custom Edition"
+version: 1.0.0
+homepage: https://www.halomaps.org/
+description: >-
+  Halo: Custom Edition dedicated server (haloceded.exe, build 1.10). The game is
+  Gearbox's free standalone release of Halo PC, published as an installer rather
+  than on Steam, and its dedicated server is a 32-bit Windows console program:
+  this module claims both platforms from one launch line, because the same
+  program runs natively on Windows and under the panel's Wine wrapper on Linux.
+  The binary and the SAPP server extension it ships with are fetched from the
+  publisher's own download; the stock maps are game content the operator copies
+  from a Halo: Custom Edition installation, which is why a fresh instance is
+  installed and configured but has nothing to play until that folder is in place.
+  Everything the server reads at startup is one console script, server/init.txt:
+  this module renders that file from the settings form (name, passwords,
+  visibility, player limit, message of the day, map cycle and logging), because
+  the file has to carry two lines — the bare "load" that hooks SAPP in and the
+  repeated "sv_mapcycle_add" entries — that no key/value binding can write.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    haloceded.exe is a 32-bit x86 Windows PE (PE32, i386, console subsystem) and
+    the game's publisher shipped no other build; Halo: Custom Edition is long
+    out of support. An arm64 Windows host needs x86 emulation to run a 32-bit
+    binary, and an arm64 Linux host would need box64 plus a 32-bit Wine prefix
+    on top of it. Neither was attempted or is claimed.
+
+# Not a Steam title: Halo: Custom Edition was published by Gearbox as a free
+# standalone release for owners of Halo PC, and the dedicated server ships inside
+# that installation. The community template builds a server by fetching the game
+# installer from halomaps.org with a POST and a hash scraped from the detail
+# page, unpacking maps/* out of it with 7-Zip, and then unpacking SAPP over the
+# top. The panel does not fetch that file: a download step is a GET whose pin is
+# a digest the module author measured, the hash changes with the page, and
+# halomaps.org answers it only to that POST (see
+# docs/modules.md#downloads-are-get-only). The extract step *can* open the
+# installer now — `format: cab` reads its InstallShield cabinet, measured on the
+# 2026-11-19 package — so the refused download is the whole reason the maps stay
+# the operator's copy. SAPP's own package is the stable, pinnable HTTPS download
+# in that recipe, and it carries the server binary itself: its publisher states
+# the zip holds "the original 1.10 halo(ce)ded.exe" beside sapp.dll and
+# Strings.dll, and that the included haloceded.exe is required for SAPP to work.
+# So the module fetches exactly that and leaves the maps to the operator, who
+# already has them in their Halo: Custom Edition installation.
+install:
+  - type: download
+    path: .dist/sapp_ce.zip
+    url: https://www.elitegameservers.net/sapp/downloads/sapp_ce.zip
+    # Measured 2026-11-18 from the publisher's own URL: 2,163,031 bytes, a zip
+    # whose members are haloceded.exe (1,835,008 bytes, 2014-05-17), sapp.dll,
+    # Strings.dll, Installation.txt and SAPP's licence PDF. The digest is the
+    # one this card downloaded; the publisher does not publish one, so a mirror
+    # change is what a mismatch reports.
+    sha256: ec2a0f9f7af6e76aed0bb8ea0ec55d9f354976180d8b5ce37194833833396c57
+  - type: extract
+    archive: .dist/sapp_ce.zip
+    # The zip has no top-level directory, so this unpacks haloceded.exe, sapp.dll
+    # and Strings.dll straight into the server folder the launch line runs from.
+    path: server
+  # The stock maps are the operator's copy of the game's own content. An empty
+  # folder gives them the drop target and makes the first start's failure legible
+  # ("no maps") instead of a missing path.
+  - { type: mkdir, path: server/maps }
+update:
+  - type: download
+    path: .dist/sapp_ce.zip
+    url: https://www.elitegameservers.net/sapp/downloads/sapp_ce.zip
+    sha256: ec2a0f9f7af6e76aed0bb8ea0ec55d9f354976180d8b5ce37194833833396c57
+  - type: extract
+    archive: .dist/sapp_ce.zip
+    path: server
+
+# Wine on Linux only: the same Windows program runs natively on Windows, so the
+# panel adds no wrapper there. Wine is the host's package, not something the
+# panel downloads; it probes `wine --version` and reports `apt install wine` when
+# the host lacks it. A 64-bit-only Wine cannot start this program at all (see
+# docs/games/halo-custom-edition.md — the probe passes on such a host and the
+# launch fails), so a host that runs this title needs a 32-bit capable Wine.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # The server program, run from the server folder it reads its script from. On
+  # Linux the panel prepends `wine` and keeps WINEPREFIX inside the instance, so
+  # the module names the program and never a wrapper.
+  executable: server/haloceded.exe
+  windows_executable: server/haloceded.exe
+  working_dir: server
+  args:
+    # The game port. -port is the documented switch that decides which UDP port
+    # the server answers on; without it the server picks a free one and does not
+    # report it, which a forwarded port cannot survive.
+    - "-port"
+    - "{{ .game_port }}"
+    # -path is the folder the server reads gametypes from and writes savegames,
+    # its log and SAPP's own files into. Its default is the user's
+    # `Documents\My Games\Halo CE`, which on a Linux host is inside the Wine
+    # prefix and outside anything the backup can reach; `.` keeps all of it in
+    # the server folder, which is what SAPP's own setup guide recommends.
+    - "-path"
+    - "."
+    # -exec names the script to run at startup. init.txt beside the executable is
+    # the default; stating it keeps the file this module renders and the file the
+    # server executes the same one if a later Wine working-directory change moves
+    # the default.
+    - "-exec"
+    - "init.txt"
+  stop:
+    # Windows has no SIGTERM: the supervisor delivers a stop as CTRL_BREAK to the
+    # process group, which is the console's own close. On Linux the signal reaches
+    # the `wine` process and the panel then runs `wineserver -k` for the instance
+    # prefix, because the Wine server daemonises outside the process group and
+    # would otherwise leave the game holding its port. The server keeps its state
+    # in memory only — the map cycle is re-read from init.txt at every start — so
+    # a stop is not a save and the timeout only bounds how long it is given.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # UDP only, and one number: -port is the port clients reach the server on and
+  # nothing in Halo's own documentation names a second public listener. The
+  # server's local game ports are not forwarded and are not the panel's.
+  - { key: game, label: Game, default: 2302, protocol: udp }
+
+# init.txt is a console script, not a key/value file: the server executes it line
+# by line at startup. Two of the lines it needs cannot be written by a file
+# binding — `load` is a command with no value, and sv_mapcycle_add takes two
+# arguments, which the source format would quote into one — so the module renders
+# the whole file from these templates instead of binding keys in place. The
+# consequence is the one the settings form shows: a save (and every start)
+# rewrites server/init.txt from the form, so a hand edit to that file does not
+# survive. Anything the form does not expose belongs in server/sapp/init.txt,
+# which SAPP creates and executes when `load` runs and this module never writes.
+config:
+  - path: server/init.txt
+    mode: "0644"
+    template: |
+      sv_name "{{ .server_name }}"
+      sv_password "{{ .join_password }}"
+      sv_rcon_password "{{ .rcon_password }}"
+      sv_public {{ if .public_server }}1{{ else }}0{{ end }}
+      sv_maxplayers {{ .max_players }}
+      {{- if .motd }}
+      sv_motd "motd.txt"
+      {{- end }}
+      sv_timelimit {{ .time_limit }}
+      sv_mapcycle_timeout {{ .mapcycle_timeout }}
+      sv_log_enabled {{ if .log_enabled }}1{{ else }}0{{ end }}
+      sv_log_echo_chat {{ if .log_echo_chat }}1{{ else }}0{{ end }}
+      sv_friendly_fire {{ .friendly_fire }}
+      sv_tk_ban {{ .tk_ban }}
+      load
+      {{- range .mapcycle | split "\n" }}
+      {{- if . | trim }}
+      sv_mapcycle_add {{ . | trim }}
+      {{- end }}
+      {{- end }}
+      sv_mapcycle_begin
+  # sv_motd takes a file name, not the message: the server prints the file's
+  # first lines to a joining player. Written only when the operator has a message,
+  # because `sv_motd ""` disables it and an empty file would look configured.
+  - path: server/motd.txt
+    mode: "0644"
+    template: |
+      {{ .motd }}
+
+console:
+  # The dedicated server reads console commands from standard input and prints
+  # its output there; that is how an administrator kicks a player or changes the
+  # map by hand, and it is what the panel's console tab talks to.
+  mode: stdin
+
+# No probe, no log line. Halo's dedicated server has no A2S or Source-style query
+# listener — its server browser is the game's own master server — so there is
+# nothing on the declared port the panel could ask. The binary does print its
+# build banner ("halo pc 01.00.10.0621(CACHE)" is the string inside this build)
+# but no run of this module has watched it arrive, and a readiness gate that never
+# matches holds a healthy server in starting and then kills it. A start therefore
+# reports ready on the supervisor's delay, and the page says so.
+health:
+  type: none
+
+backup:
+  # The program and SAPP come back with the install steps; what an operator cannot
+  # get back is the settings script, the message of the day, the admin and ban
+  # lists SAPP keeps and the custom gametype folders under savegames. Maps are
+  # game content copied in from a Halo: Custom Edition installation, not state
+  # this panel owns: they are left out so a backup stays small, and the page says
+  # so.
+  include:
+    - server/init.txt
+    - server/motd.txt
+    - server/savegames
+    - server/sapp
+
+variable_groups:
+  - name: Server
+  - name: Map cycle
+  - name: Logging and rules
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in Halo's own server list. The game's limit is 63
+      characters; its default name, when this script names none, is "Halo".
+    type: string
+    required: true
+    default: "Halo: Custom Edition server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 63
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must enter to join. Empty leaves the server open, which is
+      the game's own default. Halo's limit is eight characters and the value is
+      case sensitive; the server keeps it in init.txt in clear text, so this is an
+      ordinary field rather than a masked one. It is not the remote-console
+      password.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 8
+      pattern: '^[^"\x00\r\n]*$'
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an administrator sends to the server's remote console. The game
+      refuses remote console access while it is empty and allows eight
+      characters, so the field is required and short. It is stored in init.txt in
+      clear text and is a secret variable: the panel redacts it wherever it
+      reports a value.
+    type: password
+    required: true
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 8
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: public_server
+    label: List on the master server
+    description: >-
+      Whether the server announces itself so it appears in Halo's server list. Off
+      makes it a LAN server: it answers on the game port but nobody browsing the
+      list sees it. The game's own default is on.
+    type: bool
+    default: true
+    group: Server
+
+  - key: max_players
+    label: Player limit
+    description: >-
+      Players the server admits at once. Halo supports one to sixteen and warns in
+      the console when the limit is one; sixteen is its default.
+    type: int
+    default: 16
+    group: Server
+    validation:
+      min: 1
+      max: 16
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      Text shown to a player who joins, one line per entry. Halo prints the first
+      four lines and about 30 characters of each, so a longer message is cut off
+      rather than wrapped; leave the field empty to write no message at all. The
+      server reads it from a file beside the executable, which this module writes
+      from these lines.
+    type: string
+    list: true
+    group: Server
+    default: |-
+      Welcome, Spartan.
+      Have a good game.
+
+  - key: mapcycle
+    label: Map cycle
+    description: >-
+      The games the server plays in order, one entry per line as a map and then a
+      game variant — for example: bloodgulch ctf. A variant whose own name has a
+      space in it is quoted: sidewinder "Team Slayer". The map names are the files
+      in the server's maps folder without their .map extension, and each variant
+      must exist in the game's savegames folder; the server reports an entry it
+      cannot load and moves on. The module writes one sv_mapcycle_add line per
+      entry and starts the cycle, so the first game begins as soon as the server is
+      up.
+    type: string
+    list: true
+    required: true
+    group: Map cycle
+    default: |-
+      bloodgulch ctf
+
+  - key: mapcycle_timeout
+    label: Time between games
+    description: >-
+      Seconds the score screen stays up after a game ends, before the server loads
+      the next entry of the cycle. Halo's default is 10; zero stops the next game
+      from loading at all, which leaves every player outside a running game, so
+      this field's floor is one second.
+    type: int
+    default: 10
+    unit: seconds
+    group: Map cycle
+    validation:
+      min: 1
+      max: 300
+
+  - key: time_limit
+    label: Game time limit
+    description: >-
+      Minutes a game runs before the server ends it, overriding the time limit the
+      game variant carries. The game's own values are -1 for "use the variant's
+      setting" (its default) and 0 for no limit at all.
+    type: int
+    default: -1
+    group: Map cycle
+    validation:
+      min: -1
+      max: 600
+
+  - key: log_enabled
+    label: Server log
+    description: >-
+      Whether the server writes its log file — who killed whom, the chat when the
+      next setting is on, the map changes and the server's own notes. Halo: Custom
+      Edition only, and off is the game's default. The file is haloserver.log in
+      the server folder.
+    type: bool
+    default: false
+    group: Logging and rules
+
+  - key: log_echo_chat
+    label: Log chat
+    description: >-
+      Whether players' chat is copied into that log file, for every channel Halo
+      has. It has no effect while the server log is off, so turn that on first.
+    type: bool
+    default: false
+    group: Logging and rules
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Who a player's shots can hurt, when the server's value is to override the
+      game variant. Zero uses the variant's own setting, one turns friendly fire
+      off, two allows it on shields only and three allows it on health as well.
+      Explosion-only friendly fire is a variant setting and cannot be set here.
+    type: select
+    default: "0"
+    options: ["0", "1", "2", "3"]
+    group: Logging and rules
+
+  - key: tk_ban
+    label: Team kills before a ban
+    description: >-
+      Team kills a player may commit before the server bans them. Halo's default
+      is four. How long each ban lasts is the game's own ladder (sv_ban_penalty),
+      which this module does not set; an operator who wants it, and the grace
+      period tk points expire after, can put those commands in SAPP's own
+      server/sapp/init.txt.
+    type: int
+    default: 4
+    group: Logging and rules
+    validation:
+      min: 0
+      max: 50

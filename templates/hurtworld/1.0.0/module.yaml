@@ -1,0 +1,427 @@
+schema: 1
+id: hurtworld
+name: Hurtworld
+version: 1.0.0
+homepage: https://store.steampowered.com/app/393420/
+description: >-
+  Hurtworld dedicated server, the free Steam Tool app 405100 for the game app
+  393420. The depot is a Unity headless build (Hurtworld.x86_64 and
+  Hurtworld.exe) that takes its host, query port and save path as console
+  commands on the launch line and reads the rest of its settings from
+  autoexec.cfg, the script it executes at every start. The panel edits the
+  commands it declares in that file and leaves every other line — an addadmin
+  line, a loadmod line, a comment — as the operator left it; the world is kept in
+  a Saves directory inside the instance rather than beside the binary, so a
+  backup names it. Steam Workshop mods are named by the loadmod command in that
+  same file, and Oxide plugins are uploaded by hand. Readiness is the state line
+  the server logs once it is hosting, and the panel's console is the server's
+  standard input.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 405100 lists depot 405102 for linux and 405101 for windows, both x86_64
+    Unity builds, plus the shared content depot 405103 and the borrowed Steam
+    client depots 1004 and 1006. The application lists no arm64 depot and
+    nothing here claims one.
+
+# Read from api.steamcmd.net/v1/info/405100 on 2026-11-18: type Tool,
+# freetodownload 1, public build 10796707. Depot 405103 is the shared content
+# (3,487,640,511 bytes), 405101 the Windows build (293,225,716) and 405102 the
+# Linux one (364,879,412); the app also lists the borrowed Linux Steam library
+# depot 1006 from app 1007 (111,284,048). A Linux install is therefore
+# 3,963,803,971 bytes - the figure the catalogue row carries - and a Windows one
+# would be 3,848,729,363 bytes with depot 1004 (67,863,136) instead of 1006.
+steam:
+  app_id: 405100
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 405100 }
+update:
+  - { type: steamcmd, app_id: 405100, validate: true }
+
+runtime:
+  executable: Hurtworld.x86_64
+  windows_executable: Hurtworld.exe
+  working_dir: .
+  env:
+    # The depot's Steam client library sits in linux64/ beside the binary, and
+    # the loader does not search the working directory on its own. The vendor
+    # template sets the same directory ({{$FullBaseDir}}linux64).
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64"
+    # The server authenticates as the game, 393420, not as the Tool it was
+    # installed from.
+    SteamAppId: "393420"
+  args:
+    - "-batchmode"
+    - "-nographics"
+    # One argv entry, deliberately: the game splits this string on ";" and runs
+    # each token as a console command. savepath comes first so the world is
+    # written into the instance's Saves directory before host loads an autosave
+    # from the binary's own directory.
+    - "savepath {{ .install_dir }}/Saves/;host {{ .game_port }} {{ .map }};queryport {{ .query_port }}"
+    # The server writes its log to standard output when -logfile is "-".
+    - "-logfile"
+    - "-"
+  stop:
+    # The schema carries no console stop command, so the panel signals the
+    # process. The game's own shutdown command is quit; whether the signal
+    # reaches the same save path is unproven, so the timeout leaves room for a
+    # final write.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # The game's own numbers: 12871 for game traffic and 12881 for the query the
+  # server browser uses. Each is declared twice because a port key carries one
+  # protocol and the game binds both on the same number; both keys of a pair
+  # default to it, and the launch line passes the game and query keys.
+  - { key: game, label: Game, protocol: udp, default: 12871 }
+  - { key: game_tcp, label: Game (TCP), protocol: tcp, default: 12871 }
+  - { key: query, label: Server query, protocol: udp, default: 12881 }
+  - { key: query_tcp, label: Server query (TCP), protocol: tcp, default: 12881 }
+
+variable_groups:
+  - name: Server
+  - name: Saves and wipes
+  - name: World
+  - name: Chat
+  - name: Performance
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group and the next three is one console command in
+  # autoexec.cfg, the script the server executes at start. The panel writes the
+  # file whole, because the depot ships no autoexec.cfg and the game only writes
+  # one when an operator saves the server; a save therefore regenerates the file
+  # from the values below, and a command this module does not declare belongs in
+  # the Files tab rather than in this file.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the game's browser. Written to autoexec.cfg as
+      servername.
+    type: string
+    required: true
+    default: "Hurtworld Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: autoexec.cfg, format: source, key: servername }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players the server admits at once. Twenty is the value the vendor
+      template ships. Written to autoexec.cfg as maxplayers.
+    type: int
+    default: 20
+    group: Server
+    validation: { min: 1, max: 100 }
+    file: { path: autoexec.cfg, format: source, key: maxplayers }
+
+  - key: creative_mode
+    label: Creative mode
+    description: >-
+      Free building: no materials are consumed. Off is the game's own value.
+      Written to autoexec.cfg as creativemode, as 1 or 0 because the game reads a
+      number.
+    type: bool
+    default: false
+    group: Server
+    file: { path: autoexec.cfg, format: source, key: creativemode }
+
+  - key: enforce_eac
+    label: Enforce Easy Anti-Cheat
+    description: >-
+      Whether the server requires clients to run Easy Anti-Cheat. On is the
+      vendor template's default; a server running Oxide plugins normally turns it
+      off, because the two do not cooperate. Written to autoexec.cfg as
+      enforceeac, as 1 or 0.
+    type: bool
+    default: true
+    group: Server
+    file: { path: autoexec.cfg, format: source, key: enforceeac }
+
+  # ---------------------------------------------------------------------------
+  # Saves and wipes
+  # ---------------------------------------------------------------------------
+  - key: autosave_enabled
+    label: Autosave
+    description: >-
+      Whether the server saves the world on a timer at all. On is the game's own
+      value. Written to autoexec.cfg as autosaveenabled.
+    type: bool
+    default: true
+    group: Saves and wipes
+    file: { path: autoexec.cfg, format: source, key: autosaveenabled }
+
+  - key: autosave_interval
+    label: Autosave interval
+    description: >-
+      Seconds between automatic saves of the world. The game's own value is two
+      hours. Written to autoexec.cfg as autobackupinterval.
+    type: int
+    default: 7200
+    group: Saves and wipes
+    unit: seconds
+    validation: { min: 60, max: 86400 }
+    file: { path: autoexec.cfg, format: source, key: autobackupinterval }
+
+  - key: auto_wipe
+    label: Schedule a wipe
+    description: >-
+      Shows the wipe schedule in the server browser. On is the value the vendor
+      template ships. Written to autoexec.cfg as autowipe.
+    type: bool
+    default: true
+    group: Saves and wipes
+    file: { path: autoexec.cfg, format: source, key: autowipe }
+
+  - key: wipe_interval
+    label: Wipe interval
+    description: >-
+      Seconds from the creation of the save until the scheduled wipe; fourteen
+      days is the value the vendor template ships, and a negative value shows no
+      wipe at all. Written to autoexec.cfg as wipeinterval.
+    type: int
+    default: 1209600
+    group: Saves and wipes
+    unit: seconds
+    validation: { min: -1, max: 31536000 }
+    file: { path: autoexec.cfg, format: source, key: wipeinterval }
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: structure_decay
+    label: Structure decay
+    description: >-
+      Whether player-built structures decay over time. On is the value the
+      vendor template ships. Written to autoexec.cfg as structuredecayenabled.
+    type: bool
+    default: true
+    group: World
+    file: { path: autoexec.cfg, format: source, key: structuredecayenabled }
+
+  - key: structure_decay_frequency
+    label: Decay tick
+    description: >-
+      Seconds between decay passes. The vendor template ships 600. Written to
+      autoexec.cfg as structuredecayfrequency.
+    type: int
+    default: 600
+    group: World
+    unit: seconds
+    validation: { min: 1, max: 86400 }
+    file: { path: autoexec.cfg, format: source, key: structuredecayfrequency }
+
+  - key: structure_decay_damage
+    label: Decay damage per pass
+    description: >-
+      The two numbers a decay pass applies, written as "min max". The vendor
+      template ships "5 10". Written to autoexec.cfg as structuredecaydamage.
+    type: string
+    default: "5 10"
+    group: World
+    validation:
+      min_length: 3
+      max_length: 16
+      pattern: '^[0-9]+ [0-9]+$'
+    file: { path: autoexec.cfg, format: source, key: structuredecaydamage }
+
+  - key: structure_decay_grace
+    label: Decay grace period
+    description: >-
+      Seconds a structure is protected from decay after it was last modified;
+      one day is the value the vendor template ships. Written to autoexec.cfg as
+      structuredecaymodifytime.
+    type: int
+    default: 86400
+    group: World
+    unit: seconds
+    validation: { min: 0, max: 2592000 }
+    file: { path: autoexec.cfg, format: source, key: structuredecaymodifytime }
+
+  - key: stake_deauth_time
+    label: Ownership stake timeout
+    description: >-
+      Seconds a claim stake stays authorised after its owner leaves. Two hours
+      is the value the vendor template ships. Written to autoexec.cfg as
+      stakedeauthtime.
+    type: int
+    default: 7200
+    group: World
+    unit: seconds
+    validation: { min: 0, max: 86400 }
+    file: { path: autoexec.cfg, format: source, key: stakedeauthtime }
+
+  # ---------------------------------------------------------------------------
+  # Chat
+  # ---------------------------------------------------------------------------
+  - key: chat_join_messages
+    label: Join and leave messages
+    description: >-
+      Announces a player joining or leaving in the chat; off is the value the
+      vendor template ships. Written to autoexec.cfg as
+      chatconnectionmessagesenabled.
+    type: bool
+    default: false
+    group: Chat
+    file: { path: autoexec.cfg, format: source, key: chatconnectionmessagesenabled }
+
+  - key: chat_death_messages
+    label: Death messages
+    description: >-
+      Announces a player's death in the chat; off is the value the vendor
+      template ships. Written to autoexec.cfg as chatdeathmessagesenabled.
+    type: bool
+    default: false
+    group: Chat
+    file: { path: autoexec.cfg, format: source, key: chatdeathmessagesenabled }
+
+  - key: chat_spam_budget
+    label: Chat message budget
+    description: >-
+      How many chat messages a player may send before the server starts
+      throttling them; 200 is the value the vendor template ships. Written to
+      autoexec.cfg as chatspambudget.
+    type: int
+    default: 200
+    group: Chat
+    validation: { min: 0, max: 1000 }
+    file: { path: autoexec.cfg, format: source, key: chatspambudget }
+
+  # ---------------------------------------------------------------------------
+  # Performance
+  # ---------------------------------------------------------------------------
+  - key: spawner_cells_per_frame
+    label: Spawner cells per frame
+    description: >-
+      How many spawner cells the server updates per frame; twenty is the value
+      the vendor template ships. Raising it fills the world faster at the cost of
+      CPU. Written to autoexec.cfg as spawnercellupdatesperframe.
+    type: int
+    default: 20
+    group: Performance
+    validation: { min: 1, max: 100 }
+    file: { path: autoexec.cfg, format: source, key: spawnercellupdatesperframe }
+
+  - key: target_fps
+    label: Target frame rate
+    description: >-
+      Frame rate the server aims for; one hundred is the value the vendor
+      template ships. A dedicated server spends most of its frame budget on the
+      world tick, so this is a ceiling rather than a measurement. Written to
+      autoexec.cfg as targetfps.
+    type: int
+    default: 100
+    group: Performance
+    validation: { min: 10, max: 300 }
+    file: { path: autoexec.cfg, format: source, key: targetfps }
+
+  - key: load_balancer_budget
+    label: Load balancer frame budget
+    description: >-
+      Milliseconds per frame the load balancer may spend; one hundred is the
+      value the vendor template ships. Written to autoexec.cfg as
+      loadbalancerframebudget.
+    type: int
+    default: 100
+    group: Performance
+    unit: milliseconds
+    validation: { min: 1, max: 1000 }
+    file: { path: autoexec.cfg, format: source, key: loadbalancerframebudget }
+
+  - key: monitor_load_balancer
+    label: Log load balancer statistics
+    description: >-
+      Writes the load balancer's own statistics to the log; off is the value the
+      vendor template ships. Written to autoexec.cfg as monitorloadbalancer.
+    type: bool
+    default: false
+    group: Performance
+    file: { path: autoexec.cfg, format: source, key: monitorloadbalancer }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: map
+    label: Map
+    description: >-
+      Map the server hosts, passed as the second token of the host command.
+      nullius is the game's only stock map and the vendor template's default.
+    type: string
+    required: true
+    default: nullius
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+health:
+  # Readiness is the state line the server logs once it has finished hosting; the
+  # sockets are bound before it, so the line is the gate. The wording is the
+  # vendor template's ready pattern and was not measured here.
+  type: none
+  log_pattern: 'Changing state: Hosting from Ready$'
+  interval: 1s
+  ready_timeout: 10m
+
+console:
+  # The vendor template drives this server through its standard streams
+  # (AdminMethod STDIO), and the game's console commands are what its own exec
+  # script is made of, so the panel sends the same commands down the same pipe.
+  mode: stdin
+
+backup:
+  # The depot is re-downloadable. What an operator cannot get back is the world
+  # the launch line redirects into Saves/, the script the panel writes, and the
+  # Oxide folder when a server-side mod is installed.
+  include:
+    - Saves
+    - autoexec.cfg
+    - oxide
+  exclude:
+    - Saves/backup
+
+workshop:
+  # Workshop items belong to the game, 393420, not to the server Tool the depot
+  # installs. The server names them with the loadmod command and reads their
+  # content through its own Steam client, so they deploy into the library
+  # layout that client reads: steamapps/workshop/content/<app>/<id>.
+  enabled: true
+  app_id: 393420
+  mod_dir: steamapps/workshop/content/393420
+
+mods:
+  # Two kinds of server-side mod. A Steam Workshop item is downloaded by the
+  # panel into the layout above and named by loadmod, the game's own activation
+  # command: one line of space-separated published ids, in load order. Oxide
+  # plugins are files dropped into oxide/plugins, which the game loads itself;
+  # the module does not install the Oxide package (the vendor template fetches it
+  # as an optional update step, and a wrong build breaks the server), so it
+  # declares the manual source and the Mods view shows what is installed.
+  loader: none
+  sources:
+    - provider: workshop
+      app_id: 393420
+      label: Steam Workshop
+    - provider: manual
+      label: Upload an Oxide plugin archive
+  activation:
+    mode: list
+    file: autoexec.cfg
+    format: source
+    key: loadmod
+    entry: workshop
+    separator: " "

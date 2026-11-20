@@ -1,0 +1,607 @@
+schema: 1
+id: scum
+name: SCUM
+version: 1.0.0
+homepage: https://store.steampowered.com/app/513710/SCUM/
+description: >-
+  SCUM's dedicated server, Steam Tool 3792580 (free to download, parent game
+  513710) and the 15,600,359,521-byte Windows depot it installs. Gamepires
+  publishes no Linux build — the app's only launch entry is Windows and the
+  content depot holds `SCUM/Binaries/Win64/SCUMServer.exe` — so the module runs
+  the same binary natively on Windows and through the panel's Proton lane on
+  Linux, which is how the vendor's own template does it. The launch line carries
+  the game port, the Steam query port and the player cap, because the server
+  derives a third TCP socket two above the game port, which stays undeclared
+  (a derive relation is same-protocol, and the game port is UDP); every other
+  operator setting is a key of
+  `SCUM/Saved/Config/WindowsServer/ServerSettings.ini`, the document the server
+  reads at start and rewrites when an admin changes a value in game. The file's
+  keys carry a `scum.` prefix inside plain sections (`[General]`, `[World]`, …),
+  which is the shape the bindings below follow.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 3792580's content depot, 3792581, holds an x86_64 Windows PE server and
+    the app lists no laptop/arm64 depot. An arm64 Windows host cannot run an
+    x86_64 binary, and an arm64 Linux host would need Proton plus an x86_64
+    emulation layer such as box64, which was neither attempted nor claimed.
+
+# Read from api.steamcmd.net/v1/info/3792580 on 2026-11-18: type Tool, name
+# "SCUM Server", freetodownload 1, parent 513710, public build 26621903. Depot
+# 3792581 is the server (public manifest 15,600,359,521 bytes — the figure the
+# catalogue row records); 1004 and 1006 are the borrowed Steamworks
+# redistributables from app 1007, which a Windows-forced install fetches as the
+# windows pair.
+steam:
+  app_id: 3792580
+  install_dir: .
+  # The only build is the Windows one. Without this a Linux host asks SteamCMD
+  # for a linux depot the app does not publish and gets the redistributables and
+  # no server.
+  force_platform: windows
+
+# Proton on Linux only: the same binary runs natively on Windows, so the panel
+# adds no wrapper there. The panel downloads and verifies the Proton build and
+# runs `proton run` with STEAM_COMPAT_DATA_PATH and a Steam root inside the
+# instance.
+#
+# The vendor's template runs its own `.proton/proton runinprefix` with no Xvfb
+# and no per-title winescript, the same headless shape Astroneer's Proton
+# verification proved. Its one extra optional stage disables sound inside the
+# prefix with winetricks; that stage is marked skippable in the vendor's own
+# plan and is not reproduced here — a server that logs a sound error still runs,
+# and a module cannot express a winetricks pass.
+runtimes:
+  - kind: proton
+    platforms: [linux-amd64]
+
+runtime:
+  executable: SCUM/Binaries/Win64/SCUMServer.exe
+  windows_executable: SCUM/Binaries/Win64/SCUMServer.exe
+  working_dir: .
+  env:
+    # Steamworks registers the server as the game, not as the dedicated-server
+    # Tool; the Tool app exists only to carry the depot.
+    SteamAppId: "513710"
+  args:
+    # The vendor's positional token comes first, then the two sockets and the
+    # player cap as the server's own switches. `-log` is the app's launch
+    # argument and keeps its output on the pipe the panel captures.
+    - "SCUM"
+    - "-log"
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    - "-MaxPlayers={{ .max_players }}"
+  stop:
+    # Windows has no SIGTERM: the supervisor delivers a stop to a console process
+    # as CTRL_BREAK to its process group. On Linux the signal reaches Proton's
+    # `wine` process; the panel keeps the compatibility data path inside the
+    # instance, and a stop is not a save — the world is written as it runs, so
+    # the timeout only bounds how long the process is given before it is killed.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # The game socket is UDP and the query socket is UDP. The server also opens a
+  # TCP client socket two above the game port (7779 when the game port is 7777).
+  # The schema's derive relation requires the same protocol, so that socket
+  # stays recorded in the page rather than declared as a second allocation that
+  # would drift from the game port.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+
+# Readiness is the log line the vendor's template waits on: the server prints its
+# periodic "Global Stats" line only after the world is up and the session has
+# registered. A first start writes the world before that, so the timeout is
+# generous; the pattern is case-insensitive on the module's side only where the
+# engine's log prefix varies, which it does not here.
+health:
+  type: none
+  log_pattern: 'LogSCUM: Global Stats:'
+  ready_timeout: 20m
+
+# No console: the vendor marks the process neither readable nor writable on its
+# standard streams (all administration is in game or through the settings file),
+# so a console block would offer a prompt nothing answers.
+
+backup:
+  # The world, its player and vehicle state and the settings the server ran under
+  # all live under SCUM/Saved. Logs and crash dumps are what a restore does not
+  # need.
+  include:
+    - SCUM/Saved
+  exclude:
+    - SCUM/Saved/Logs
+    - SCUM/Saved/Crashes
+
+# No mods block: Steam's metadata for app 3792580 lists no Workshop depot, the
+# server ships no mod loader and its settings file has no ordered mod list.
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: World
+  - name: Gameplay
+
+variables:
+  # Everything below is a key of
+  # SCUM/Saved/Config/WindowsServer/ServerSettings.ini, in the file's own
+  # `[General]` and `[World]` sections, with the `scum.` prefix the game writes.
+  # The server reads the document at start and rewrites it when an admin changes
+  # a setting in game; the panel only ever writes the keys it declares here, so a
+  # value an admin sets in game and a key this module does not expose survive a
+  # save.
+
+  # ---------------------------------------------------------------------------
+  # Launch line
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players the server accepts, passed as `-MaxPlayers` on the launch
+      line. The vendor's own range is 1 to 128; the settings file also carries a
+      `scum.MaxPlayers` key, but the launch switch is the value the server reads
+      first, so the module declares the limit once, here, and never writes the
+      file key.
+    type: int
+    default: 64
+    group: Server
+    validation:
+      min: 1
+      max: 128
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server shows in the in-game browser, written to `[General]`
+      as `scum.ServerName`.
+    type: string
+    required: true
+    default: "SCUM Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.ServerName
+  - key: server_description
+    label: Server description
+    description: >-
+      The description shown beside the name in the browser, written to
+      `[General]` as `scum.ServerDescription`.
+    type: string
+    default: "Server Description"
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.ServerDescription
+  - key: banner_url
+    label: Banner URL
+    description: >-
+      An image URL the client shows with the server entry, written to `[General]`
+      as `scum.ServerBannerUrl`. Empty leaves the entry without a banner.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 300
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.ServerBannerUrl
+  - key: welcome_message
+    label: Welcome message
+    description: >-
+      The line a player sees on joining, written to `[General]` as
+      `scum.WelcomeMessage`.
+    type: string
+    default: "Welcome to our SCUM server!"
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.WelcomeMessage
+  - key: motd
+    label: Message of the day
+    description: >-
+      The recurring server broadcast, written to `[General]` as
+      `scum.MessageOfTheDay`.
+    type: string
+    default: "Enjoy your stay!"
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.MessageOfTheDay
+  - key: motd_cooldown
+    label: MOTD cooldown (s)
+    description: >-
+      How often the message of the day repeats, in seconds, written to
+      `[General]` as `scum.MessageOfTheDayCooldown`. The vendor's own value is
+      10.
+    type: string
+    default: "10.000000"
+    group: Server
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.MessageOfTheDayCooldown
+  - key: max_ping
+    label: Maximum ping (ms)
+    description: >-
+      The ping above which the server disconnects a player, written to
+      `[General]` as `scum.MaxPing`. The vendor's own value is 200.
+    type: string
+    default: "200.000000"
+    group: Server
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.MaxPing
+  - key: min_tick_rate
+    label: Minimum tick rate
+    description: >-
+      The floor the server's tick rate is allowed to fall to under load, written
+      to `[General]` as `scum.MinServerTickRate`.
+    type: int
+    default: 5
+    group: Server
+    validation:
+      min: 1
+      max: 60
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.MinServerTickRate
+  - key: max_tick_rate
+    label: Maximum tick rate
+    description: >-
+      The ceiling the server raises its tick rate to on an idle map, written to
+      `[General]` as `scum.MaxServerTickRate`.
+    type: int
+    default: 30
+    group: Server
+    validation:
+      min: 1
+      max: 60
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.MaxServerTickRate
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must type to join, written to `[General]` as
+      `scum.ServerPassword`. Empty leaves the server open. It is written into the
+      game's own settings file, so it is visible to anyone who can read the
+      instance directory; the panel redacts it from previews and logs.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.ServerPassword
+  - key: playstyle
+    label: Play style
+    description: >-
+      Whether the server advertises itself as PvE or PvP, written to `[General]`
+      as `scum.ServerPlaystyle`. The game uses the label for its browser filter;
+      the damage multipliers below are what actually set the rules.
+    type: select
+    default: PVE
+    options: ["PVE", "PVP"]
+    group: Access
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.ServerPlaystyle
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: allow_global_chat
+    label: Global chat
+    description: >-
+      Whether players may talk in the global channel, written to `[General]` as
+      `scum.AllowGlobalChat`.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Gameplay
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.AllowGlobalChat
+  - key: allow_voting
+    label: Allow voting
+    description: >-
+      Whether players may start votes, written to `[General]` as
+      `scum.AllowVoting`.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Gameplay
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.AllowVoting
+  - key: allow_map
+    label: Allow the map screen
+    description: >-
+      Whether players may open the map, written to `[General]` as
+      `scum.AllowMapScreen`.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Gameplay
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.AllowMapScreen
+  - key: allow_first_person
+    label: First-person view
+    description: >-
+      Whether players may use the first-person camera, written to `[General]` as
+      `scum.AllowFirstPerson`.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Gameplay
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.AllowFirstPerson
+  - key: allow_third_person
+    label: Third-person view
+    description: >-
+      Whether players may use the third-person camera, written to `[General]` as
+      `scum.AllowThirdPerson`.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Gameplay
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.AllowThirdPerson
+  - key: allow_coma
+    label: Allow coma
+    description: >-
+      Whether a downed player may be revived from a coma, written to `[General]`
+      as `scum.AllowComa`.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Gameplay
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.AllowComa
+  - key: fame_gain_multiplier
+    label: Fame gain multiplier
+    description: >-
+      A multiplier on the fame points a player earns, written to `[General]` as
+      `scum.FameGainMultiplier`. 1.0 is the game's own rate.
+    type: string
+    default: "1.000000"
+    group: Gameplay
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.FameGainMultiplier
+  - key: fame_penalty_on_death
+    label: Fame lost on death
+    description: >-
+      The share of fame a player loses when they die, written to `[General]` as
+      `scum.FamePointPenaltyOnDeath`.
+    type: string
+    default: "0.100000"
+    group: Gameplay
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.FamePointPenaltyOnDeath
+  - key: fame_reward_on_kill
+    label: Fame earned per kill
+    description: >-
+      The share of fame a player gains for a kill, written to `[General]` as
+      `scum.FamePointRewardOnKill`.
+    type: string
+    default: "0.250000"
+    group: Gameplay
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.FamePointRewardOnKill
+  - key: delete_inactive_users
+    label: Delete inactive players
+    description: >-
+      Whether the server removes the data of players who have not logged in for
+      the period below, written to `[General]` as `scum.DeleteInactiveUsers`.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Gameplay
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.DeleteInactiveUsers
+  - key: inactive_days
+    label: Inactive after (days)
+    description: >-
+      How many days without a login make a player inactive, written to
+      `[General]` as `scum.DaysSinceLastLoginToBecomeInactive`.
+    type: int
+    default: 180
+    group: Gameplay
+    validation:
+      min: 1
+      max: 3650
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: General
+      key: scum.DaysSinceLastLoginToBecomeInactive
+  - key: time_of_day_speed
+    label: Day length multiplier
+    description: >-
+      How fast the in-game clock runs, written to `[World]` as
+      `scum.TimeOfDaySpeed`. The game's own value is 3.84.
+    type: string
+    default: "3.840000"
+    group: World
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: World
+      key: scum.TimeOfDaySpeed
+  - key: start_time_of_day
+    label: Start time
+    description: >-
+      The in-game clock when the world starts, written to `[World]` as
+      `scum.StartTimeOfDay` in `HH:MM:SS` form.
+    type: string
+    default: "08:00:00"
+    group: World
+    validation:
+      pattern: '^[0-2][0-9]:[0-5][0-9]:[0-5][0-9]$'
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: World
+      key: scum.StartTimeOfDay
+  - key: max_puppets
+    label: Maximum puppets
+    description: >-
+      A cap on the infected the world may simulate, written to `[World]` as
+      `scum.MaxAllowedPuppets`. -1 leaves the cap to the game.
+    type: int
+    default: -1
+    group: World
+    validation:
+      min: -1
+      max: 1000
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: World
+      key: scum.MaxAllowedPuppets
+  - key: max_animals
+    label: Maximum animals
+    description: >-
+      A cap on the animals the world may simulate, written to `[World]` as
+      `scum.MaxAllowedAnimals`. -1 leaves the cap to the game.
+    type: int
+    default: -1
+    group: World
+    validation:
+      min: -1
+      max: 1000
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: World
+      key: scum.MaxAllowedAnimals
+  - key: max_birds
+    label: Maximum birds
+    description: >-
+      A cap on the birds the world may simulate, written to `[World]` as
+      `scum.MaxAllowedBirds`. The vendor's own value is 15.
+    type: int
+    default: 15
+    group: World
+    validation:
+      min: 0
+      max: 1000
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: World
+      key: scum.MaxAllowedBirds
+  - key: new_player_protection
+    label: New player protection
+    description: >-
+      Whether a fresh prisoner is protected from other players for a while,
+      written to `[Features]` as `scum.EnableNewPlayerProtection`.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Gameplay
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: Features
+      key: scum.EnableNewPlayerProtection
+  - key: new_player_protection_duration
+    label: Protection duration (min)
+    description: >-
+      How long the new-player protection lasts, in minutes, written to
+      `[Features]` as `scum.NewPlayerProtectionDuration`. The vendor's own value
+      is 120.
+    type: string
+    default: "120.000000"
+    group: Gameplay
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: SCUM/Saved/Config/WindowsServer/ServerSettings.ini
+      format: ini
+      section: Features
+      key: scum.NewPlayerProtectionDuration

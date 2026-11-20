@@ -1,0 +1,382 @@
+schema: 1
+id: seven-days-to-die
+name: 7 Days to Die
+version: 1.0.0
+homepage: https://7daystodie.com/
+description: >-
+  7 Days to Die dedicated server, the free Steam Tool app 294420 for game app
+  251570. The Unity build starts headless from the install root with the vendor's
+  batch-mode line and reads serverconfig.xml, whose settings are properties of
+  one element rather than keys a binding can address: the module renders the
+  whole document from its declarations and leaves every property it does not
+  declare to the game's own default. The game socket, the host's RCON (telnet)
+  listener and the web dashboard are wired through that document. Readiness is
+  the game's own StartGame line.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam app 294420 publishes a Linux depot (294422) and a Windows depot
+    (294421), both x86-64 Unity builds, and no arm64 depot. No card has attempted
+    it under an emulator, so this module claims no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/294420 on 2026-11-18: type Tool ("7 Days to
+# Die Dedicated Server"), current public build 26310339 (v3.4.0), with the
+# version branches v1.4, v2.6, v3.2.0 and v3.3.0 beside it. Depot 294422 is the
+# Linux build (17,803,449,012 bytes) and 294421 the Windows one
+# (17,896,545,174); the app lists no borrowed Steam library depot. A Linux
+# install therefore measures 17,803,449,012 bytes, the figure the catalogue row
+# carries. The server authenticates as the game, app 251570.
+steam:
+  app_id: 294420
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 294420 }
+update:
+  - { type: steamcmd, app_id: 294420, validate: true }
+
+runtime:
+  # The depot's own binary names under each platform's tree.
+  executable: 7DaysToDieServer.x86_64
+  windows_executable: 7DaysToDieServer.exe
+  # The game resolves serverconfig.xml and the -UserDataFolder tree against the
+  # directory the process starts in, which is the install root.
+  working_dir: .
+  env:
+    SteamAppId: "251570"
+  args:
+    # The vendor's own line. -logFile - sends the engine log to standard output,
+    # which is where the panel reads it and where the readiness line appears;
+    # -batchmode -nographics -dedicated run it with no window; -configfile and
+    # -UserDataFolder name the document below and the tree the game writes.
+    - -logFile
+    - "-"
+    - -quit
+    - -batchmode
+    - -nographics
+    - -dedicated
+    - -configfile=serverconfig.xml
+    - -UserDataFolder=User
+  stop:
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # One number, one protocol. The game port is declared twice because the same
+  # number carries both transports; only the UDP key is written into
+  # serverconfig.xml, and the engine's own ServerPort property covers both.
+  - { key: game, label: Game traffic, protocol: udp, default: 26900 }
+  - { key: game_tcp, label: Game traffic (TCP), protocol: tcp, default: 26900 }
+  - { key: web_dashboard, label: Web dashboard, protocol: tcp, default: 26904 }
+  - { key: telnet, label: Telnet console, protocol: tcp, default: 26905 }
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Gameplay
+  - name: Console
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every variable in this module reaches the game through the rendered
+  # serverconfig.xml: the file holds one <property name="…" value="…"/> per
+  # setting, so a key binding has no address it could name and the panel writes
+  # the document instead.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server browser shows, written as the ServerName property.
+    type: string
+    required: true
+    default: "7 Days to Die Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: server_description
+    label: Server description
+    description: >-
+      Description the browser shows, written as the ServerDescription property.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: server_password
+    label: Join password
+    description: >-
+      Password a player must present, written as the ServerPassword property.
+      Empty leaves the server open.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, written as the ServerMaxPlayerCount property.
+    type: int
+    default: 8
+    group: Server
+    validation: { min: 1, max: 64 }
+
+  - key: server_visibility
+    label: Browser visibility
+    description: >-
+      How the browser lists the server, written as the ServerVisibility
+      property: 2 public, 1 shown to friends only, 0 not listed.
+    type: select
+    default: "2"
+    options: ["0", "1", "2"]
+    group: Server
+
+  - key: eac_enabled
+    label: Easy Anti-Cheat
+    description: >-
+      Runs the game's anti-cheat, written as the EACEnabled property. The file
+      spells the value true or false.
+    type: bool
+    default: true
+    group: Server
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: game_world
+    label: World
+    description: >-
+      World the server loads, written as the GameWorld property: Navezgane is the
+      hand-built map, RWG a random one generated from the seed below.
+    type: select
+    default: "Navezgane"
+    options: ["Navezgane", "RWG"]
+    group: World
+
+  - key: world_gen_seed
+    label: World generation seed
+    description: >-
+      Seed a generated world is built from, written as WorldGenSeed. It is read
+      only when the world is generated for the first time.
+    type: string
+    default: "BootstrapBoys"
+    group: World
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9_-]+$'
+
+  - key: world_gen_size
+    label: World size
+    description: >-
+      Size of a generated world in metres, written as WorldGenSize. The game
+      accepts 2048 to 16384 in steps of 1024.
+    type: int
+    default: 6144
+    group: World
+    validation: { min: 2048, max: 16384 }
+
+  - key: game_name
+    label: Save name
+    description: >-
+      Name of the save directory the server writes, written as the GameName
+      property. Two servers sharing one save directory corrupt it.
+    type: string
+    default: "BootstrapBoys"
+    group: World
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9 _-]+$'
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  # ---------------------------------------------------------------------------
+  - key: game_difficulty
+    label: Difficulty
+    description: >-
+      Difficulty of the world, written as the GameDifficulty property: 0
+      Scavenger through 5 Insane.
+    type: int
+    default: 1
+    group: Gameplay
+    validation: { min: 0, max: 5 }
+
+  - key: xp_multiplier
+    label: Experience multiplier
+    description: >-
+      Percentage multiplier applied to experience gain, written as the
+      XPMultiplier property: 100 is the game's own rate.
+    type: int
+    default: 100
+    group: Gameplay
+    validation: { min: 0, max: 300 }
+
+  - key: loot_abundance
+    label: Loot abundance
+    description: >-
+      Percentage multiplier applied to loot, written as the LootAbundance
+      property: 100 is the game's own rate.
+    type: int
+    default: 100
+    group: Gameplay
+    validation: { min: 25, max: 200 }
+
+  - key: blood_moon_frequency
+    label: Blood moon frequency (days)
+    description: >-
+      Days between blood moons, written as the BloodMoonFrequency property. 0
+      disables them.
+    type: int
+    default: 7
+    group: Gameplay
+    validation: { min: 0, max: 30 }
+
+  - key: day_night_length
+    label: Day length (minutes)
+    description: >-
+      Real minutes one in-game day takes, written as the DayNightLength property.
+    type: int
+    default: 60
+    group: Gameplay
+    validation: { min: 10, max: 120 }
+
+  - key: zombie_movement
+    label: Zombie movement
+    description: >-
+      How zombies move in daylight, written as the ZombieMove property.
+    type: select
+    default: "Walk"
+    options: ["Walk", "Jog", "Run", "Sprint", "Nightmare Run"]
+    group: Gameplay
+
+  - key: max_spawned_zombies
+    label: Maximum zombies
+    description: >-
+      Ceiling on the zombies the server keeps alive at once, written as the
+      MaxSpawnedZombies property. The host's CPU decides what it can carry.
+    type: int
+    default: 64
+    group: Gameplay
+    validation: { min: 8, max: 500 }
+
+  # ---------------------------------------------------------------------------
+  # Console
+  # ---------------------------------------------------------------------------
+  - key: telnet_enabled
+    label: Telnet console
+    description: >-
+      Opens the game's telnet listener, written as the TelnetEnabled property.
+      The panel talks to the server through this socket.
+    type: bool
+    default: true
+    group: Console
+
+  - key: telnet_password
+    label: Telnet password
+    description: >-
+      Password a telnet client must present, written as the TelnetPassword
+      property. The process does not carry it: it is read from the file.
+    type: password
+    required: true
+    group: Console
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: web_dashboard_enabled
+    label: Web dashboard
+    description: >-
+      Opens the game's own web dashboard, written as the WebDashboardEnabled
+      property. It is a second admin surface beside the panel, and it listens on
+      the module's web_dashboard port.
+    type: bool
+    default: false
+    group: Console
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_world_transfer_speed
+    label: World transfer ceiling (KiB/s)
+    description: >-
+      Rate the world is sent to a client that has none yet, written as the
+      ServerMaxWorldTransferSpeedKiBs property. The game caps it near 1300 whatever
+      is set here.
+    type: int
+    default: 512
+    group: Launch
+    validation: { min: 128, max: 4096 }
+
+# The whole document. The game reads one <property name="…" value="…"/> per
+# setting, so a key binding has no address to name and the panel writes the file
+# instead: every property it declares is written, and every property it does not
+# declare keeps the game's own default. Removing a property from this template
+# does not switch a feature off; the game's default then applies.
+config:
+  - path: serverconfig.xml
+    mode: "0644"
+    template: |
+      <?xml version="1.0" encoding="UTF-8"?>
+      <ServerSettings>
+        <property name="ServerName" value="{{ .server_name }}"/>
+        <property name="ServerDescription" value="{{ .server_description }}"/>
+        <property name="ServerPassword" value="{{ .server_password }}"/>
+        <property name="ServerMaxPlayerCount" value="{{ .max_players }}"/>
+        <property name="ServerVisibility" value="{{ .server_visibility }}"/>
+        <property name="ServerPort" value="{{ .game_port }}"/>
+        <property name="EACEnabled" value="{{ .eac_enabled }}"/>
+        <property name="GameWorld" value="{{ .game_world }}"/>
+        <property name="WorldGenSeed" value="{{ .world_gen_seed }}"/>
+        <property name="WorldGenSize" value="{{ .world_gen_size }}"/>
+        <property name="GameName" value="{{ .game_name }}"/>
+        <property name="GameMode" value="GameModeSurvival"/>
+        <property name="GameDifficulty" value="{{ .game_difficulty }}"/>
+        <property name="XPMultiplier" value="{{ .xp_multiplier }}"/>
+        <property name="LootAbundance" value="{{ .loot_abundance }}"/>
+        <property name="BloodMoonFrequency" value="{{ .blood_moon_frequency }}"/>
+        <property name="DayNightLength" value="{{ .day_night_length }}"/>
+        <property name="ZombieMove" value="{{ .zombie_movement }}"/>
+        <property name="MaxSpawnedZombies" value="{{ .max_spawned_zombies }}"/>
+        <property name="ServerMaxWorldTransferSpeedKiBs" value="{{ .max_world_transfer_speed }}"/>
+        <property name="TelnetEnabled" value="{{ .telnet_enabled }}"/>
+        <property name="TelnetPort" value="{{ .telnet_port }}"/>
+        <property name="TelnetPassword" value="{{ .telnet_password }}"/>
+        <property name="WebDashboardEnabled" value="{{ .web_dashboard_enabled }}"/>
+        <property name="WebDashboardPort" value="{{ .web_dashboard_port }}"/>
+      </ServerSettings>
+
+health:
+  # Readiness is the game's own line once the world is up. The engine log
+  # prefixes it with a timestamp and a level, so the pattern matches the tail.
+  type: none
+  log_pattern: 'StartGame done'
+  interval: 2s
+  ready_timeout: 15m
+
+console:
+  # The dedicated server takes its commands from the telnet listener, not from
+  # standard input; the panel's console is the log the launch line sends to
+  # stdout.
+  mode: none
+
+backup:
+  # The build and the shipped content come back with app_update 294420. What an
+  # operator cannot get back is the save, the generated world and the settings
+  # document the panel writes.
+  include:
+    - Saves
+    - User
+    - serverconfig.xml
+    - Mods

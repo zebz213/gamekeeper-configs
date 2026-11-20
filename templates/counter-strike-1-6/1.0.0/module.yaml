@@ -1,0 +1,670 @@
+schema: 1
+id: counter-strike-1-6
+name: Counter-Strike 1.6
+version: 1.0.0
+homepage: https://store.steampowered.com/app/10/CounterStrike/
+description: >-
+  Counter-Strike 1.6 dedicated server, the GoldSrc engine's hlds, installed from
+  Steam app 90. That one SteamCMD application stages three things in one
+  directory: the HLDS binaries (app 90), the Half-Life base content the engine
+  loads from valve/ (shared depot of app 70) and the Counter-Strike mod the
+  server runs from cstrike/ (shared depot of app 10) — 970 MB, downloaded
+  anonymously, with no separate game purchase. The Linux engine is a 32-bit
+  x86 program, so an amd64 host needs the i386 C and C++ runtime and an arm64
+  host is not offered. The server takes one UDP port: the game protocol, Steam
+  queries, and rcon all arrive on it, and the panel's console does not need
+  rcon at all because the engine reads commands from standard input. Operator
+  settings live in cstrike/server.cfg, the console script the engine executes
+  when the server starts; the panel edits that file in place, changing only the
+  commands it declares, so a command it does not declare, a comment and the
+  file's own order survive a save. The game has no Workshop and no mod list of
+  its own: Metamod and AMX Mod X are added by hand under cstrike/addons and keep
+  their own plugin files.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The Linux depot carries a 32-bit x86 ELF (hlds_linux is i386 and needs
+    /lib/ld-linux.so.2 beside lib32gcc-s1 and lib32stdc++6). An amd64 host runs
+    it through the i386 loader, which is the measured path; an arm64 host would
+    need an x86 emulation layer this module does not declare, and no arm64 host
+    was tried.
+
+steam:
+  app_id: 90
+  install_dir: .
+
+# One SteamCMD application installs everything the server needs. App 90 is the
+# "Half-Life Dedicated Server" tool, free to download anonymously: it stages
+# depot 4 (the Linux HLDS binaries, 36.6 MB), depot 1006 (111 MB of shared
+# engine files), and two shared depots of other apps that its manifest records
+# as SharedDepots — depot 1 of app 70 (Half-Life, 529.8 MB, the valve/ folder
+# the engine starts from) and depot 11 of app 10 (Counter-Strike, 292.3 MB, the
+# cstrike/ folder). SteamCMD wrote appmanifest_10.acf and appmanifest_70.acf
+# beside appmanifest_90.acf, and the staged total was 970,035,750 bytes for
+# 962 MB on disk, measured on CT201 on 2026-11-18. No app_set_config step is
+# needed: after a plain app_update 90 the cstrike/ folder is complete, maps
+# included.
+install:
+  - { type: steamcmd, app_id: 90 }
+update:
+  - { type: steamcmd, app_id: 90, validate: true }
+
+runtime:
+  # hlds_linux directly, not the depot's hlds_run wrapper: hlds_run is a shell
+  # script that restarts the engine in a loop (its own readme says it does so by
+  # default and that -norestart makes it exec instead), and a stop signal aimed
+  # at the wrapper would land on the script rather than on the server. hlds.exe
+  # is the Windows build of the same engine.
+  executable: hlds_linux
+  windows_executable: hlds.exe
+  # The engine resolves -game cstrike, the valve/ content and the logs against
+  # the directory it starts in, which is where SteamCMD wrote the install.
+  working_dir: .
+  # The engine loads libsteam_api.so, libtier0.so and the rest from files beside
+  # it, and a Linux loader does not search the working directory: started without
+  # this the engine printed "Error:libsteam_api.so: cannot open shared object
+  # file" and died. Windows finds the same DLLs beside hlds.exe on its own, so
+  # the variable is inert there.
+  env:
+    LD_LIBRARY_PATH: "{{ .install_dir }}"
+  args:
+    # The engine's console flag, on both builds; the Linux program already
+    # reads its console from standard input, which is how the panel talks to it.
+    - "-console"
+    # The mod folder, never a setting: -game names the directory the engine
+    # loads (cstrike/), so it cannot live inside the file that folder holds.
+    - "-game"
+    - "cstrike"
+    # The one port the server opens: game protocol and Steam queries on UDP,
+    # and GoldSrc rcon on UDP under the same number.
+    - "-port"
+    - "{{ .game_port }}"
+    # The engine's frame rate. Measured: -sys_ticrate is ignored by this build
+    # and the cvar stays at its default, while +sys_ticrate sets it.
+    - "+sys_ticrate"
+    - "{{ .tickrate }}"
+    # Do not install the breakpad crash handler; the panel collects the exit
+    # status and the console.
+    - "-nobreakpad"
+    # maxplayers is a console command in this engine's own command list rather
+    # than a cvar, and it is read once at start, so it is passed as +maxplayers.
+    - "+maxplayers"
+    - "{{ .max_players }}"
+    # The map to load first. Without one the server starts with nothing loaded
+    # and accepts no connection, so it is required.
+    - "+map"
+    - "{{ .start_map }}"
+    # Engine logging to cstrike/logs/, one file per map unless
+    # sv_log_onefile is set. The engine has no way to make the logging command
+    # optional here, so it is part of the launch line and documented as such.
+    - "+log"
+    - "on"
+  stop:
+    # SIGTERM ends the engine in about two seconds and is the only signal that
+    # does: the same build ignored SIGINT and kept serving (measured on CT201,
+    # 2026-11-18). There is no shutdown handler to save anything — bans are
+    # written by the commands that add them — so the terminate signal is the
+    # documented path, and the timeout leaves room for a slow disk.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, one protocol. The engine answered A2S on UDP under this port and
+  # refused a TCP connection on it; GoldSrc rcon shares the number as UDP and
+  # asks for a challenge first. Moving the port moves the game, the query and
+  # rcon together, which is why the module declares a single port.
+  - key: game
+    label: Game, Steam query and rcon (UDP)
+    default: 27015
+    protocol: udp
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Logging
+  - name: Launch
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the game's own server browser and in Steam's
+      server list. Written to cstrike/server.cfg as hostname, which the engine
+      executes when the server starts.
+    type: string
+    required: true
+    default: Counter-Strike 1.6 Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 120
+    file: { path: cstrike/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect. An empty value leaves the server
+      open. Written to cstrike/server.cfg as sv_password.
+    type: password
+    group: Server
+    file: { path: cstrike/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password for the server's rcon, which this engine serves over UDP on the
+      game port. An empty value turns rcon off. The panel's own console does not
+      use it — the engine reads commands from standard input — so this is for an
+      operator's external rcon client.
+    type: password
+    group: Server
+    file: { path: cstrike/server.cfg, format: source, key: rcon_password }
+
+  - key: lan_only
+    label: LAN server
+    description: >-
+      Runs the server as a LAN server: clients connect without Steam
+      authentication and it does not register with Steam's master server. Written
+      to cstrike/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: cstrike/server.cfg, format: source, key: sv_lan }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Whether players may join and watch instead of playing. Written to
+      cstrike/server.cfg as allow_spectators.
+    type: bool
+    default: true
+    group: Server
+    file: { path: cstrike/server.cfg, format: source, key: allow_spectators }
+
+  - key: time_limit
+    label: Time limit per map
+    description: >-
+      Minutes a map is played before the server moves to the next map in
+      cstrike/mapcycle.txt; 0 plays a map until its round limit ends it. The
+      game's own value is 20. Written to cstrike/server.cfg as mp_timelimit —
+      minutes, which is the unit the game's shipped server-config spec names.
+    type: int
+    default: 20
+    group: Gameplay
+    validation:
+      min: 0
+      max: 1440
+    file: { path: cstrike/server.cfg, format: source, key: mp_timelimit }
+
+  - key: round_limit
+    label: Round limit
+    description: >-
+      Rounds played on a map before the next map starts; 0 leaves the map to the
+      time limit alone. Written to cstrike/server.cfg as mp_maxrounds.
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+      max: 9999
+    file: { path: cstrike/server.cfg, format: source, key: mp_maxrounds }
+
+  - key: win_limit
+    label: Win limit
+    description: >-
+      Rounds a team must win before the map ends; 0 turns the check off. Written
+      to cstrike/server.cfg as mp_winlimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+      max: 9999
+    file: { path: cstrike/server.cfg, format: source, key: mp_winlimit }
+
+  - key: round_time
+    label: Round time
+    description: >-
+      Minutes a round may last before it ends in the defenders' favour. This
+      engine reads a fraction too (1.5 is ninety seconds), so the field is text;
+      the game's own rules put the useful range at 1 to 9 minutes and its
+      default is 5. Written to cstrike/server.cfg as mp_roundtime.
+    type: string
+    default: "5"
+    group: Gameplay
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+      max_length: 8
+    file: { path: cstrike/server.cfg, format: source, key: mp_roundtime }
+
+  - key: freeze_time
+    label: Freeze time
+    description: >-
+      Seconds players are held in place at the start of a round while they buy;
+      the game's own value is 6. Written to cstrike/server.cfg as mp_freezetime.
+    type: int
+    default: 6
+    unit: seconds
+    group: Gameplay
+    validation:
+      min: 0
+      max: 60
+    file: { path: cstrike/server.cfg, format: source, key: mp_freezetime }
+
+  - key: buy_time
+    label: Buy time
+    description: >-
+      Minutes after a round starts during which players may buy; the game's own
+      value is 1.5, and it accepts a fraction, so the field is text. Written to
+      cstrike/server.cfg as mp_buytime.
+    type: string
+    default: "1.5"
+    group: Gameplay
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+      max_length: 8
+    file: { path: cstrike/server.cfg, format: source, key: mp_buytime }
+
+  - key: bomb_timer
+    label: Bomb timer
+    description: >-
+      Seconds from the moment the bomb is planted until it explodes; the game's
+      own value is 45. Written to cstrike/server.cfg as mp_c4timer.
+    type: int
+    default: 45
+    unit: seconds
+    group: Gameplay
+    validation:
+      min: 10
+      max: 120
+    file: { path: cstrike/server.cfg, format: source, key: mp_c4timer }
+
+  - key: start_money
+    label: Starting money
+    description: >-
+      Money every player starts with, in dollars; the game's own value is 800.
+      Written to cstrike/server.cfg as mp_startmoney.
+    type: int
+    default: 800
+    group: Gameplay
+    validation:
+      min: 0
+      max: 16000
+    file: { path: cstrike/server.cfg, format: source, key: mp_startmoney }
+
+  - key: auto_team_balance
+    label: Automatic team balance
+    description: >-
+      Lets the game move the next joining player to the smaller team. The game
+      turns this on by default. Written to cstrike/server.cfg as
+      mp_autoteambalance.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: cstrike/server.cfg, format: source, key: mp_autoteambalance }
+
+  - key: team_difference
+    label: Team size difference
+    description: >-
+      How many players one team may have more than the other before the balance
+      rule above moves a joiner; 0 turns the check off. The game's own value is
+      2. Written to cstrike/server.cfg as mp_limitteams.
+    type: int
+    default: 2
+    group: Gameplay
+    validation:
+      min: 0
+      max: 32
+    file: { path: cstrike/server.cfg, format: source, key: mp_limitteams }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether players can damage their own team. Off by default. Written to
+      cstrike/server.cfg as mp_friendlyfire.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: cstrike/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: auto_kick
+    label: Kick idle and team-killing players
+    description: >-
+      Lets the game kick a player who idles or who team-kills three times. On by
+      default. Written to cstrike/server.cfg as mp_autokick.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: cstrike/server.cfg, format: source, key: mp_autokick }
+
+  - key: punish_team_killers
+    label: Kill team killers
+    description: >-
+      Kills a player at the start of the next round after a team kill. Off by
+      default. Written to cstrike/server.cfg as mp_tkpunish.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: cstrike/server.cfg, format: source, key: mp_tkpunish }
+
+  - key: hostage_kill_limit
+    label: Hostage kill limit
+    description: >-
+      Hostages a player may kill before the game kicks them; 0 turns the kick
+      off. The game's own value is 13. Written to cstrike/server.cfg as
+      mp_hostagepenalty.
+    type: int
+    default: 13
+    group: Gameplay
+    validation:
+      min: 0
+      max: 999
+    file: { path: cstrike/server.cfg, format: source, key: mp_hostagepenalty }
+
+  - key: fade_to_black
+    label: Fade to black when dead
+    description: >-
+      Replaces the death camera with a black screen. Off by default. Written to
+      cstrike/server.cfg as mp_fadetoblack.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: cstrike/server.cfg, format: source, key: mp_fadetoblack }
+
+  - key: death_camera
+    label: Death camera
+    description: >-
+      What a dead player may watch: anyone (the game's own value), their own
+      team only, or only their own first-person view. Written to
+      cstrike/server.cfg as mp_forcecamera, whose three values the game's
+      shipped server-config spec names.
+    type: select
+    default: "0"
+    options: ["0", "1", "2"]
+    group: Gameplay
+    file: { path: cstrike/server.cfg, format: source, key: mp_forcecamera }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice and text from every player to every player instead of team
+      only. Off by default. Written to cstrike/server.cfg as sv_alltalk.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: cstrike/server.cfg, format: source, key: sv_alltalk }
+
+  - key: voice_enable
+    label: Voice chat
+    description: >-
+      Whether the server carries voice at all; on by default. Written to
+      cstrike/server.cfg as sv_voiceenable.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: cstrike/server.cfg, format: source, key: sv_voiceenable }
+
+  - key: cheats
+    label: Allow cheats
+    description: >-
+      Enables the game's cheat commands (god, noclip and the rest) for everyone
+      on the server. Leave it off on a public server: it also stops the server
+      being marked secure. Written to cstrike/server.cfg as sv_cheats.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: cstrike/server.cfg, format: source, key: sv_cheats }
+
+  - key: min_rate
+    label: Minimum rate
+    description: >-
+      Smallest bandwidth in bytes per second a client may ask for; the game's
+      own value is 0, which applies no floor. Written to cstrike/server.cfg as
+      sv_minrate.
+    type: int
+    default: 0
+    group: Network
+    validation:
+      min: 0
+      max: 100000
+    file: { path: cstrike/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_rate
+    label: Maximum rate
+    description: >-
+      Largest bandwidth in bytes per second a client may ask for; the game's own
+      value is 0, which applies no ceiling. Written to cstrike/server.cfg as
+      sv_maxrate.
+    type: int
+    default: 0
+    group: Network
+    validation:
+      min: 0
+      max: 100000
+    file: { path: cstrike/server.cfg, format: source, key: sv_maxrate }
+
+  - key: min_update_rate
+    label: Minimum update rate
+    description: >-
+      Fewest state updates per second the server will send a client; the game's
+      own value is 10. Written to cstrike/server.cfg as sv_minupdaterate.
+    type: int
+    default: 10
+    group: Network
+    validation:
+      min: 1
+      max: 200
+    file: { path: cstrike/server.cfg, format: source, key: sv_minupdaterate }
+
+  - key: max_update_rate
+    label: Maximum update rate
+    description: >-
+      Most state updates per second the server will send a client; the game's
+      own value is 30. Written to cstrike/server.cfg as sv_maxupdaterate.
+    type: int
+    default: 30
+    group: Network
+    validation:
+      min: 1
+      max: 200
+    file: { path: cstrike/server.cfg, format: source, key: sv_maxupdaterate }
+
+  - key: client_timeout
+    label: Client timeout
+    description: >-
+      Seconds a client may be silent before the server drops the connection; the
+      game's own value is 60. Written to cstrike/server.cfg as sv_timeout.
+    type: int
+    default: 60
+    unit: seconds
+    group: Network
+    validation:
+      min: 5
+      max: 600
+    file: { path: cstrike/server.cfg, format: source, key: sv_timeout }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Lets clients fetch custom maps, sounds and models from the server itself
+      when they join without them. On by default. Written to
+      cstrike/server.cfg as sv_allowdownload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: cstrike/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: allow_upload
+    label: Allow custom file uploads
+    description: >-
+      Lets clients send their own files (sprays and the like) to the server. On
+      by default. Written to cstrike/server.cfg as sv_allowupload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: cstrike/server.cfg, format: source, key: sv_allowupload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address a client downloads custom content from instead of the game
+      server, the usual FastDL web host. Empty uses the server itself, which is
+      what the cstrike/ folder is served from. Written to cstrike/server.cfg as
+      sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 400
+      pattern: '^(|https?://[^\s]+)$'
+    file: { path: cstrike/server.cfg, format: source, key: sv_downloadurl }
+
+  - key: log_messages
+    label: Log player messages
+    description: >-
+      Writes player chat and game messages into the log; on by default. Written
+      to cstrike/server.cfg as mp_logmessages.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: cstrike/server.cfg, format: source, key: mp_logmessages }
+
+  - key: log_to_file
+    label: Write the game log to a file
+    description: >-
+      Writes the game's log into cstrike/logs/ as well as to the console; on by
+      default. Written to cstrike/server.cfg as mp_logfile.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: cstrike/server.cfg, format: source, key: mp_logfile }
+
+  - key: log_bans
+    label: Log bans
+    description: >-
+      Records each ban in the log. The engine's own release notes list this
+      setting and give its default as off. Written to cstrike/server.cfg as
+      sv_logbans.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: cstrike/server.cfg, format: source, key: sv_logbans }
+
+  - key: single_log_file
+    label: One log file for the whole run
+    description: >-
+      Appends every map to one growing file instead of starting a new log at
+      each map. Off by default. Written to cstrike/server.cfg as
+      sv_log_onefile.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: cstrike/server.cfg, format: source, key: sv_log_onefile }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as +maxplayers. This engine reads it once
+      at start and offers no way to raise it at runtime; 32 is the most the
+      GoldSrc protocol carries, which the engine accepted when it was measured.
+    type: int
+    default: 16
+    group: Launch
+    validation:
+      min: 1
+      max: 32
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map; the rotation in
+      cstrike/mapcycle.txt takes over from there. The 25 maps the depot installs
+      are as_oilrig, cs_747, cs_assault, cs_backalley, cs_estate, cs_havana,
+      cs_italy, cs_militia, cs_office, cs_siege, de_airstrip, de_aztec, de_cbble,
+      de_chateau, de_dust, de_dust2, de_inferno, de_nuke, de_piranesi,
+      de_prodigy, de_storm, de_survivor, de_torn, de_train and de_vertigo. A
+      custom map is named the same way, by its file name without the extension,
+      once its .bsp is in cstrike/maps.
+    type: string
+    required: true
+    default: de_dust
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+  - key: tickrate
+    label: Tick rate
+    description: >-
+      Frames per second the engine simulates, passed as +sys_ticrate. The
+      engine's own value is 100; raising it costs CPU on every connected slot
+      and the -sys_ticrate spelling is ignored by this build.
+    type: int
+    default: 100
+    group: Launch
+    validation:
+      min: 1
+      max: 1000
+
+# cstrike/server.cfg is the game's own console script, so nothing renders it:
+# every setting above is bound to the command it sets and the panel edits that
+# one value in place. Hand-written commands, comments and the file's order
+# therefore survive a save by construction, and a command this module does not
+# declare is never touched. The file the depot installs is the settings store
+# because the engine executes it on start — measured: a hostname set there was
+# live at start, and a runtime hostname change survived a changelevel, so a save
+# takes effect at the next start rather than at the next map.
+
+# GoldSrc answers A2S on the game port; that is how the game's own server
+# browser lists a server, so a server that answers nothing fails its start here
+# instead of sitting "running" and unjoinable. The engine prints its Steam
+# connection line only once it has registered, so the start waits for both.
+health:
+  type: a2s
+  port_key: game
+  log_pattern: '^Connection to Steam servers successful\.$'
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 3m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # The engine reads commands from standard input and answers on stdout: a
+  # status typed into that pipe printed the server's own report on CT201, and
+  # cvarlist printed the whole cvar table. RCON is not usable here — this engine
+  # serves it over UDP on the game port with a challenge, and refused a TCP
+  # connection on the same port — so the panel's console is the stdin pipe.
+  mode: stdin
+
+backup:
+  # The install is re-downloadable, so the two official content trees are not in
+  # this set: valve/ is 516 MB of Half-Life base content and cstrike/models,
+  # sound and sprites ship with the mod. What an operator cannot get back is the
+  # configuration, the rotation, the ban lists the game appends to, the plugins
+  # under cstrike/addons and any custom map dropped into cstrike/maps (78 MB
+  # for the official set plus whatever was added).
+  include:
+    - cstrike/server.cfg
+    - cstrike/mapcycle.txt
+    - cstrike/listip.cfg
+    - cstrike/banned.cfg
+    - cstrike/addons
+    - cstrike/maps
+
+mods:
+  # This game has no Workshop of its own and no ordered mod list the module can
+  # own. Metamod and AMX Mod X are installed by hand under cstrike/addons and
+  # keep their own lists — Metamod's addons/metamod/plugins.ini is a per-platform
+  # list of binary paths, and AMX Mod X's addons/amxmodx/configs/plugins.ini is
+  # one plugin name per line with no key — neither is a key/value list this
+  # schema binds. So the module declares the manual source only, and the Mods
+  # view shows what is installed without an order. See docs/games/counter-strike-1-6.md.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a plugin archive

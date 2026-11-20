@@ -1,0 +1,336 @@
+schema: 1
+id: archean
+name: Archean
+version: 1.0.0
+homepage: https://wiki.archean.space/en/multiplayer/settingup.html
+description: >-
+  Archean dedicated server (SteamCMD app 3557220; the game is app 2941660).
+  The developers ship a native console server for Linux and Windows, and every
+  setting — the port included — lives in one ini file under
+  Archean-data/server, so the launch line carries no arguments at all. The
+  server asks interactive setup questions on its first start unless
+  server_public_name is already set in that file; a created instance writes the
+  file before the first start, which is what keeps the console non-interactive.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports the tool app (3557220) as oslist windows,linux with
+    osarch 64 and no arm64 depot, and the developers publish x86_64 binaries
+    only. Nothing was attempted under box64 or an arm64 Windows host.
+
+steam:
+  app_id: 3557220
+  install_dir: .
+
+runtime:
+  executable: Archean-game/Archean_server
+  windows_executable: Archean-game/Archean_server.exe
+  # The server keeps Archean-data beside Archean-game, not under the process's
+  # directory: the official Docker image runs the binary from /Archean-game and
+  # mounts the data at /Archean-data. Whether that path is derived from the
+  # executable or from the working directory, starting inside Archean-game puts
+  # it at <instance>/Archean-data; starting at the instance root would put it
+  # above the instance if the resolution follows the working directory, outside
+  # every backup and file-manager view.
+  working_dir: Archean-game
+  env:
+    # The server registers in Steam's public list and reads Steam64 ids from
+    # admins.txt, so it initialises the Steam client API for the game app rather
+    # than the tool app. The community template names this value; a native run
+    # on a host has not been observed to confirm it (rendered tier).
+    SteamAppId: "2941660"
+  # No arguments: the listening port is listen_port in server.ini, and the
+  # developers document no other input on the command line.
+  stop:
+    # The developers' own installer stops the server with `docker stop`, which
+    # is SIGTERM to the server process; the world autosaves on its own interval.
+    signal: SIGTERM
+    timeout: 60s
+  ready_delay: 20s
+
+# The server has no port argument — its own documentation and its Docker script
+# both take the number from listen_port in server.ini — so the number is a
+# declared port whose file carries it: the panel allocates it, writes it into
+# [networking] listen_port and opens that same number. One declared port serves
+# both transports: the developers' image publishes `-p $listen_port:$listen_port/tcp`
+# and the UDP equivalent from one value, and the wiki says the port must be open
+# for both, so a second declared port would be a number the game never reads.
+# See docs/games/archean.md.
+ports:
+  - { key: game, label: Game (TCP and UDP), default: 8881, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Networking
+  # A tick rate, physics budget or CPU pin the host cannot hold stops the
+  # server from keeping up rather than from starting; the warning is for the
+  # physics and affinity keys, which can also starve a shared host.
+  - name: Performance
+    risky: true
+
+variables:
+  # Everything below is file-backed: Archean-data/server/server.ini.
+  - key: server_public_name
+    label: Server name
+    description: >-
+      Name the server is listed under. The game also treats this key as its
+      "already configured" marker: while it is empty the server asks setup
+      questions on the console instead of starting.
+    type: string
+    required: true
+    default: Archean Server
+    group: Server
+    file: { path: Archean-data/server/server.ini, format: ini, section: server, key: server_public_name }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+  - key: server_online
+    label: List publicly
+    description: >-
+      yes publishes the server in the in-game server list. no keeps it off the
+      list and players join by address and port. The game writes yes/no here,
+      not a boolean.
+    type: select
+    options: [yes, no]
+    default: "no"
+    group: Server
+    file: { path: Archean-data/server/server.ini, format: ini, section: server, key: server_online }
+  - key: accept_remote_connections
+    label: Accept remote players
+    description: >-
+      yes lets players on other machines connect. The game's own default is no,
+      which is right for a single-player session and useless for a dedicated
+      server, so this module defaults it on.
+    type: select
+    options: [yes, no]
+    default: "yes"
+    group: Server
+    file: { path: Archean-data/server/server.ini, format: ini, section: server, key: accept_remote_connections }
+  - key: game_mode
+    label: Game mode
+    description: >-
+      0 is Creative, 1 is Adventure. The developers' own setup script asks for
+      exactly these two numbers.
+    type: int
+    default: 0
+    group: Server
+    file: { path: Archean-data/server/server.ini, format: ini, section: server, key: game_mode }
+    validation:
+      min: 0
+      max: 1
+  - key: max_simultaneous_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once. The server's own default is
+      16; the game documents no hard cap, and every connected player adds to the
+      simulation cost.
+    type: int
+    default: 16
+    group: Server
+    file: { path: Archean-data/server/server.ini, format: ini, section: server, key: max_simultaneous_players }
+    validation:
+      min: 1
+      max: 64
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must enter to join. Empty means anyone with the address
+      can join. The game keeps this value in server.ini in plain text, so the
+      panel cannot store it as a secret: it is written to that file and read
+      back from it like any other string.
+    type: string
+    default: ""
+    group: Server
+    file: { path: Archean-data/server/server.ini, format: ini, section: server, key: password }
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+  - key: external_mods_dir
+    label: Mods directory
+    description: >-
+      Directory the server scans for mod folders, each of which must contain a
+      repository file. Leave empty when you run no mods. The game's own
+      documentation gives this as an absolute path.
+    type: string
+    default: ""
+    group: Server
+    file: { path: Archean-data/server/server.ini, format: ini, section: server, key: external_mods_dir }
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: world
+    label: World
+    description: >-
+      World save name under Archean-data/server/worlds. Empty keeps the name the
+      server already uses for this instance.
+    type: string
+    default: ""
+    group: World
+    file: { path: Archean-data/server/server.ini, format: ini, section: game, key: world }
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$|^$'
+  - key: spawn
+    label: Spawn body
+    description: >-
+      Celestial body a new player starts on, for example earth. It names a body
+      in the solar system the world was created with, not a new one.
+    type: string
+    default: earth
+    group: World
+    file: { path: Archean-data/server/server.ini, format: ini, section: game, key: spawn }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$'
+
+  - key: listen_port
+    label: Listen port
+    description: >-
+      Port the server listens on, for game traffic over TCP and UDP together.
+      The panel allocated it for this server and wrote it into
+      Archean-data/server/server.ini; it is shown read-only because one number
+      has to be open for both protocols, and a second copy here could disagree
+      with the allocation and the firewall rule.
+    type: int
+    group: Networking
+    port: game
+    file: { path: Archean-data/server/server.ini, format: ini, section: networking, key: listen_port }
+  - key: listen_new_connection_timeout_ms
+    label: Connection timeout
+    description: >-
+      How long the server waits for a new connection to complete its handshake
+      before dropping it. Default 500.
+    type: int
+    default: 500
+    group: Networking
+    unit: milliseconds
+    file: { path: Archean-data/server/server.ini, format: ini, section: networking, key: listen_new_connection_timeout_ms }
+    validation:
+      min: 1
+      max: 60000
+  - key: automatic_blacklist
+    label: Automatic blacklist
+    description: >-
+      yes blocks addresses the server itself decides are misbehaving. The game's
+      default is no.
+    type: select
+    options: [yes, no]
+    default: "no"
+    group: Networking
+    file: { path: Archean-data/server/server.ini, format: ini, section: networking, key: automatic_blacklist }
+
+  - key: updates_per_second
+    label: Tick rate
+    description: >-
+      Simulation updates per second. 25 is the server's default and the maximum
+      the game documents as giving optimal performance; lowering it eases a
+      loaded host.
+    type: int
+    default: 25
+    group: Performance
+    file: { path: Archean-data/server/server.ini, format: ini, section: performance, key: updates_per_second }
+    validation:
+      min: 1
+      max: 25
+  - key: physics_steps_per_update
+    label: Physics steps per tick
+    description: >-
+      Physics substeps inside one server tick, default 8. More steps means finer
+      collision and fluid behaviour at a directly proportional CPU cost.
+    type: int
+    default: 8
+    group: Performance
+    file: { path: Archean-data/server/server.ini, format: ini, section: performance, key: physics_steps_per_update }
+    validation:
+      min: 1
+      max: 32
+  - key: auto_save_interval_seconds
+    label: Autosave interval
+    description: >-
+      Seconds between world saves, default 30. A stop does not wait for one, so
+      a longer interval means more work can be lost to a hard kill.
+    type: int
+    default: 30
+    group: Performance
+    unit: seconds
+    file: { path: Archean-data/server/server.ini, format: ini, section: performance, key: auto_save_interval_seconds }
+    validation:
+      min: 5
+      max: 3600
+  - key: screens_compression_level
+    label: Screen compression
+    description: >-
+      0 to 9, default 2. It trades CPU for bandwidth on the in-game screens and
+      dashboards players watch: lower is faster on the server and uses more
+      network, higher is the reverse. The developers suggest 0 or 1 when screen
+      load is the problem.
+    type: int
+    default: 2
+    group: Performance
+    file: { path: Archean-data/server/server.ini, format: ini, section: performance, key: screens_compression_level }
+    validation:
+      min: 0
+      max: 9
+  - key: server_loop_thread_cpu_affinity
+    label: Server loop CPU
+    description: >-
+      CPU core the server loop is pinned to, counted from 0; -1 lets the
+      operating system place it, which is the default. Pin it only on a host
+      where the other cores are busy with something known.
+    type: int
+    default: -1
+    group: Performance
+    file: { path: Archean-data/server/server.ini, format: ini, section: performance, key: server_loop_thread_cpu_affinity }
+    validation:
+      min: -1
+      max: 255
+
+install:
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  mode: stdin
+
+backup:
+  # The game install is a Steam download that can be fetched again; everything
+  # that cannot be is Archean-data: server.ini, admins.txt, the worlds and the
+  # per-world mods.txt.
+  include:
+    - Archean-data
+
+health:
+  # No probe: the declared port serves the game's own protocol, not an A2S or
+  # HTTP check, so there is nothing the panel can dial. No log pattern either —
+  # the seed's ready line and the same template's own log-prefix regex disagree
+  # about the console format, and neither was observed on a running server
+  # (rendered tier). ready_delay is the readiness signal until a real start pins
+  # the line.
+  type: none
+
+# The game downloads its mods through the Steam Workshop for the client app and
+# scans a folder for them; both stores are declared, and no activation block is,
+# because the game's activation list (a world's mods.txt, one mod name per line)
+# is not a format the schema can edit yet. The Workshop block is what makes the
+# declared store usable: without it the Workshop subsystem answers that this
+# module does not support Workshop, and the store would show as unconfigured.
+workshop:
+  enabled: true
+  app_id: 2941660
+  # Items deploy to <instance>/Archean-mods/<published id>/, one folder each with
+  # the mod's repository file at its root — the layout external_mods_dir expects.
+  mod_dir: Archean-mods
+mods:
+  loader: none
+  sources:
+    - provider: workshop
+      app_id: 2941660
+      label: Steam Workshop
+    - provider: manual

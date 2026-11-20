@@ -1,0 +1,581 @@
+schema: 1
+id: motor-town-madness-behind-the-wheel
+name: "Motor Town: Behind The Wheel"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1369670/Motor_Town_Behind_The_Wheel/
+description: >-
+  Motor Town: Behind The Wheel's dedicated server, Steam Tool 2223650 beside
+  game 1369670. The server is a Windows Unreal build with no Linux binary, so
+  the panel's Wine lane runs the same program on Linux that Windows runs
+  natively. Its content does not come from the Tool's public branch, which holds
+  a 43-byte stub: it comes from the Tool's password-protected `beta` branch, and
+  Steam downloads it only for an account that owns the game. The tree installs
+  at the instance root with the program in MotorTown/Binaries/Win64/, reads the
+  operator settings from DedicatedServerConfig.json beside it, and writes the
+  world, engine settings and its own logs under MotorTown/Saved/. The launch
+  line names the world, the game port and the query port; every setting the
+  panel edits is a key of that JSON file, and the keys it does not declare —
+  the admin lists, the Web API's endpoint options — survive a save untouched.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 2223650's content is a Windows x86_64 Unreal build (PE files in
+    MotorTown/Binaries/Win64) and Valve publishes no arm64 server. An arm64
+    Linux host would need Wine plus an x86_64 emulation layer under a build no
+    recipe has run, and no arm64 Windows host is in the estate. No arm64
+    platform is claimed.
+
+# App 2223650 is "Motor Town: Behind The Wheel - Dedicated Server", type Tool,
+# parent 1369670. Read from api.steamcmd.net/v1/info/2223650 on 2026-11-19:
+#   * the public branch's own content depot, 2223651, is 43 bytes on disk
+#     (96 to download) - a stub, not the server;
+#   * the app's "privatebranches" flag is 1, so the real content is on a
+#     password-protected branch the public listing does not describe;
+#   * the community AMP template and the MIT blolol/motortown-docker image both
+#     name the same branch and password: `+app_update 2223650 -beta beta
+#     -betapassword motortowndedi`. Both also say the download needs a Steam
+#     account that owns game 1369670; the docker README states it outright.
+# The panel seals a Steam account per installation (internal/steamcmd
+# CredentialStore), so an operator supplies an owning account's credentials;
+# the module can pin the branch but not the account, and the page says so.
+#
+# Size: the beta branch's manifest is not readable without an entitled account.
+# The estimate is the parent game's content depot 1369671, 3,569,355,422 bytes
+# uncompressed (api.steamcmd.net, 2026-11-19) - the same Unreal content tree the
+# server build mirrors. Two independent host recipes agree with that order of
+# magnitude: the docker image asks for 5 GB and ZAP-Hosting for 6 GB free. A
+# host needs about 5.4 GB (1.5x) by the panel's rule.
+steam:
+  app_id: 2223650
+  install_dir: .
+  branch: beta
+  branch_password: motortowndedi
+
+# The Tool's depots are Windows payloads, so both steps force the platform:
+# without it a Linux host installs the Steam client libraries listed on the app
+# and no server at all. No second Steamworks-redistributable step is needed:
+# the docker image downloads app 2223650 alone and runs the server from it, so
+# the Steam libraries the build links come inside the Tool's content.
+install:
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# The same Windows binary on both platforms: natively on Windows, through the
+# panel's Wine lane on Linux. Wine is the host's package: the panel probes
+# `wine --version`, refuses a start without it and reports the apt command,
+# puts WINEPREFIX inside the instance and runs `wineserver -k` after a stop.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  executable: MotorTown/Binaries/Win64/MotorTownServer-Win64-Shipping.exe
+  windows_executable: MotorTown/Binaries/Win64/MotorTownServer-Win64-Shipping.exe
+  # The instance root, not Binaries/Win64: the server resolves
+  # DedicatedServerConfig.json and the MotorTown/Saved tree against the
+  # directory it starts in, and the Steam DLLs the build loads are found from
+  # there. The shipped RunDedicatedServer.bat starts in the same place.
+  working_dir: .
+  args:
+    # The map the shipped batch file passes, with its doubled '?': Unreal takes
+    # the first positional argument as the map URL, and `?listen?` is what the
+    # publisher ships. The variable defaults to Jeju_World, the game's world.
+    - "{{ .map }}?listen?"
+    # The engine switch that makes this a dedicated server, the log switch, and
+    # the performance-thread switch the publisher's own launch line passes.
+    - "-server"
+    - "-log"
+    - "-useperfthreads"
+    # The two ports the game takes from its command line. Both are one argument
+    # each, `-Port=<n>`, which is why they are single argv entries and not a
+    # flag/value pair.
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+  env:
+    # The program comes from the Tool, but the server has to initialise Steam as
+    # the game: the session, the server-list entry and the client's join path
+    # all hang off app 1369670. The vendor template sets the same variable.
+    SteamAppId: "1369670"
+    # Wine-only workarounds from the same template, inert on Windows: quiet the
+    # fixme chatter, and prefer a native version.dll if the build ships one
+    # beside the executable. Neither has been checked on a real run here.
+    WINEDEBUG: "-all"
+    WINEDLLOVERRIDES: "version.dll=n,b"
+  stop:
+    # SIGINT is the console break: Wine turns it into a console control event
+    # for the Windows program, which is the same shape the vendor template asks
+    # for (its exit method is a window close, OS_CLOSE, with a 30 s timeout),
+    # and Unreal handles it as a shutdown request. Hosting providers document
+    # that the server saves the world and every character before it stops, so
+    # the timeout is there to let that save land; a build that ignores the
+    # signal is killed at the end of it either way. Unverified for this title -
+    # see the page's verification section.
+    signal: SIGINT
+    timeout: 60s
+  # No probe and no log line are claimed. The vendor template reads its ready
+  # line ([Session] URL: ...) by tailing MotorTown/Saved/ServerLog/*.log, which
+  # is a console mode this panel does not have: a log_pattern here would match
+  # nothing, and a failed match fails the start. `ready_delay` is the panel's
+  # alive-check - the process stayed up this long - not a claim that a player
+  # can join; the world load takes minutes.
+  ready_delay: 60s
+
+ports:
+  # The game port players' Steam traffic arrives on, the port the server list
+  # answers on, and the Host Web API. The first two are carried into the launch
+  # line; the third is written into HostWebAPIServerPort whenever the panel
+  # writes the settings file.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Server list query, default: 27015, protocol: udp }
+  - { key: web_api, label: Host Web API, default: 9090, protocol: tcp }
+
+# Nothing gates readiness. The server's only documented ready line reaches a
+# log file the panel does not read, and no A2S reply has been observed on the
+# query port, so a probe or a pattern would be a guess that fails a start
+# rather than a measurement.
+health:
+  type: none
+
+# Unreal reads no commands from standard input, and the game's live admin
+# surface is its HTTP API, not Source RCON - so a console would offer a command
+# box whose lines go nowhere. The server's own output is still written to
+# MotorTown/Saved/ServerLog/*.log, which the Files tab opens.
+console:
+  mode: none
+
+backup:
+  # The world, the engine settings the game keeps beside it (GameUserSettings.ini
+  # carries the ban and role entries), and the operator's settings file. The game
+  # tree itself comes back from the install, and the logs are not part of a
+  # restore.
+  include:
+    - DedicatedServerConfig.json
+    - MotorTown/Saved/SaveGames
+    - MotorTown/Saved/Config
+  exclude:
+    - MotorTown/Saved/ServerLog
+    - MotorTown/Saved/Logs
+
+mods:
+  # The game has no Steam Workshop (its FAQ says Workshop support is only
+  # planned) and no ordered activation list. Server-side mods are Unreal .pak
+  # files an operator drops in MotorTown/Content/Paks beside the server pak, so
+  # a manual upload is the only store the game actually has. loader stays none:
+  # nothing at load time reads a list or a plugin directory.
+  loader: none
+  sources:
+    - provider: manual
+
+variable_groups:
+  - name: Server
+  - name: Launch
+  - name: World
+  - name: Housing and companies
+  - name: Validation
+  - name: Host Web API
+  - name: Admin
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server shows in the game's server list, written to
+      ServerName. It is the one setting an operator always changes, so the field
+      is required and the panel writes it on every save.
+    type: string
+    required: true
+    default: "Motor Town Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 60
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: DedicatedServerConfig.json, format: json, key: ServerName }
+  - key: server_message
+    label: Welcome message
+    description: >-
+      The message a player sees after connecting, written to ServerMessage. The
+      game documents `\n` for a line break, and a newline typed here is stored
+      in that shape.
+    type: string
+    default: "Welcome!\nHave fun!"
+    group: Server
+    validation:
+      max_length: 500
+      pattern: '^[^\x00]*$'
+    file: { path: DedicatedServerConfig.json, format: json, key: ServerMessage }
+  - key: password
+    label: Join password
+    description: >-
+      The password a player must type to join, written to Password. Empty leaves
+      the server open, which is how the game's sample ships; the value is stored
+      in DedicatedServerConfig.json on the host, so anyone who can read the
+      instance directory can read it, and the panel redacts it from previews and
+      logs.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: DedicatedServerConfig.json, format: json, key: Password }
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once, written to MaxPlayers. The
+      game's ReadMe recommends 20 for an average system and gives 100 as the
+      maximum; the shipped sample sets 10, which is what this field starts at.
+    type: int
+    default: 10
+    group: Server
+    validation:
+      min: 1
+      max: 100
+    file: { path: DedicatedServerConfig.json, format: json, key: MaxPlayers }
+  - key: max_vehicles_per_player
+    label: Vehicles per player
+    description: >-
+      How many vehicles one player may have spawned at a time, written to
+      MaxVehiclePerPlayer. The shipped sample sets 10.
+    type: int
+    default: 10
+    group: Server
+    validation:
+      min: 1
+      max: 100
+    file: { path: DedicatedServerConfig.json, format: json, key: MaxVehiclePerPlayer }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: map
+    label: World
+    description: >-
+      The map the server loads first, passed as the positional argument before
+      the switches. Jeju_World is the game's own world and what the shipped
+      batch file passes; a mod map is the package name its author states, and
+      must not contain spaces or `?` because Unreal splits the argument there.
+    type: string
+    required: true
+    default: "Jeju_World"
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[A-Za-z0-9_./-]+$'
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: rain
+    label: Rain frequency
+    description: >-
+      How often it rains, written to Rain: 0 disables rain, 1 to 4 raises the
+      frequency, and -1 hands the decision back to the game's own user setting
+      in MotorTown/Saved/Config/WindowsServer/GameUserSettings.ini. The shipped
+      sample sets 2.
+    type: int
+    default: 2
+    group: World
+    validation:
+      min: -1
+      max: 4
+    file: { path: DedicatedServerConfig.json, format: json, key: Rain }
+  - key: fire
+    label: Wildfire frequency
+    description: >-
+      How often wildfires start, written to Fire: 0 disables them, 1 to 4
+      raises the frequency, and -1 hands the decision back to the game's user
+      setting in GameUserSettings.ini. The shipped sample sets 2.
+    type: int
+    default: 2
+    group: World
+    validation:
+      min: -1
+      max: 4
+    file: { path: DedicatedServerConfig.json, format: json, key: Fire }
+  - key: time_of_day_minutes
+    label: Day length (minutes)
+    description: >-
+      How many real minutes one in-game day takes, written to TimeOfDayMinutes.
+      The publisher added this key after the sample file we could read, and its
+      release note gives 30 minutes as the value that applies when the key is
+      unset. The seed's field bounds also name -1 as the value that defers to
+      GameUserSettings.ini and 120 as the ceiling the field enforces; a longer
+      day is set in the file by hand.
+    type: int
+    default: 30
+    group: World
+    validation:
+      min: -1
+      max: 120
+    file: { path: DedicatedServerConfig.json, format: json, key: TimeOfDayMinutes }
+  - key: pause_when_empty
+    label: Pause with no players
+    description: >-
+      Whether the simulation stops while nobody is connected, written to
+      bPauseSimulationWhileNoPlayers. It is off by default. While paused the
+      in-game clock and the world stop advancing, so production and rent timers
+      no longer drift on an empty server, and the Web API keeps answering; the
+      server resumes the moment a player joins.
+    type: bool
+    default: false
+    group: World
+    file: { path: DedicatedServerConfig.json, format: json, key: bPauseSimulationWhileNoPlayers }
+  - key: npc_vehicle_density
+    label: NPC traffic density
+    description: >-
+      How much NPC traffic the world spawns, written to NPCVehicleDensity: 0 is
+      none and 10 is the documented maximum. The game stores it as a decimal
+      (the shipped sample is 1.0), so this field writes whole numbers only; a
+      fractional density set in the file survives a save that does not edit
+      this field.
+    type: int
+    default: 1
+    group: World
+    validation:
+      min: 0
+      max: 10
+    file: { path: DedicatedServerConfig.json, format: json, key: NPCVehicleDensity }
+  - key: npc_police_density
+    label: NPC police density
+    description: >-
+      How much NPC police traffic the world spawns, written to NPCPoliceDensity:
+      0 is none and 10 is the documented maximum. Whole numbers only, for the
+      same reason as the traffic density above.
+    type: int
+    default: 1
+    group: World
+    validation:
+      min: 0
+      max: 10
+    file: { path: DedicatedServerConfig.json, format: json, key: NPCPoliceDensity }
+  - key: ai_speeder_density
+    label: Speeding NPC density
+    description: >-
+      How many speeding NPC drivers the world spawns, written to
+      AISpeederDensity: 0 is none and 10 is the documented maximum. The
+      publisher's release note lists speeder density beside the traffic and
+      police densities; the key name is the seed's, because the sample file we
+      could read predates that release.
+    type: int
+    default: 1
+    group: World
+    validation:
+      min: 0
+      max: 10
+    file: { path: DedicatedServerConfig.json, format: json, key: AISpeederDensity }
+
+  # ---------------------------------------------------------------------------
+  # Housing and companies
+  # ---------------------------------------------------------------------------
+  - key: housing_plots_per_player
+    label: Housing plots per player
+    description: >-
+      How many housing plots one player may rent at the same time, written to
+      MaxHousingPlotRentalPerPlayer. The shipped sample sets 1.
+    type: int
+    default: 1
+    group: Housing and companies
+    validation:
+      min: 1
+      max: 100
+    file: { path: DedicatedServerConfig.json, format: json, key: MaxHousingPlotRentalPerPlayer }
+  - key: housing_rental_days
+    label: Housing rental days
+    description: >-
+      How many days a rental runs before it lapses, written to
+      MaxHousingPlotRentalDays. The shipped sample sets 7.
+    type: int
+    default: 7
+    group: Housing and companies
+    validation:
+      min: 1
+      max: 365
+    file: { path: DedicatedServerConfig.json, format: json, key: MaxHousingPlotRentalDays }
+  - key: company_vehicles
+    label: Join with company vehicles
+    description: >-
+      Whether a player may join driving a vehicle owned by a company rather than
+      their own, written to bAllowPlayerToJoinWithCompanyVehicles. Off by
+      default, which is the shipped sample's value.
+    type: bool
+    default: false
+    group: Housing and companies
+    file: { path: DedicatedServerConfig.json, format: json, key: bAllowPlayerToJoinWithCompanyVehicles }
+  - key: company_ai_driver
+    label: Company AI drivers
+    description: >-
+      Whether companies may hire AI drivers, written to bAllowCompanyAIDriver.
+      On by default, as the sample ships it.
+    type: bool
+    default: true
+    group: Housing and companies
+    file: { path: DedicatedServerConfig.json, format: json, key: bAllowCompanyAIDriver }
+  - key: corporations
+    label: Allow corporations
+    description: >-
+      Whether players may found corporations, written to bAllowCorporation. On
+      by default; turning it off leaves the company features to independent
+      operators.
+    type: bool
+    default: true
+    group: Housing and companies
+    file: { path: DedicatedServerConfig.json, format: json, key: bAllowCorporation }
+  - key: corporation_ai_driver
+    label: Corporation AI drivers
+    description: >-
+      Whether corporations may hire AI drivers, written to
+      bAllowCorporationAIDriver. On by default.
+    type: bool
+    default: true
+    group: Housing and companies
+    file: { path: DedicatedServerConfig.json, format: json, key: bAllowCorporationAIDriver }
+
+  # ---------------------------------------------------------------------------
+  # Validation
+  # ---------------------------------------------------------------------------
+  - key: allow_modded_vehicles
+    label: Allow modded vehicles
+    description: >-
+      Whether the server accepts vehicles that are not part of the shipped data,
+      written to bAllowModdedVehicle. Off by default; a server that welcomes mod
+      packs turns it on, and every client that joins then needs the same data.
+    type: bool
+    default: false
+    group: Validation
+    file: { path: DedicatedServerConfig.json, format: json, key: bAllowModdedVehicle }
+  # The five GameDataValidation keys are one object in the file. Each defaults to
+  # true, and the ReadMe says that when every one of them is allowed, periodic
+  # runtime validation does not start at all - so writing them at their defaults
+  # changes nothing, and switching any one to false is what turns the periodic
+  # hash comparison on.
+  - key: allow_vehicle_data_mismatch
+    label: Allow vehicle and parts mismatches
+    description: >-
+      Whether a client whose vehicle and parts data differs from the server's
+      may stay connected, written to
+      GameDataValidation.bAllowVehicleAndPartsMismatch. Allowed by default.
+      Disallowing any one of these five turns on the server's periodic data
+      comparison, and a client with modded data then has to carry exactly the
+      server's data.
+    type: bool
+    default: true
+    group: Validation
+    file: { path: DedicatedServerConfig.json, format: json, section: GameDataValidation, key: bAllowVehicleAndPartsMismatch }
+  - key: allow_cargo_mismatch
+    label: Allow cargo mismatches
+    description: >-
+      Whether a client whose cargo data differs from the server's may stay
+      connected, written to GameDataValidation.bAllowCargoMismatch. Allowed by
+      default.
+    type: bool
+    default: true
+    group: Validation
+    file: { path: DedicatedServerConfig.json, format: json, section: GameDataValidation, key: bAllowCargoMismatch }
+  - key: allow_item_mismatch
+    label: Allow item mismatches
+    description: >-
+      Whether a client whose item data differs from the server's may stay
+      connected, written to GameDataValidation.bAllowItemMismatch. Allowed by
+      default.
+    type: bool
+    default: true
+    group: Validation
+    file: { path: DedicatedServerConfig.json, format: json, section: GameDataValidation, key: bAllowItemMismatch }
+  - key: allow_console_variable_mismatch
+    label: Allow console variable mismatches
+    description: >-
+      Whether a client whose console variables differ from the server's may stay
+      connected, written to GameDataValidation.bAllowConsoleVariableMismatch.
+      Allowed by default.
+    type: bool
+    default: true
+    group: Validation
+    file: { path: DedicatedServerConfig.json, format: json, section: GameDataValidation, key: bAllowConsoleVariableMismatch }
+  - key: allow_balance_table_mismatch
+    label: Allow balance table mismatches
+    description: >-
+      Whether a client whose balance tables differ from the server's may stay
+      connected, written to GameDataValidation.bAllowBalanceTableMismatch.
+      Allowed by default.
+    type: bool
+    default: true
+    group: Validation
+    file: { path: DedicatedServerConfig.json, format: json, section: GameDataValidation, key: bAllowBalanceTableMismatch }
+
+  # ---------------------------------------------------------------------------
+  # Host Web API - the game's live admin surface on the web_api port.
+  # ---------------------------------------------------------------------------
+  - key: enable_host_web_api
+    label: Enable Host Web API
+    description: >-
+      Whether the server runs its HTTP API, written to bEnableHostWebAPIServer.
+      Off by default. The API is plain HTTP with a password in the query string,
+      so it is worth enabling for an operator on the same machine rather than
+      opening to the internet.
+    type: bool
+    default: false
+    group: Host Web API
+    file: { path: DedicatedServerConfig.json, format: json, key: bEnableHostWebAPIServer }
+  - key: host_web_api_password
+    label: Host Web API password
+    description: >-
+      The password the API takes on every request, written to
+      HostWebAPIServerPassword. The game's ReadMe asks for random words rather
+      than a password used anywhere else, and the file stores it in plain text;
+      the panel redacts it from previews and logs. It is required because at
+      least one server build answers the API even with bEnableHostWebAPIServer
+      unset, so the password is not merely a switch's companion.
+    type: password
+    required: true
+    group: Host Web API
+    validation:
+      min_length: 8
+      max_length: 128
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: DedicatedServerConfig.json, format: json, key: HostWebAPIServerPassword }
+  # A port-carrying variable: the allocation is the authority, so it has no
+  # default of its own and the panel writes the resolved port into the file
+  # whenever it writes that file. Two authorities for one number is how a server
+  # ends up listening somewhere nobody opened. The game's own sample says 8080;
+  # the allocation here starts at the seed's 9090 and wins either way.
+  - key: host_web_api_port
+    label: Host Web API port
+    description: >-
+      The port the API listens on, written to HostWebAPIServerPort. The value
+      comes from the panel's port allocation ("Host Web API" above), not from a
+      default here, so the port a firewall rule opens is the port the game is
+      told to use.
+    type: int
+    group: Host Web API
+    port: web_api
+    file: { path: DedicatedServerConfig.json, format: json, key: HostWebAPIServerPort }
+
+  # ---------------------------------------------------------------------------
+  # Admin
+  # ---------------------------------------------------------------------------
+  - key: police_vehicle_role
+    label: Restrict police vehicles to the police role
+    description: >-
+      Whether only players holding the police role may drive police vehicles,
+      written to bAllowPoliceVehicleByPlayerRole. Off by default, which lets any
+      player use them.
+    type: bool
+    default: false
+    group: Admin
+    file: { path: DedicatedServerConfig.json, format: json, key: bAllowPoliceVehicleByPlayerRole }
+  - key: allow_admin_to_remove_admin
+    label: Admins may remove admins
+    description: >-
+      Whether an admin may remove another admin, written to
+      bAllowAdminToRemoveAdmin. Off by default, which keeps a compromised admin
+      account from clearing the others out.
+    type: bool
+    default: false
+    group: Admin
+    file: { path: DedicatedServerConfig.json, format: json, key: bAllowAdminToRemoveAdmin }

@@ -1,0 +1,582 @@
+schema: 1
+id: no-one-survived
+name: "No One Survived"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1963370/No_One_Survived/
+description: >-
+  No One Survived's dedicated server (Steam Tool 2329680, which Steam installs
+  from the game's own content depot 1963370). Cat Play Studio ships the server
+  as a 64-bit Windows Unreal Engine program only — the app's launch entry is
+  windows, the content depot carries a Windows PE, and every published recipe
+  runs it under Wine or Proton on Linux — so the module runs the same binary
+  natively on Windows and through the panel's Wine lane on Linux. SteamCMD
+  stages the server as its own WRSH/ tree at the instance root; the launch line
+  starts WRSH/Binaries/Win64/WRSHServer.exe with the game port, the Steam query
+  port, the bind address and Unreal's console switches. Every operator setting
+  is a key of WRSH/Saved/Config/WindowsServer/Game.ini, in the game's
+  [ServerSetting] and [GameSettings] sections; the panel creates that file from
+  these declarations when the game has not written one, and the server reads it
+  at every start. Players join from the game's Multiplayer > Private Server
+  search, which matches the full server name inside the region it registered in.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 2329680's only content depot, 2329681, is platform-agnostic in Steam's
+    metadata but holds a game tree whose server binary is an x86_64 Windows PE
+    (the app's own launch entry lists WRSHServer.exe under oslist windows), and
+    the app's borrowed Steamworks depots 1004 and 228989 are windows-only. There
+    is no arm64 build of the server. An arm64 Windows host cannot run an x86_64
+    binary, and an arm64 Linux host would need Wine plus an x86_64 emulation
+    layer such as box64, which was neither attempted nor claimed.
+
+# App 2329680 is "NoOneSurvivedDedicatedServer", type Tool, parent 1963370, with
+# freetodownload=1, so an anonymous SteamCMD login installs it.
+# api.steamcmd.net/v1/info/2329680 read 2026-11-18 (change 39297248): the app has
+# no linux launch entry and installs content from depot 2329681, whose public
+# manifest is 12,846,248,795 bytes — the figure this row records. Depots 1004
+# (windows, 67,863,136 B) and 1006 (linux, 111,284,048 B) come from app 1007 and
+# 228989 from app 228980: Steam's shared Steamworks redistributables. AMP's
+# template forces the Windows platform on the same download; so does this module.
+steam:
+  app_id: 2329680
+  install_dir: .
+  # The content depot carries the Windows build, but SteamCMD would still skip
+  # the windows-scoped redistributable depots on a Linux host and install the
+  # linux Steamworks ones instead. force_platform therefore sits on each step:
+  # steam.force_platform only feeds the default step, and this module has an
+  # explicit install/update plan.
+install:
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# Wine on Linux only: the same Windows build runs natively on Windows, so the
+# panel adds no wrapper there. Wine itself is the host's package, not something
+# the panel downloads; it probes `wine --version` after an install and before
+# every start, and reports `apt install wine` when the host lacks it.
+#
+# Unlike most of the Wine lane this title needs no winetricks pass and no X
+# display: AMP's template runs no winescript step at all (no vcrun, no
+# d3dcompiler, no Xvfb), and the community recipes start the binary with plain
+# `wine`. That is what makes it claimable on a headless panel host.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # The server binary is under the game tree SteamCMD stages, not at the install
+  # root: WRSH/Binaries/Win64/WRSHServer.exe. AMP's App.BaseDirectory is its own
+  # per-app directory (./no-one-survived/2329680/) and its executable still
+  # repeats the app id (2329680\WRSH\...), while this repo installs the app's
+  # content at the instance root — so the path below drops both and is what the
+  # panel finds at ./WRSH/Binaries/Win64/.
+  executable: WRSH/Binaries/Win64/WRSHServer.exe
+  windows_executable: WRSH/Binaries/Win64/WRSHServer.exe
+  working_dir: .
+  env:
+    # Steamworks registers the server as the game, not as the dedicated-server
+    # Tool. The Tool app 2329680 exists only to carry the depot reference.
+    SteamAppId: "1963370"
+  args:
+    # The first positional is the URL token the vendor template passes before
+    # -server; Unreal takes the first non-switch argument as the map/URL on the
+    # launch line. AMP's template writes it the same way, and its ready regex is
+    # tuned to a real start, so this module reproduces that line rather than the
+    # shorter community one.
+    - "WRSH"
+    - "-server"
+    # Both sockets. They are launch switches, so the settings file never carries
+    # a port and two instances on one host do not collide.
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    - "-MultiHome={{ .bind_address }}"
+    # Unreal's console switches: -stdout sends the log to the pipe the panel
+    # captures, and -FullStdOutLogOutput keeps it unfiltered for the readiness
+    # pattern and the console.
+    - "-stdout"
+    - "-FullStdOutLogOutput"
+  stop:
+    # Windows has no SIGTERM: the supervisor delivers a stop to a console
+    # process as CTRL_BREAK to its process group. On Linux the signal reaches
+    # the `wine` process, and the panel then runs `wineserver -k` for the
+    # instance prefix, because Wine's server daemonises outside the process
+    # group and would otherwise leave the game holding its ports. The server
+    # writes its world as it runs, so a stop is not a save and the timeout only
+    # bounds how long the process is given before it is killed.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # UDP only. The game's traffic is Unreal's net driver and the join list is
+  # Steam's A2S query, both UDP; the publisher's deployment note and every
+  # community recipe use these two numbers.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+
+# Readiness is the engine's own SteamSockets line, the one AMP's template uses
+# as AppReadyRegex: the server prints it once its Steam authentication has
+# completed, which is when the server appears in the browser and can be joined.
+# No A2S probe is declared: nothing in this lane watched the query port answer,
+# and a probe that never answered would hold a healthy server in `starting`.
+health:
+  type: none
+  log_pattern: 'LogSteamSocketsAPI: Verbose: SteamSockets API: Log AuthStatus \(steamid:[0-9]+\):\s+OK\s+\(OK\)$'
+  # A first start creates the save before it authenticates.
+  ready_timeout: 15m
+
+console:
+  # Unreal's console. The server reads commands on standard input and answers on
+  # standard output, the pipe the panel captures.
+  mode: stdin
+
+backup:
+  # The world, its player state and the settings it ran under all live under
+  # WRSH/Saved. Logs and crash dumps are what a restore does not need.
+  include:
+    - WRSH/Saved
+  exclude:
+    - WRSH/Saved/Logs
+    - WRSH/Saved/Crashes
+
+# No mods block: Steam's metadata for app 2329680 lists no Workshop depot, the
+# server ships no mod loader and its settings file has no ordered mod list.
+# Files an operator installs by hand are still visible in the Files tab.
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Rules
+  - name: Zombies
+  - name: World
+
+variables:
+  # Everything below is a key of WRSH/Saved/Config/WindowsServer/Game.ini. The
+  # panel creates the file from these declarations when the game has not written
+  # one, and otherwise only ever writes the keys it declares here, so a hand edit
+  # and a key this module does not expose survive a save. The section names are
+  # the game's own ([ServerSetting] and [GameSettings]) and the reader matches
+  # them without regard to case.
+
+  # ---------------------------------------------------------------------------
+  # Launch line
+  # ---------------------------------------------------------------------------
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The address the server's sockets bind to, passed as -MultiHome on the
+      launch line. 0.0.0.0 is every interface, which is what a host with one
+      address wants; a machine with several can name the one its port
+      forwarding points at. This is the only setting the module sends as an
+      argument rather than into the settings file.
+    type: string
+    default: "0.0.0.0"
+    group: Server
+    validation:
+      max_length: 15
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server shows in the game's Private Server browser, written to
+      [ServerSetting] as ServerName. Players search for this exact name inside
+      the region below.
+    type: string
+    required: true
+    default: "No One Survived Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 120
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: ServerSetting
+      key: ServerName
+  - key: save_name
+    label: Save name
+    description: >-
+      The save the server loads, and the name it gives a new one, written to
+      [ServerSetting] as SaveName. Renaming it starts a fresh world; the old
+      save stays on disk.
+    type: string
+    required: true
+    default: "MySave"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: ServerSetting
+      key: SaveName
+  - key: map
+    label: Map
+    description: >-
+      Which of the game's two maps the server opens, written to [ServerSetting]
+      as OpenMap. Map01 is the large world and Map02 the small one.
+    type: select
+    default: Map01
+    options: ["Map01", "Map02"]
+    group: Server
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: ServerSetting
+      key: OpenMap
+  - key: region
+    label: Region
+    description: >-
+      Where the server registers in Steam's join list, written to [ServerSetting]
+      as Region. A player searching the wrong region does not see the server.
+    type: select
+    default: All
+    options: ["All", "AF", "AS", "EU", "NA", "OC", "SA"]
+    group: Server
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: ServerSetting
+      key: Region
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players the server accepts, written to [ServerSetting] as
+      MaxPlayers. The publisher's deployment note gives 2 to 50; the cap is a
+      server value, not a map property.
+    type: int
+    default: 50
+    group: Server
+    validation:
+      min: 2
+      max: 50
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: ServerSetting
+      key: MaxPlayers
+  - key: num_of_zombie_spawn
+    label: Corpse tide size
+    description: >-
+      How many zombies a corpse tide wave spawns, written to [ServerSetting] as
+      NumOfZombieSpawn. The publisher's range is 25 to 100; each wave is the
+      biggest memory cost on a busy server.
+    type: int
+    default: 50
+    group: Zombies
+    validation:
+      min: 25
+      max: 100
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: ServerSetting
+      key: NumOfZombieSpawn
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: require_password
+    label: Require password
+    description: >-
+      Whether the join password is checked at all, written to [ServerSetting] as
+      NeedPassword. Off leaves the server open even when a password is set.
+    type: bool
+    default: false
+    group: Access
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: ServerSetting
+      key: NeedPassword
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must type to join, written to [ServerSetting] as
+      Password. Only enforced when Require password is on. It is written into
+      the game's own settings file, so it is visible to anyone who can read the
+      instance directory; the panel redacts it from previews and logs.
+    type: password
+    group: Access
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: ServerSetting
+      key: Password
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password that grants administrator rights in game, written to
+      [ServerSetting] as AdminPassword. Empty leaves the admin commands
+      unusable, which is what the game ships.
+    type: password
+    group: Access
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: ServerSetting
+      key: AdminPassword
+
+  # ---------------------------------------------------------------------------
+  # Rule set
+  # ---------------------------------------------------------------------------
+  - key: pvp
+    label: PvP
+    description: >-
+      Whether players can damage each other, written to [GameSettings] as PVP.
+      Off is PvE: zombies stay the only threat.
+    type: bool
+    default: false
+    group: Rules
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: PVP
+  - key: permanent_dead
+    label: Permanent death
+    description: >-
+      Whether a dead survivor is gone for good, written to [GameSettings] as
+      PermanentDead. Off respawns the player at the cost of their carried loot.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: PermanentDead
+  - key: starter_kit
+    label: Starter kits
+    description: >-
+      Whether a new survivor starts with the game's beginner supplies, written
+      to [GameSettings] as GiftBagForNovices.
+    type: bool
+    default: false
+    group: Rules
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: GiftBagForNovices
+
+  # ---------------------------------------------------------------------------
+  # Zombies
+  # ---------------------------------------------------------------------------
+  - key: zombie_attack
+    label: Corpse tides
+    description: >-
+      Whether corpse tides happen at all, written to [GameSettings] as
+      ZombieAttack. Off leaves the roaming population as the only threat.
+    type: bool
+    default: true
+    group: Zombies
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: ZombieAttack
+  - key: zombie_attack_day
+    label: Corpse tide interval (days)
+    description: >-
+      Which day a corpse tide arrives, in in-game days, written to
+      [GameSettings] as ZombieAttackDay. The publisher's range is 1 to 30.
+    type: int
+    default: 7
+    group: Zombies
+    validation:
+      min: 1
+      max: 30
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: ZombieAttackDay
+  - key: attack_zombie_num
+    label: Corpse tide scale
+    description: >-
+      A multiplier on the size of each corpse tide, written to [GameSettings] as
+      AttackZombieNum. The publisher's range is 1 to 5.
+    type: int
+    default: 2
+    group: Zombies
+    validation:
+      min: 1
+      max: 5
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: AttackZombieNum
+  - key: zombie_num
+    label: Roaming zombies
+    description: >-
+      How many zombies wander the map between tides, written to [GameSettings]
+      as ZombieNum. The publisher's range is 1 to 3.
+    type: int
+    default: 2
+    group: Zombies
+    validation:
+      min: 1
+      max: 3
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: ZombieNum
+  - key: run_zombie_percent
+    label: Running zombie share
+    description: >-
+      The share of zombies that run rather than shamble, written to
+      [GameSettings] as RunZombiePercent. 0 is none and 1 is all of them.
+    type: string
+    default: "0.5"
+    group: Zombies
+    validation:
+      pattern: '^(0(\.[0-9]+)?|1(\.0+)?)$'
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: RunZombiePercent
+  - key: zombie_strength
+    label: Zombie strength
+    description: >-
+      How hard zombies hit, written to [GameSettings] as ZombieStreng (the
+      game's own spelling). The publisher's range is 0 to 3.
+    type: int
+    default: 1
+    group: Zombies
+    validation:
+      min: 0
+      max: 3
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: ZombieStreng
+  - key: special_zombie
+    label: Special zombies
+    description: >-
+      Whether the special infected variants spawn, written to [GameSettings] as
+      SpecialZombie.
+    type: bool
+    default: true
+    group: Zombies
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: SpecialZombie
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: day_length
+    label: Day length
+    description: >-
+      How long an in-game day lasts in real time, written to [GameSettings] as
+      DayLength. The game accepts only 45, 90 or 120 minutes: the setting arrived
+      in 0.0.6.5 and its own patch note allows no other value, so the form offers
+      exactly those three.
+    type: select
+    default: "120"
+    options: ["45", "90", "120"]
+    group: World
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: DayLength
+  - key: year_day
+    label: Year length (days)
+    description: >-
+      How many in-game days make a year, written to [GameSettings] as YearDay.
+      The game's own default is 40.
+    type: int
+    default: 40
+    group: World
+    validation:
+      min: 1
+      max: 365
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: YearDay
+  - key: material_num
+    label: Loot amount
+    description: >-
+      How much material a lootable container holds, written to [GameSettings] as
+      MaterialNum. The publisher's range is 0 to 3, where 1 is normal and 3 is
+      the most; it is a loot multiplier, not a material count.
+    type: int
+    default: 1
+    group: World
+    validation:
+      min: 0
+      max: 3
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: MaterialNum
+  - key: item_spawn
+    label: Loot refill (days)
+    description: >-
+      How many days a looted container takes to refill, written to [GameSettings]
+      as ItemSpawn. The game's own default is 15; the publisher documents the key
+      as a refresh date rather than a duration, so a first run is what pins the
+      unit against the server clock.
+    type: int
+    default: 15
+    group: World
+    validation:
+      min: 1
+      max: 1440
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: ItemSpawn
+  - key: npc_item_spawn
+    label: Merchant restock (days)
+    description: >-
+      How many days a merchant takes to restock, written to [GameSettings] as
+      NPCItemSpawn. The game's own default is 5; like ItemSpawn it is documented
+      as a refresh date, so the unit is a first run's open question.
+    type: int
+    default: 5
+    group: World
+    validation:
+      min: 1
+      max: 1440
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: NPCItemSpawn
+  - key: virus_fatality_rate
+    label: Infection fatality
+    description: >-
+      How likely an untreated infection is to kill, written to [GameSettings] as
+      VirusFatalityRate. 0 is harmless and 1 is always fatal; the game's own
+      default is 0.5. The publisher's translated note spells the key
+      VirusFatalyRate, which is the one spelling a first start has to settle.
+    type: string
+    default: "0.5"
+    group: World
+    validation:
+      pattern: '^(0(\.[0-9]+)?|1(\.0+)?)$'
+    file:
+      path: WRSH/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: GameSettings
+      key: VirusFatalityRate

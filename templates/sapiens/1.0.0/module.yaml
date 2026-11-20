@@ -1,0 +1,145 @@
+schema: 1
+id: sapiens
+name: Sapiens
+version: 1.0.0
+homepage: https://store.steampowered.com/app/2886350/Sapiens/
+description: >-
+  Sapiens dedicated server, the free Steam Tool app 2886350. One shared depot
+  carries the native Linux build and the Windows one. The server has no settings
+  file of its own: the world it opens, the socket it listens on, the HTTP
+  listener beside it and the directory the world is saved under are all launch
+  arguments, so this module is argument-backed and binds no file. A world that
+  already exists is loaded by name; a new one is created from the same name.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam app 2886350 carries one shared depot (2886351) with x86-64 binaries for
+    both platforms and no arm64 build. No arm64 host is claimed.
+
+# Read from api.steamcmd.net/v1/info/2886350 on 2026-11-18: type Tool ("Sapiens
+# Dedicated Server"), freetodownload 1, public build 19991642 and a
+# public-beta-unstable branch. Depot 2886351 is the one content depot, marked
+# windows,linux, 214,102,950 bytes; the app borrows no library depot, so both
+# platforms measure 214,102,950 bytes, the figure the catalogue row carries. The
+# Tool's own metadata names no associated game app, so the module does not claim
+# one.
+steam:
+  app_id: 2886350
+  install_dir: 2886350
+
+install:
+  - { type: steamcmd, app_id: 2886350 }
+update:
+  - { type: steamcmd, app_id: 2886350, validate: true }
+
+runtime:
+  # The shared depot's per-platform binaries.
+  executable: 2886350/linuxServer
+  windows_executable: 2886350/SapiensServer.exe
+  working_dir: 2886350
+  args:
+    # The server's whole configuration is on this line: no file carries it.
+    - --server-id
+    - "{{ .server_id }}"
+    - --port
+    - "{{ .game_port }}"
+    - --http-port
+    - "{{ .http_port }}"
+    # The world lives under the app directory, so a backup of the install
+    # carries it.
+    - --savedir
+    - .
+    # --load opens a world that exists and --new creates one under the same
+    # name. The flag is built from the mode so the two cannot disagree.
+    - "--{{ .world_mode }}"
+    - "{{ .world_name }}"
+  stop:
+    # The server saves on SIGTERM; the timeout covers a world write.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # The game socket, and the Steam socket one above it: the schema has no port
+  # offset, so the second number is written out and the pair must be kept
+  # adjacent when an operator moves them.
+  - { key: game, label: Game traffic, protocol: udp, default: 16161 }
+  - { key: steam, label: Steam traffic (game port + 1), protocol: udp, default: 16162 }
+  # The server's own HTTP listener, used by the in-game server list.
+  - { key: http, label: HTTP traffic, protocol: tcp, default: 16168 }
+
+variable_groups:
+  - name: World
+  - name: Identity
+
+variables:
+  # ---------------------------------------------------------------------------
+  # World
+  #
+  # No variable binds a file: the server reads none. The launch line is the
+  # whole surface, and --new/--load is chosen here.
+  # ---------------------------------------------------------------------------
+  - key: world_mode
+    label: World mode
+    description: >-
+      "new" creates a world under the name below and starts on it; "load" opens
+      a world that already exists. The first start of an instance must be new,
+      and every start after it load, or the server creates another world instead
+      of opening the saved one.
+    type: select
+    default: "new"
+    options: ["new", "load"]
+    group: World
+
+  - key: world_name
+    label: World name
+    description: >-
+      Name of the world to create or load, passed as the value of --new or
+      --load. It is also the name the server list shows unless the world's own
+      config.lua advertises a different one.
+    type: string
+    required: true
+    default: "World"
+    group: World
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9 _.-]+$'
+
+  # ---------------------------------------------------------------------------
+  # Identity
+  # ---------------------------------------------------------------------------
+  - key: server_id
+    label: Server ID
+    description: >-
+      Identity the server reports to the server list and writes its player and
+      world directories under, passed as --server-id.
+    type: string
+    default: "sapiens"
+    group: Identity
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_-]+$'
+
+health:
+  # The server prints no documented readiness line and answers no query the panel
+  # can dial, so the panel reports the process up rather than claiming a gate it
+  # cannot prove.
+  type: none
+
+console:
+  # No console command surface is documented for this build.
+  mode: none
+
+mods:
+  # Sapiens mods are folders the game loads on start; the build keeps no ordered
+  # activation file the panel could edit.
+  loader: none
+  activation:
+    mode: folder
+
+backup:
+  # The world and the player directory live under the savedir, which is the app
+  # directory: a backup carries the whole instance.
+  include: ["."]

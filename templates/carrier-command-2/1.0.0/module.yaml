@@ -1,0 +1,323 @@
+schema: 1
+id: carrier-command-2
+name: Carrier Command 2
+version: 1.0.0
+homepage: https://geometa.co.uk/wiki/carriercommand/dedicated_servers
+description: >-
+  Carrier Command 2 dedicated server (Steam app 1489630, which is the game
+  itself: Geometa ships dedicated_server.exe inside the retail depot and no
+  separate server application, so installing it needs a Steam account that owns
+  the game rather than an anonymous login). It is a 32-bit Windows binary whose
+  whole configuration is one XML file beside the executable, which the server
+  reads at every launch and writes back; the port, the server name, the join
+  password and the match setup are attributes of that file's root element, and
+  the enabled mods are child elements of the same file. The server opens four
+  consecutive UDP ports starting at the configured one and registers with
+  Steam's master server, so players find it in the in-game browser. This module
+  renders no file: it binds the keys the game already writes, so a value set on
+  the page reaches the file the game reads and everything else in the file
+  survives.
+platforms: [windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports app 1489630 as oslist windows,macos with one Windows content
+    depot (1489631) and one macOS depot (1489632); the dedicated server is a
+    win32 PE inside the Windows depot, and no arm64 build exists. The game is
+    reported to run under Wine on Linux, but Wine on arm64 would need box64 to
+    translate a 32-bit binary, which was not attempted and is not claimed.
+
+# The game's own application carries the server: there is no free "dedicated
+# server" tool app for this title. SteamCMD installs it under a subdirectory of
+# the instance rather than at the root, so the game's files (including its
+# saved_games directory) sit together and two instances on one host cannot
+# overwrite each other's steamapps tree.
+steam:
+  app_id: 1489630
+  install_dir: 1489630
+
+# Two SteamCMD applications, not one. The retail depot carries the game and
+# dedicated_server.exe but not the Steamworks client libraries the server links
+# against (steamclient.dll, tier0_s.dll, vstdlib_s.dll); Geometa's own guide
+# says nothing about them, and both independent server recipes for this title
+# fetch Valve's redistributable app 1007 into the same directory so the DLLs sit
+# beside the executable. Without them the server starts and fails to take a
+# Steam session, so it never appears in the browser.
+install:
+  - { type: steamcmd }
+  - { type: steamcmd, app_id: 1007 }
+  # The server loads the save folder named by save_name from saved_games, and a
+  # fresh install has no such directory; creating it keeps the game's own
+  # lookup from failing on a server whose first match is meant to persist.
+  - { type: mkdir, path: 1489630/saved_games }
+update:
+  - { type: steamcmd, validate: true }
+  - { type: steamcmd, app_id: 1007, validate: true }
+
+runtime:
+  # dedicated_server.exe is the only server the depot carries, and it sits at
+  # the root of the installed game next to the content directory it reads
+  # (game_data_path rom_0). Its working directory is that root so the content
+  # path and the mod paths resolve the way the game's guide describes.
+  windows_executable: 1489630/dedicated_server.exe
+  working_dir: 1489630
+  # The server takes no command-line arguments: every setting, including the
+  # port, comes from server_config.xml in that directory. A launch line with
+  # flags would be inventing a contract the game does not document.
+  stop:
+    # The process is a Windows console application. On Windows the supervisor
+    # delivers a stop as CTRL_BREAK to the whole process group, which is the
+    # close-the-console shape the game is built to receive; the timeout only
+    # bounds how long it is given before it is killed. The guide documents no
+    # save-on-shutdown step, so a stop is not a save.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The server binds four consecutive UDP ports and derives the last three from
+  # the one in its config: the game's own console prints "please forward ports:
+  # 25565-25568" for the default. Only the first number is a setting; the other
+  # three are declared so the panel shows the range a host must open, and the
+  # module says in its docs page that they are not independent choices.
+  - { key: game, label: Game traffic, default: 25565, protocol: udp }
+  - { key: steam, label: Steam server info (game port + 1), default: 25566, protocol: udp }
+  - { key: reserved, label: Reserved (game port + 2), default: 25567, protocol: udp }
+  - { key: query, label: Steam query (game port + 3), default: 25568, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Teams
+  - name: Match
+  - name: Network
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name shown in the in-game server browser and on the join screen. The file
+      holds it verbatim; the game does no trimming of its own.
+    type: string
+    required: true
+    default: Carrier Command 2 Dedicated Server
+    group: Server
+    file: { path: 1489630/server_config.xml, format: xml, section: data, key: server_name }
+    validation:
+      min_length: 1
+      pattern: '^[^\x00\r\n]+$'
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must type to join. Empty means no password, which is the
+      game's default. The server prints the password on its console when it
+      starts, so a password set here is visible to anyone who can read the
+      instance log.
+    type: password
+    group: Server
+    file: { path: 1489630/server_config.xml, format: xml, section: data, key: password }
+    validation:
+      pattern: '^[^\x00\r\n]*$'
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may be connected at once. The game's own default is 4;
+      the ceiling here is the one the published hosting templates use, because
+      the game documents no hard cap of its own.
+    type: int
+    default: 4
+    group: Server
+    file: { path: 1489630/server_config.xml, format: xml, section: data, key: max_players }
+    validation:
+      min: 1
+      max: 16
+  - key: save_name
+    label: Save to load
+    description: >-
+      Folder under saved_games that the server loads when it starts. Empty, the
+      game's own default, means there is no save to load, so every launch starts
+      a fresh world; a server that should keep its progress needs a name here.
+      Letters, digits, spaces and dashes only: the value becomes a directory
+      name.
+    type: string
+    default: ""
+    group: Server
+    file: { path: 1489630/server_config.xml, format: xml, section: data, key: save_name }
+    validation:
+      max_length: 64
+      pattern: '^[^\\/:*?"<>|\x00\r\n]*$'
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: island_count
+    label: Islands in the world
+    description: >-
+      How many islands the world generator produces. The file's default is 16.
+      The range is the one hosting templates publish (4-32); players report that
+      clients struggle long before that is exceeded, so it is not raised here.
+    type: int
+    default: 16
+    group: World
+    file: { path: 1489630/server_config.xml, format: xml, section: data, key: island_count }
+    validation:
+      min: 4
+      max: 32
+  - key: island_count_per_team
+    label: Starting islands per team
+    description: >-
+      How many islands each team holds when the match begins. Default 1.
+    type: int
+    default: 1
+    group: World
+    file: { path: 1489630/server_config.xml, format: xml, section: data, key: island_count_per_team }
+    validation:
+      min: 1
+      max: 8
+  - key: base_difficulty
+    label: Base difficulty
+    description: >-
+      Difficulty of taking an enemy base, which the game stores as the floor on
+      an island's shield strength: 0 easy, 1 normal, 2 hard. The file's default
+      is 1.
+    type: select
+    options: ["0", "1", "2"]
+    default: "1"
+    group: World
+    file: { path: 1489630/server_config.xml, format: xml, section: data, key: base_difficulty }
+
+  # ---------------------------------------------------------------------------
+  # Teams
+  # ---------------------------------------------------------------------------
+  - key: team_count_human
+    label: Human teams
+    description: >-
+      How many player-controlled teams the match has. Default 1. The AI and
+      human counts are independent, so a co-operative or a one-team practice
+      game is a matter of these two numbers.
+    type: int
+    default: 1
+    group: Teams
+    file: { path: 1489630/server_config.xml, format: xml, section: data, key: team_count_human }
+    validation:
+      min: 1
+      max: 4
+  - key: team_count_ai
+    label: AI teams
+    description: >-
+      How many computer-controlled teams oppose the players. Default 1; 0 makes
+      a match with no AI opposition.
+    type: int
+    default: 1
+    group: Teams
+    file: { path: 1489630/server_config.xml, format: xml, section: data, key: team_count_ai }
+    validation:
+      min: 0
+      max: 4
+  - key: carrier_count_per_team
+    label: Carriers per team
+    description: >-
+      How many carriers each team commands at the start. Default 1.
+    type: int
+    default: 1
+    group: Teams
+    file: { path: 1489630/server_config.xml, format: xml, section: data, key: carrier_count_per_team }
+    validation:
+      min: 1
+      max: 4
+
+  # ---------------------------------------------------------------------------
+  # Match
+  # ---------------------------------------------------------------------------
+  - key: loadout_type
+    label: Starting loadout
+    description: >-
+      Vehicle and weapon loadout a carrier begins with: 0 the standard loadout,
+      1 a minimal one, 2 a complete one. The file's default is 0.
+    type: select
+    options: ["0", "1", "2"]
+    default: "0"
+    group: Match
+    file: { path: 1489630/server_config.xml, format: xml, section: data, key: loadout_type }
+  - key: blueprints
+    label: Blueprints
+    description: >-
+      Blueprint unlock state for the match: 0 is the game's default (blueprints
+      are researched during play), 1 leaves none available, 2 unlocks all of
+      them. The numbers are the game's own; the settings page offers only the
+      three it defines.
+    type: select
+    options: ["0", "1", "2"]
+    default: "0"
+    group: Match
+    file: { path: 1489630/server_config.xml, format: xml, section: data, key: blueprints }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: port
+    label: Game port
+    description: >-
+      UDP port the server listens on, read-only here because the panel allocates
+      it. The server binds this number and the next three itself, so the four
+      ports this module declares must stay consecutive on the host.
+    type: int
+    port: game
+    group: Network
+    file: { path: 1489630/server_config.xml, format: xml, section: data, key: port }
+
+# The dedicated server's console is output only: it prints its status and the
+# ports to forward, and administration (kick, ban) happens in the pause menu's
+# multiplayer tab or through the permissions list in the config. Nothing reads
+# stdin, so no console is offered.
+console:
+  mode: none
+
+backup:
+  # The world is the save folder under saved_games; server_config.xml holds the
+  # match setup, the join password and the admin and ban list, so a restore
+  # brings the settings back with the world instead of leaving them to drift.
+  # The game's own content (rom_0, the depot's files) is not backed up.
+  include: [1489630/saved_games, 1489630/server_config.xml]
+
+health:
+  # No probe: the four ports are Steam and game traffic, the server documents no
+  # query protocol for them, and a TCP check would prove nothing because every
+  # socket is UDP. The console line is the game's own readiness statement — the
+  # guide tells an operator to wait for "server started" and a Steam session —
+  # and a start that never prints it is a server no one can find in the browser.
+  log_pattern: '^[0-9:]+ : connected to Steam$'
+  ready_timeout: 3m
+
+mods:
+  # The game loads its own mods from folders and has no injected loader, so this
+  # is not a BepInEx or MelonLoader title. The active set is an ordered element
+  # list in the same file the settings live in: the server reads
+  # <active_mod_folders> and each <mod value="..."> is a path to a mod folder,
+  # relative to the executable or absolute.
+  loader: none
+  sources:
+    - { provider: workshop, app_id: 1489630, label: Steam Workshop }
+    - provider: manual
+  activation:
+    mode: list
+    file: 1489630/server_config.xml
+    format: xml
+    entry: workshop
+    elements:
+      parent: data/active_mod_folders
+      element: mod
+      attribute: value
+      # A deployed item lands in the module's mod directory as <published id>,
+      # and the value is a path the server resolves from its own directory, so
+      # one entry needs no second identifier.
+      template: "mods/<id>"
+
+workshop:
+  enabled: true
+  # The Workshop items belong to the game's own application (Steam reports
+  # workshopdepot 1489630); the server is that same application here.
+  app_id: 1489630
+  mod_dir: 1489630/mods

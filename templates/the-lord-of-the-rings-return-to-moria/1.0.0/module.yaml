@@ -1,0 +1,460 @@
+schema: 1
+id: the-lord-of-the-rings-return-to-moria
+name: "The Lord of the Rings: Return to Moria"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/2933130/The_Lord_of_the_Rings_Return_to_Moria/
+description: >-
+  Return to Moria's dedicated server (Steam Tool 3349480, 4,229,152,615 bytes
+  beside the game, 2933130). Free Range Games ships the server as a 64-bit
+  Windows Unreal Engine 5 shipping build — the app's launch entry is a Windows
+  stub and every published recipe runs the real binary through Wine on Linux —
+  so the module runs it natively on Windows and through the panel's Wine lane on
+  Linux. SteamCMD stages the server as its own Moria/ tree at the instance root;
+  the launch line starts Moria/Binaries/Win64/MoriaServer-Win64-Shipping.exe with
+  the vendor's `Moria` URL token and `-log`. The listen port, the advertised
+  address, the world name and the difficulty of a new world are keys of
+  MoriaServerConfig.ini at the instance root, which the module binds. One port
+  carries both the game traffic and the server's HTTP listener; players join
+  from the game's join-by-invite-code screen or from the server browser.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 3349480's content depot 3349481 carries a game tree whose server binary
+    is an x86_64 Windows PE, and the app's borrowed Steamworks depots from 1007
+    and 228980 are windows-only. There is no arm64 build of the server. An arm64
+    Windows host cannot run an x86_64 binary, and an arm64 Linux host would need
+    Wine plus an x86_64 emulation layer such as box64, which was neither
+    attempted nor claimed.
+
+# App 3349480 is "The Lord of the Rings: Return to Moria(TM) Dedicated Server",
+# type Tool, parent 2933130, so an anonymous SteamCMD login installs it.
+# api.steamcmd.net/v1/info/3349480 read 2026-11-18: content depot 3349481 (public)
+# is 4,229,152,615 bytes; depots 1004 (windows), 1006 (linux) and 228989/228990
+# are Steamworks redistributables borrowed from apps 1007 and 228980. The app's
+# own launch entry names MoriaServer.exe at the install root, which is a stub —
+# the vendor template and every community recipe start the shipping binary under
+# Moria/Binaries/Win64 instead, and this module does the same.
+steam:
+  app_id: 3349480
+  install_dir: .
+install:
+  # The content is a Windows build, so the depots are forced on both hosts:
+  # SteamCMD would otherwise take the host's platform and install the linux
+  # Steamworks redistributables and no game content. steam.force_platform only
+  # feeds the default step, and this module has an explicit plan.
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# Wine on Linux only: the same Windows build runs natively on Windows, so the
+# panel adds no wrapper there. Wine itself is the host's package, not something
+# the panel downloads; it probes `wine --version` after an install and before
+# every start, and reports `apt install wine` when the host lacks it.
+#
+# The vendor template runs no winescript for this title: no vcrun, no
+# d3dcompiler, no X display. That is what makes it claimable on a headless panel
+# host. The one extra step AMP's Windows lane performs — copying app 1007's
+# Steamworks client into Moria/Binaries/Win64 — is Windows-only there and is not
+# part of the Linux lane this module claims.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # The shipping binary, not the root stub the app's own launch entry names. The
+  # vendor template's App.BaseDirectory is its own per-app directory
+  # (./returntomoria/3349480/) and its executable repeats the app id
+  # (3349480\Moria\...); this repo installs the app's content at the instance
+  # root, so the path below drops both.
+  executable: Moria/Binaries/Win64/MoriaServer-Win64-Shipping.exe
+  windows_executable: Moria/Binaries/Win64/MoriaServer-Win64-Shipping.exe
+  working_dir: .
+  env:
+    # Steamworks registers the server as the game, not as the dedicated-server
+    # Tool; the Tool app exists only to carry the depots.
+    SteamAppId: "2933130"
+  args:
+    # The vendor's launch line: the `Moria` URL token Unreal takes as the first
+    # non-switch argument, then -log for the console the panel captures. The
+    # port is not an argument here: the game reads [Host] ListenPort from
+    # MoriaServerConfig.ini, so the module writes the allocated port there.
+    - "Moria"
+    - "-log"
+  stop:
+    # Windows has no SIGTERM: the supervisor delivers a stop to a console
+    # process as CTRL_BREAK to its process group. On Linux the signal reaches
+    # the `wine` process, and the panel then runs `wineserver -k` for the
+    # instance prefix, because Wine's server daemonises outside the process
+    # group and would otherwise leave the game holding its port. The server
+    # writes its world as it runs, so a stop is not a save and the timeout only
+    # bounds how long the process is given before it is killed.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number. The game's traffic is UDP and the server's HTTP listener shares
+  # the same port over TCP; the schema has one protocol per port entry, so the
+  # UDP game socket is declared and a host that wants the HTTP listener adds the
+  # TCP rule. The number is written into [Host] ListenPort, which is where the
+  # game reads it.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+
+# Readiness is the game's own hosting line, the one AMP's template uses as its
+# ready regex: the server prints it once the world is loaded and it can hand out
+# an invite code, which is when a player can join.
+health:
+  type: none
+  log_pattern: 'Started hosting the game\. Invite code:'
+  # A first start creates the world before it hosts it.
+  ready_timeout: 20m
+
+console:
+  # No console transport. The vendor template reads the server's log file
+  # (AdminMethod=TailLogFile), and this panel's console speaks stdin or RCON; a
+  # stdin pipe the server does not read would show an operator a prompt that
+  # does nothing. The log line above is what readiness uses.
+  mode: none
+
+backup:
+  # The world saves and the settings they ran under. Moria keeps its saves under
+  # the instance root beside MoriaServerConfig.ini; logs are what a restore does
+  # not need.
+  include:
+    - Moria/Saved
+    - MoriaServerConfig.ini
+  exclude:
+    - Moria/Saved/Logs
+    - Moria/Saved/Crashes
+
+# No mods block: Steam's metadata for app 3349480 lists no Workshop depot, the
+# server ships no mod loader and its settings file has no ordered mod list.
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: World
+  - name: Difficulty
+  - name: Performance
+
+variables:
+  # Everything below is a key of MoriaServerConfig.ini at the instance root,
+  # under the section named on each binding. The vendor's file downloads this
+  # default, and the panel only ever writes the keys it declares here, so a hand
+  # edit and a key this module does not expose survive a save.
+
+  - key: listen_port
+    label: Listen port
+    description: >-
+      The port the server binds, written to [Host] ListenPort. The number is the
+      panel's allocation for the declared `game` port, not an operator value.
+    type: int
+    port: game
+    group: Server
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: Host
+      key: ListenPort
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The local address the server binds, written to [Host] ListenAddress. Empty
+      is every interface, which is what a host with one address wants; a machine
+      with several can name the one its port forwarding points at.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 45
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: Host
+      key: ListenAddress
+  - key: advertise_address
+    label: Advertised address
+    description: >-
+      How the server tells Steam where it is, written to [Host] AdvertiseAddress.
+      auto lets the server pick the address it sees; local is for a server only
+      reached on its own network.
+    type: select
+    default: auto
+    options: ["auto", "local"]
+    group: Server
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: Host
+      key: AdvertiseAddress
+  - key: server_fps
+    label: Server tick rate
+    description: >-
+      The simulation rate the server runs at, written to [Performance] ServerFPS.
+      The game's own value is 60.
+    type: int
+    default: 60
+    group: Performance
+    validation:
+      min: 10
+      max: 120
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: Performance
+      key: ServerFPS
+  - key: loaded_area_limit
+    label: Loaded area limit
+    description: >-
+      How much of the world the server keeps loaded around the players, written
+      to [Performance] LoadedAreaLimit. The game's own value is 12; a higher
+      number uses more memory.
+    type: int
+    default: 12
+    group: Performance
+    validation:
+      min: 1
+      max: 64
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: Performance
+      key: LoadedAreaLimit
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: World name
+    description: >-
+      The world the server loads, or creates when it does not exist, written to
+      [World] Name. It is also the name the server advertises, so it is what
+      players see in the browser. The publisher warns that apostrophes in the
+      name can stop the world loading.
+    type: string
+    required: true
+    default: "Return to Moria Server"
+    group: World
+    validation:
+      min_length: 1
+      max_length: 100
+      pattern: '^[^\x00\r\n'']+$'
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: World
+      key: Name
+  - key: world_filename
+    label: World filename
+    description: >-
+      An optional file name for the world, written to
+      [World] OptionalWorldFilename. Empty uses the world name; a value
+      separates two worlds that share a name.
+    type: string
+    default: ""
+    group: World
+    validation:
+      max_length: 100
+      pattern: '^[^\x00\r\n'']*$'
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: World
+      key: OptionalWorldFilename
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must type to join, written to [Main]
+      OptionalPassword. Empty leaves the server open. It is in the game's own
+      settings file, so it is visible to anyone who can read the instance
+      directory; the panel redacts it from previews and logs.
+    type: password
+    group: Access
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: Main
+      key: OptionalPassword
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: world_type
+    label: New world type
+    description: >-
+      Whether a world this server creates is the campaign or a sandbox, written
+      to [World.Create] Type. It only applies the first time the world is made.
+    type: select
+    default: campaign
+    options: ["campaign", "sandbox"]
+    group: World
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: World.Create
+      key: Type
+  - key: world_seed
+    label: World seed
+    description: >-
+      The seed a new world is generated from, written to [World.Create] Seed.
+      random lets the game choose; a fixed value reproduces a world for a group
+      that wants the same layout. It only applies when the world is created.
+    type: string
+    default: "random"
+    group: World
+    validation:
+      max_length: 40
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: World.Create
+      key: Seed
+  - key: optional_dlc
+    label: New-world DLC
+    description: >-
+      Which optional content a new world includes, written to
+      [World.Create] OptionalDLC.Array. DurinsFolk is the game's own default;
+      empty creates a world without it.
+    type: string
+    default: "DurinsFolk"
+    group: World
+    validation:
+      max_length: 100
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: World.Create
+      key: OptionalDLC.Array
+
+  # ---------------------------------------------------------------------------
+  # Difficulty
+  # ---------------------------------------------------------------------------
+  - key: difficulty
+    label: Difficulty preset
+    description: >-
+      The difficulty of a new world, written to [World.Create]
+      Difficulty.Preset. The four presets set every custom value below; custom
+      uses the values as given.
+    type: select
+    default: normal
+    options: ["story", "solo", "normal", "hard", "custom"]
+    group: Difficulty
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: World.Create
+      key: Difficulty.Preset
+  - key: custom_combat_difficulty
+    label: Combat difficulty
+    description: >-
+      The combat scaling applied when the difficulty preset is custom, written
+      to [World.Create] Difficulty.Custom.CombatDifficulty.
+    type: select
+    default: default
+    options: ["verylow", "low", "default", "high", "veryhigh"]
+    group: Difficulty
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: World.Create
+      key: Difficulty.Custom.CombatDifficulty
+  - key: custom_enemy_aggression
+    label: Enemy aggression
+    description: >-
+      How readily enemies attack, applied when the preset is custom, written to
+      [World.Create] Difficulty.Custom.EnemyAggression.
+    type: select
+    default: high
+    options: ["verylow", "low", "default", "high", "veryhigh"]
+    group: Difficulty
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: World.Create
+      key: Difficulty.Custom.EnemyAggression
+  - key: custom_survival_difficulty
+    label: Survival difficulty
+    description: >-
+      How harsh hunger, cold and darkness are, applied when the preset is
+      custom, written to [World.Create] Difficulty.Custom.SurvivalDifficulty.
+    type: select
+    default: default
+    options: ["verylow", "low", "default", "high", "veryhigh"]
+    group: Difficulty
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: World.Create
+      key: Difficulty.Custom.SurvivalDifficulty
+  - key: custom_mining_drops
+    label: Mining drops
+    description: >-
+      How much ore a node yields, applied when the preset is custom, written to
+      [World.Create] Difficulty.Custom.MiningDrops.
+    type: select
+    default: default
+    options: ["verylow", "low", "default", "high", "veryhigh"]
+    group: Difficulty
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: World.Create
+      key: Difficulty.Custom.MiningDrops
+  - key: custom_world_drops
+    label: World drops
+    description: >-
+      How much loot the world's containers hold, applied when the preset is
+      custom, written to [World.Create] Difficulty.Custom.WorldDrops.
+    type: select
+    default: default
+    options: ["verylow", "low", "default", "high", "veryhigh"]
+    group: Difficulty
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: World.Create
+      key: Difficulty.Custom.WorldDrops
+  - key: custom_horde_frequency
+    label: Horde frequency
+    description: >-
+      How often hordes attack, applied when the preset is custom, written to
+      [World.Create] Difficulty.Custom.HordeFrequency.
+    type: select
+    default: default
+    options: ["verylow", "low", "default", "high", "veryhigh"]
+    group: Difficulty
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: World.Create
+      key: Difficulty.Custom.HordeFrequency
+  - key: custom_siege_frequency
+    label: Siege frequency
+    description: >-
+      How often sieges happen, applied when the preset is custom, written to
+      [World.Create] Difficulty.Custom.SiegeFrequency.
+    type: select
+    default: default
+    options: ["verylow", "low", "default", "high", "veryhigh"]
+    group: Difficulty
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: World.Create
+      key: Difficulty.Custom.SiegeFrequency
+  - key: custom_patrol_frequency
+    label: Patrol frequency
+    description: >-
+      How often enemy patrols appear, applied when the preset is custom, written
+      to [World.Create] Difficulty.Custom.PatrolFrequency.
+    type: select
+    default: default
+    options: ["verylow", "low", "default", "high", "veryhigh"]
+    group: Difficulty
+    file:
+      path: MoriaServerConfig.ini
+      format: ini
+      section: World.Create
+      key: Difficulty.Custom.PatrolFrequency

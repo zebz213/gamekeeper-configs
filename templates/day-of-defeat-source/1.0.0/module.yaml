@@ -1,0 +1,934 @@
+schema: 1
+id: day-of-defeat-source
+name: "Day of Defeat: Source"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/300/Day_of_Defeat_Source/
+description: >-
+  Day of Defeat: Source dedicated server, the Source engine's srcds, installed
+  from the free Steam Tool app 232290. SteamCMD writes the engine (srcds_linux
+  and srcds.exe), the shared Source content in hl2/ and platform/ and the game
+  in dod/ into the install root, and the server is started with -game dod so it
+  reads dod/cfg/server.cfg and dod/maps from there. The Linux engine is a
+  32-bit x86 program: an amd64 host runs it through the i386 loader, and it
+  loads its own libraries from the install root and bin/, so the module exports
+  both as LD_LIBRARY_PATH. The server takes a UDP game port that also answers
+  Steam queries, the same number over TCP for RCON, a UDP client port and a UDP
+  SourceTV port, all four bound at start. Operator settings live in
+  dod/cfg/server.cfg, the console script the game executes itself at every map
+  load; the depot ships no such file, so the panel writes it from the
+  declarations and changes only the commands it declares, leaving a hand edit,
+  a comment and any command it does not declare exactly as they were written.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Valve publishes no arm64 build. Depot 232296 is a 32-bit x86 ELF engine and
+    depot 232295 the Windows x86 one, and no card has attempted the x86-64
+    server under an emulator: the engine is a per-tick physics server whose
+    behaviour under emulation is not claimed here.
+
+# App 232290 is the "Day of Defeat: Source Dedicated Server" Tool, free to
+# download anonymously. api.steamcmd.net/v1/info/232290 read 2026-11-18
+# (change 38937356, build 25338204): depot 232290 is the shared content
+# (1,772,248,504 bytes), depot 232296 the Linux binaries (109,731,758) and
+# depot 232295 the Windows ones (240,339,701). A Linux install is
+# 1,881,980,262 bytes and a Windows one 2,012,588,205. Measured on CT201 on
+# 2026-11-18: SteamCMD wrote SizeOnDisk 1881980262 into appmanifest_232290.acf,
+# exactly the sum of the two depots a Linux host stages, and the tree measured
+# 1.8 GiB. Only one platform's binaries are staged per host; dod/ holds the
+# game itself and hl2/ and platform/ the shared Source content.
+steam:
+  app_id: 232290
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 232290 }
+update:
+  - { type: steamcmd, app_id: 232290, validate: true }
+
+runtime:
+  # srcds_linux, not the depot's srcds_run wrapper. srcds_run is a shell script
+  # whose own header says "Performs auto-restarting of the server on crash" and
+  # whose -norestart flag turns that off — a panel that already restarts a dead
+  # process would end up with two restart loops racing for the same port. The
+  # wrapper's other job, exporting the library path, is one environment
+  # variable below. Measured on CT201 2026-11-18: srcds_linux started from the
+  # install root, loaded dod_kalt and registered with Steam. srcds.exe is the
+  # Windows build of the same engine and finds its DLLs beside itself.
+  executable: srcds_linux
+  windows_executable: srcds.exe
+  # Both platforms resolve -game dod, dod/cfg/*.cfg and the maps against the
+  # directory the process starts in, which is where SteamCMD wrote the install.
+  working_dir: .
+  env:
+    # The engine opens libtier0_srv.so and the rest from the install root and
+    # bin/, and a Linux loader does not search either. The paths are absolute so
+    # the value does not depend on the working directory.
+    LD_LIBRARY_PATH: "{{ .install_dir }}:{{ .install_dir }}/bin"
+  args:
+    # Keep the engine's console open. The panel's console is this process's
+    # standard input: the engine runs what it reads there as console commands
+    # and prints the answers to standard output (measured — `status`, `hostname`
+    # and every cvar read answered, and a write took effect).
+    - "-console"
+    # The game folder. It names the directory the engine loads and whose cfg/
+    # the game executes, so it cannot live inside that directory's config.
+    - "-game"
+    - "dod"
+    # The UDP port the game protocol and Steam's A2S queries arrive on. Also the
+    # port the engine opens for Source RCON over TCP, so one allocation carries
+    # both (see the ports block).
+    - "-port"
+    - "{{ .game_port }}"
+    # The server's own client port. Measured on CT201 2026-11-18: this build
+    # ignores the -clientport spelling (the cvar stayed at its 27005 default and
+    # no socket was held) and takes the console command, so the value is passed
+    # with a + prefix. +clientport 27216 bound UDP 27216 and the cvar read back
+    # 27216.
+    - "+clientport"
+    - "{{ .client_port }}"
+    # The SourceTV port. The engine binds it at start whether or not a
+    # broadcast is enabled, so it is allocated and passed like the others.
+    - "+tv_port"
+    - "{{ .source_tv_port }}"
+    # Slots. This is the engine's startup parameter, measured: -maxplayers 18
+    # produced "maxplayers set to 18" and status reported "(18 max)".
+    - "-maxplayers"
+    - "{{ .max_players }}"
+    # The map to load first. Without one the server starts with nothing loaded
+    # and accepts no connection, so it is required and it is last.
+    - "+map"
+    - "{{ .start_map }}"
+  stop:
+    # The engine handles neither signal: SIGTERM ended it in 102 ms (measured
+    # twice on CT201 2026-11-18), and SIGINT ends this engine too. Nothing in
+    # this game is saved on the way out — bans are written by the commands that
+    # add them — so the terminate signal is the whole story, and the timeout is
+    # only there for a process that has stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, two protocols. The game protocol and Steam's A2S queries arrive
+  # on UDP; the Source RCON listener is TCP on the same number and is opened at
+  # start whether or not rcon_password is set (measured). Moving it moves both.
+  - { key: game, label: Game and Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON on the game port, protocol: tcp, default: 27015 }
+  # The server's own client port, bound by the engine at start.
+  - { key: client, label: Client port, protocol: udp, default: 27005 }
+  # SourceTV's port, UDP, bound at start even while the broadcast is off.
+  - { key: source_tv, label: SourceTV, protocol: udp, default: 27020 }
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Allied class limits
+  - name: Axis class limits
+  - name: Network
+  - name: Logging
+  - name: SourceTV
+  - name: Launch
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group and the next is a console command in
+  # dod/cfg/server.cfg. The game executes that file itself on every map load —
+  # measured: with the file present the engine's "not present; not executing."
+  # line disappeared, `status` and the A2S reply showed the file's hostname, and
+  # mp_timelimit read back the file's 30. So a save takes effect at the next
+  # map, not only at the next restart.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in Day of Defeat: Source's server browser and in
+      Steam's server list. Written to dod/cfg/server.cfg as hostname, which the
+      game executes at every map load.
+    type: string
+    required: true
+    default: "Day of Defeat: Source Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: dod/cfg/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect. An empty value leaves the server
+      open. Written to dod/cfg/server.cfg as sv_password, which the engine keeps
+      in clear text; the panel masks the field. It is not the RCON password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an external RCON client sends to the server's TCP port. The
+      panel's own console does not use it, because that is the engine's standard
+      input; this is for an operator's RCON tool. An empty value turns remote
+      console access off. Written to dod/cfg/server.cfg as rcon_password; the
+      panel masks the field.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: dod/cfg/server.cfg, format: source, key: rcon_password }
+
+  - key: lan_only
+    label: LAN server
+    description: >-
+      Runs the server as a LAN server: no heartbeat to Steam, no Steam
+      authentication and clients from outside the local network cannot connect.
+      Written to dod/cfg/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: contact
+    label: Contact address
+    description: >-
+      An email address or URL the game shows to players who ask the server for
+      its contact details. Empty is the game's own value. Written to
+      dod/cfg/server.cfg as sv_contact.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 255
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_contact }
+
+  - key: steam_group
+    label: Steam group ID
+    description: >-
+      Numeric Steam group the server belongs to, which the game offers to
+      players who join and lists on the server's Steam page. Empty is the game's
+      own value. Written to dod/cfg/server.cfg as sv_steamgroup.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[0-9]*$'
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_steamgroup }
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  #
+  # Day of Defeat: Source is an objective game: a team wins a map by capturing
+  # the control points, and the map ends on points or on time. It therefore has
+  # no mp_roundtime, mp_maxrounds, mp_freezetime, mp_buytime, mp_c4timer,
+  # mp_startmoney, mp_autoteambalance or mp_tkpunish — none of them exists in
+  # this build's cvar table — and mp_winlimit counts score rather than rounds.
+  # ---------------------------------------------------------------------------
+  - key: time_limit
+    label: Time limit per map
+    description: >-
+      Minutes a map is played before the server moves to the next map in its
+      rotation; 0, the game's own value, leaves the map to its objective. The
+      rotation is dod/cfg/mapcycle.txt, falling back to the shipped
+      dod/cfg/mapcycle_default.txt. Written to dod/cfg/server.cfg as
+      mp_timelimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+      max: 1440
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_timelimit }
+
+  - key: win_limit
+    label: Score limit
+    description: >-
+      Score one team may reach before the server changes maps; 0, the game's own
+      value, turns the check off. In this game the score is the control points a
+      team has captured and held, not rounds won. Written to dod/cfg/server.cfg
+      as mp_winlimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+      max: 9999
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_winlimit }
+
+  - key: frag_limit
+    label: Kill limit
+    description: >-
+      Kills at which the map ends; 0, the game's own value, turns the check off.
+      Written to dod/cfg/server.cfg as mp_fraglimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+      max: 9999
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_fraglimit }
+
+  - key: tickpoint_interval
+    label: Point scoring interval
+    description: >-
+      Seconds between the objective point awards a team collects for holding a
+      captured point; the game's own value is 30. Written to
+      dod/cfg/server.cfg as mp_tickpointinterval.
+    type: int
+    default: 30
+    unit: seconds
+    group: Gameplay
+    validation:
+      min: 1
+      max: 300
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_tickpointinterval }
+
+  - key: warmup_time
+    label: Warmup length
+    description: >-
+      Seconds the server stays in its warmup period before the first round
+      starts; 0, the game's own value, starts play at once. Written to
+      dod/cfg/server.cfg as mp_warmup_time.
+    type: int
+    default: 0
+    unit: seconds
+    group: Gameplay
+    validation:
+      min: 0
+      max: 3600
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_warmup_time }
+
+  - key: waiting_for_players
+    label: Wait for players
+    description: >-
+      Seconds the server holds the map in its waiting-for-players state, which
+      is what keeps a timer from running while the first players join; 0, the
+      game's own value, does not wait. Written to dod/cfg/server.cfg as
+      mp_waitingforplayers_time.
+    type: int
+    default: 0
+    unit: seconds
+    group: Gameplay
+    validation:
+      min: 0
+      max: 600
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_waitingforplayers_time }
+
+  - key: empty_map_timeout
+    label: Leave an empty map after
+    description: >-
+      Seconds the server may sit on a map with nobody connected before it
+      cycles to the next one; 0, the game's own value, never cycles on its own.
+      Written to dod/cfg/server.cfg as mp_mapcycle_empty_timeout_seconds.
+    type: int
+    default: 0
+    unit: seconds
+    group: Gameplay
+    validation:
+      min: 0
+      max: 3600
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_mapcycle_empty_timeout_seconds }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether players can damage their own team. Off is the game's own value.
+      Written to dod/cfg/server.cfg as mp_friendlyfire.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: auto_kick
+    label: Kick idle and team-killing players
+    description: >-
+      Lets the game kick a player who idles or who team-kills. Off is the game's
+      own value in this build, unlike Counter-Strike: Source's on. Written to
+      dod/cfg/server.cfg as mp_autokick.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_autokick }
+
+  - key: team_difference
+    label: Team size difference
+    description: >-
+      How many players one team may have more than the other; 0 turns the check
+      off. The game's own value is 2. Written to dod/cfg/server.cfg as
+      mp_limitteams.
+    type: int
+    default: 2
+    group: Gameplay
+    validation:
+      min: 0
+      max: 32
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_limitteams }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Whether the server accepts spectators at all rather than only players on a
+      team; on is the game's own value. Written to dod/cfg/server.cfg as
+      mp_allowspectators.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_allowspectators }
+
+  - key: allow_random_class
+    label: Allow a random class
+    description: >-
+      Lets a player pick the random-class option at the class menu; on is the
+      game's own value. Written to dod/cfg/server.cfg as mp_allowrandomclass.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_allowrandomclass }
+
+  - key: force_respawn
+    label: Force respawn
+    description: >-
+      Makes a dead player enter the respawn queue instead of staying down; on is
+      the game's own value. Written to dod/cfg/server.cfg as mp_forcerespawn.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_forcerespawn }
+
+  - key: fade_to_black
+    label: Fade to black when dead
+    description: >-
+      Replaces the death camera with a black screen. Off is the game's own
+      value. Written to dod/cfg/server.cfg as mp_fadetoblack.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_fadetoblack }
+
+  - key: chat_time
+    label: End-of-game chat time
+    description: >-
+      Seconds players may still chat after the game is over before the next map
+      starts; the game's own value is 10. Written to dod/cfg/server.cfg as
+      mp_chattime.
+    type: int
+    default: 10
+    unit: seconds
+    group: Gameplay
+    validation:
+      min: 0
+      max: 120
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_chattime }
+
+  - key: bandage_heal_amount
+    label: Bandage healing
+    description: >-
+      Health a successful bandage gives back; the game's own value is 40. This
+      is the game's own first-aid mechanic, not a Counter-Strike setting.
+      Written to dod/cfg/server.cfg as mp_bandage_heal_amount.
+    type: int
+    default: 40
+    group: Gameplay
+    validation:
+      min: 0
+      max: 100
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_bandage_heal_amount }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice and text from every player to every player instead of their
+      team only. Off is the game's own value. Written to dod/cfg/server.cfg as
+      sv_alltalk.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_alltalk }
+
+  - key: voice_enable
+    label: Voice chat
+    description: >-
+      Whether the server carries voice at all; on is the game's own value.
+      Written to dod/cfg/server.cfg as sv_voiceenable.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_voiceenable }
+
+  - key: cheats
+    label: Allow cheats
+    description: >-
+      Enables the game's cheat commands for everyone. Leave it off on a public
+      server: it also keeps the server out of secure mode. Written to
+      dod/cfg/server.cfg as sv_cheats.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_cheats }
+
+  # ---------------------------------------------------------------------------
+  # Class limits
+  #
+  # The game's own per-class caps. Each cvar is -1 (the game's value, no cap) or
+  # the number of players who may take that class, and the game reads them at
+  # spawn. The class names are the game's own: both armies field Assault,
+  # Machinegunner, Rifleman, Rocket, Sniper and Support.
+  # ---------------------------------------------------------------------------
+  - key: limit_allies_assault
+    label: Allied Assault
+    description: >-
+      How many Allied players may take the Assault class; -1, the game's own
+      value, leaves it open. Written to dod/cfg/server.cfg as
+      mp_limit_allies_assault.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_limit_allies_assault }
+
+  - key: limit_allies_mg
+    label: Allied Machinegunner
+    description: >-
+      How many Allied players may take the Machinegunner class; -1, the game's
+      own value, leaves it open. Written to dod/cfg/server.cfg as
+      mp_limit_allies_mg.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_limit_allies_mg }
+
+  - key: limit_allies_rifleman
+    label: Allied Rifleman
+    description: >-
+      How many Allied players may take the Rifleman class; -1, the game's own
+      value, leaves it open. Written to dod/cfg/server.cfg as
+      mp_limit_allies_rifleman.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_limit_allies_rifleman }
+
+  - key: limit_allies_rocket
+    label: Allied Rocket
+    description: >-
+      How many Allied players may take the Rocket class; -1, the game's own
+      value, leaves it open. Written to dod/cfg/server.cfg as
+      mp_limit_allies_rocket.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_limit_allies_rocket }
+
+  - key: limit_allies_sniper
+    label: Allied Sniper
+    description: >-
+      How many Allied players may take the Sniper class; -1, the game's own
+      value, leaves it open. Written to dod/cfg/server.cfg as
+      mp_limit_allies_sniper.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_limit_allies_sniper }
+
+  - key: limit_allies_support
+    label: Allied Support
+    description: >-
+      How many Allied players may take the Support class; -1, the game's own
+      value, leaves it open. Written to dod/cfg/server.cfg as
+      mp_limit_allies_support.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_limit_allies_support }
+
+  - key: limit_axis_assault
+    label: Axis Assault
+    description: >-
+      How many Axis players may take the Assault class; -1, the game's own
+      value, leaves it open. Written to dod/cfg/server.cfg as
+      mp_limit_axis_assault.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_limit_axis_assault }
+
+  - key: limit_axis_mg
+    label: Axis Machinegunner
+    description: >-
+      How many Axis players may take the Machinegunner class; -1, the game's own
+      value, leaves it open. Written to dod/cfg/server.cfg as
+      mp_limit_axis_mg.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_limit_axis_mg }
+
+  - key: limit_axis_rifleman
+    label: Axis Rifleman
+    description: >-
+      How many Axis players may take the Rifleman class; -1, the game's own
+      value, leaves it open. Written to dod/cfg/server.cfg as
+      mp_limit_axis_rifleman.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_limit_axis_rifleman }
+
+  - key: limit_axis_rocket
+    label: Axis Rocket
+    description: >-
+      How many Axis players may take the Rocket class; -1, the game's own value,
+      leaves it open. Written to dod/cfg/server.cfg as mp_limit_axis_rocket.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_limit_axis_rocket }
+
+  - key: limit_axis_sniper
+    label: Axis Sniper
+    description: >-
+      How many Axis players may take the Sniper class; -1, the game's own value,
+      leaves it open. Written to dod/cfg/server.cfg as mp_limit_axis_sniper.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_limit_axis_sniper }
+
+  - key: limit_axis_support
+    label: Axis Support
+    description: >-
+      How many Axis players may take the Support class; -1, the game's own
+      value, leaves it open. Written to dod/cfg/server.cfg as
+      mp_limit_axis_support.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_limit_axis_support }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: min_rate
+    label: Minimum rate
+    description: >-
+      Smallest bandwidth in bytes per second a client may ask for; 0 means no
+      floor. The game's own value is 3500, which is the value the engine ships
+      with and is deliberately not 0. Written to dod/cfg/server.cfg as
+      sv_minrate.
+    type: int
+    default: 3500
+    group: Network
+    validation:
+      min: 0
+      max: 1000000
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_rate
+    label: Maximum rate
+    description: >-
+      Largest bandwidth in bytes per second a client may ask for; 0, the game's
+      own value, applies no ceiling. Written to dod/cfg/server.cfg as
+      sv_maxrate.
+    type: int
+    default: 0
+    group: Network
+    validation:
+      min: 0
+      max: 1000000
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_maxrate }
+
+  - key: min_update_rate
+    label: Minimum update rate
+    description: >-
+      Fewest state updates per second the server sends a client; the game's own
+      value is 10. Written to dod/cfg/server.cfg as sv_minupdaterate.
+    type: int
+    default: 10
+    group: Network
+    validation:
+      min: 1
+      max: 200
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_minupdaterate }
+
+  - key: max_update_rate
+    label: Maximum update rate
+    description: >-
+      Most state updates per second the server sends a client; the game's own
+      value is 66, which matches the 66.7 tick rate this engine pins itself to.
+      Written to dod/cfg/server.cfg as sv_maxupdaterate.
+    type: int
+    default: 66
+    group: Network
+    validation:
+      min: 1
+      max: 200
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_maxupdaterate }
+
+  - key: client_timeout
+    label: Client timeout
+    description: >-
+      Seconds a client may be silent before the server drops the connection; the
+      game's own value is 65. Written to dod/cfg/server.cfg as sv_timeout.
+    type: int
+    default: 65
+    unit: seconds
+    group: Network
+    validation:
+      min: 5
+      max: 600
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_timeout }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Lets clients fetch custom maps, sounds and models from the server itself
+      when they join without them; on is the game's own value. Written to
+      dod/cfg/server.cfg as sv_allowdownload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: allow_upload
+    label: Allow custom file uploads
+    description: >-
+      Lets clients send their own files (sprays and the like) to the server; on
+      is the game's own value. Written to dod/cfg/server.cfg as sv_allowupload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_allowupload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address clients download custom content from instead of the game
+      server, the usual FastDL web host. Empty, the game's own value, serves the
+      dod/ folder from the server itself. Written to dod/cfg/server.cfg as
+      sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 400
+      pattern: '^(|https?://[^\s"]+)$'
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_downloadurl }
+
+  # ---------------------------------------------------------------------------
+  # Logging
+  # ---------------------------------------------------------------------------
+  - key: log_to_file
+    label: Write the game log to a file
+    description: >-
+      Writes the game's log into dod/logs/ as well as to the console; on is the
+      game's own value. Written to dod/cfg/server.cfg as sv_logfile.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_logfile }
+
+  - key: echo_log
+    label: Echo the log to the console
+    description: >-
+      Copies the log lines to the server's console as well as the file; on is
+      the game's own value. Written to dod/cfg/server.cfg as sv_logecho.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_logecho }
+
+  - key: log_bans
+    label: Log bans
+    description: >-
+      Records each ban in the server's log. Off is the game's own value. Written
+      to dod/cfg/server.cfg as sv_logbans.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_logbans }
+
+  - key: single_log_file
+    label: One log file for the whole run
+    description: >-
+      Appends every map to one growing file instead of starting a new log at
+      each map. Off is the game's own value. Written to dod/cfg/server.cfg as
+      sv_log_onefile.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: dod/cfg/server.cfg, format: source, key: sv_log_onefile }
+
+  - key: log_detail
+    label: Log player attacks
+    description: >-
+      How much of a player's attacks the log records: 0 off (the game's own
+      value), 1 attacks on enemies, 2 attacks on team mates, 3 both. Written to
+      dod/cfg/server.cfg as mp_logdetail.
+    type: select
+    default: "0"
+    options: ["0", "1", "2", "3"]
+    group: Logging
+    file: { path: dod/cfg/server.cfg, format: source, key: mp_logdetail }
+
+  # ---------------------------------------------------------------------------
+  # SourceTV
+  # ---------------------------------------------------------------------------
+  - key: source_tv_enable
+    label: SourceTV broadcast
+    description: >-
+      Starts the server's spectator broadcast on the SourceTV port. Off is the
+      game's own value; the port itself is held either way. Written to
+      dod/cfg/server.cfg as tv_enable.
+    type: bool
+    default: false
+    group: SourceTV
+    file: { path: dod/cfg/server.cfg, format: source, key: tv_enable }
+
+  - key: source_tv_delay
+    label: SourceTV delay
+    description: >-
+      Seconds the broadcast runs behind the live game, which is what stops a
+      spectator relaying positions to players; the game's own value is 30.
+      Written to dod/cfg/server.cfg as tv_delay.
+    type: int
+    default: 30
+    unit: seconds
+    group: SourceTV
+    validation:
+      min: 0
+      max: 300
+    file: { path: dod/cfg/server.cfg, format: source, key: tv_delay }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as -maxplayers. The engine reads it once
+      at start and offers no way to raise it at runtime. Sixty-four is the
+      Source engine's own ceiling; the game's own maps are built for 32.
+    type: int
+    default: 16
+    group: Launch
+    validation:
+      min: 1
+      max: 64
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map; the rotation in
+      dod/cfg/mapcycle.txt takes over from there. The depot installs nine maps:
+      dod_anzio, dod_argentan, dod_avalanche, dod_colmar, dod_donner, dod_flash,
+      dod_jagd, dod_kalt and dod_palermo, and the shipped rotation starts with
+      dod_argentan. A custom map is named the same way, by its file name without
+      the extension, once its .bsp is in dod/maps.
+    type: string
+    required: true
+    default: dod_argentan
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+# dod/cfg/server.cfg is the game's own console script and the depot ships none:
+# a fresh install has config_default.cfg, game.cfg, start.cfg, modsettings.cfg,
+# the *_default.txt motd and map cycle, the pure-server and trusted-key lists
+# and 360controller.cfg, and the first map printed "'server.cfg' not present;
+# not executing." So the panel writes the file from the declarations above and
+# edits one command's value in place after that. A command this module does not
+# declare, a comment and the file's own order therefore survive a save by
+# construction. Measured on CT201 2026-11-18: with the file present the "not
+# present" line disappeared, `status` and the A2S reply showed the file's
+# hostname, mp_timelimit read back the file's 30, and a value changed at runtime
+# took effect. The engine reads the file once per map, so a save needs a map
+# change or a restart.
+
+# Readiness is the console line the engine prints once it has registered with
+# Steam. The engine block-buffers its console when stdout is a pipe and never
+# flushes it: measured on CT201 on 2026-11-18, the module's own argv with its
+# output redirected to a file wrote 2,751 bytes in 30 s and never emitted the
+# line, and "+log on" wrote 7,038 bytes and still stopped short of it. A
+# stdin-console module's standard streams are now attached to a pseudo-terminal
+# (card t_6997912d), which makes the engine line-buffered. Measured through
+# instances.Service.Start on CT201 on 2026-11-18: reported ready in 5.0 s, the
+# engine having printed this line 4.5 s after launch, against a 3m timeout.
+#
+# The A2S probe cannot stand in for it: instances.Service dials loopback, and
+# this engine answers queries only on its own interface (127.0.0.1 times out,
+# 192.168.1.251:27015 replies). A TCP probe on the RCON port is blind for the
+# same reason: that listener binds 192.168.1.251, not 0.0.0.0.
+#
+# On Windows the runtime keeps pipes — a ConPTY needs a CreateProcess attribute
+# list this process controller does not build — so this gate waits out
+# ready_timeout there.
+health:
+  type: none
+  log_pattern: '^Connection to Steam servers successful\.$'
+  # The gate polls the console; the 10s default would report a server ready up
+  # to 10 s after it registered. The engine prints the line about four seconds
+  # after launch, so a one-second poll reports it within a second of arriving.
+  interval: 1s
+  ready_timeout: 3m
+
+console:
+  # The engine reads console commands from standard input and answers on
+  # standard output — but only when that standard input is a terminal. Driven
+  # through a pty on CT201 2026-11-18: status, hostname, maxplayers and every
+  # cvar read answered, and `mp_timelimit 45` took effect. Driven through a
+  # pipe, which is what a native process used to get from this runtime, hostname,
+  # map and writeip changed nothing at all. The runtime now attaches the standard
+  # streams of a stdin-console module to a pseudo-terminal (card t_6997912d), so
+  # the panel's console reaches this engine the way a person's terminal does.
+  # On Windows the pipes remain, and this engine ignores commands written to
+  # them; the console there is output only.
+  mode: stdin
+
+backup:
+  # The install is re-downloadable, so the engine and the shipped content trees
+  # are not in this set: hl2/, platform/ and dod/'s shipped maps, models and
+  # sounds all come back with app_update 232290. What an operator cannot get
+  # back is the configuration and rotation in dod/cfg, the ban lists the game
+  # appends to, and any custom map or addon dropped into the tree.
+  include:
+    - dod/cfg
+    - dod/maps
+    - dod/addons
+    - dod/materials
+    - dod/models
+    - dod/sound
+
+mods:
+  # This game has no Workshop and no ordered mod list the panel can own.
+  # Day of Defeat: Source's server-side mods are SourceMod and MetaMod:Source,
+  # installed by hand under dod/addons/sourcemod; SourceMod's own plugin list is
+  # addons/sourcemod/configs/plugins.cfg, one plugin name per line inside a
+  # "Plugins" block, and its gamedata is a set of directories. That is not a key
+  # or an ordered list this schema binds, so the module declares the manual
+  # source only and the Mods view shows what is installed without an order. See
+  # docs/games/day-of-defeat-source.md.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a plugin archive

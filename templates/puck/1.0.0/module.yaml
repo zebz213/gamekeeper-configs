@@ -1,0 +1,210 @@
+schema: 1
+id: puck
+name: Puck
+version: 1.0.0
+homepage: https://store.steampowered.com/app/2994020/Puck/
+description: >-
+  Puck dedicated server, the free Steam Tool app 3481440 for game app 2994020.
+  The depot carries a native Linux build beside the Windows one, and the server
+  starts with no arguments at all: every setting is a member of
+  server_config.json in the app's own directory, so the panel renders the whole
+  document. One number carries both game and ping traffic, so the host needs the
+  UDP and TCP sides open on the same port.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam app 3481440 lists Linux depot 3481441 and Windows depot 3481442, both
+    x86-64, and no arm64 depot. No arm64 host is claimed.
+
+# Read from api.steamcmd.net/v1/info/3481440 on 2026-11-18: type Tool ("Puck
+# Dedicated Server"), freetodownload 1, public build 24731491 and a pre-release
+# branch. Depot 3481441 is the Linux build (215,545,436 bytes) and 3481442 the
+# Windows one (198,009,881); the app borrows no library depot, so a Linux
+# install measures 215,545,436 bytes, the figure the catalogue row carries. The
+# server authenticates as game app 2994020.
+steam:
+  app_id: 3481440
+  install_dir: 3481440
+
+install:
+  - { type: steamcmd, app_id: 3481440 }
+update:
+  - { type: steamcmd, app_id: 3481440, validate: true }
+
+runtime:
+  # The native server binary, relative to the instance root.
+  executable: 3481440/Puck
+  windows_executable: 3481440/Puck.exe
+  working_dir: 3481440
+  env:
+    # The build's own libraries sit beside the binary, which a plain invocation
+    # does not search.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/3481440:{{ .install_dir }}/3481440/linux64"
+    # The server registers with Steam as the game, not as the dedicated-server
+    # Tool, and the vendor template sets exactly this.
+    SteamAppId: "2994020"
+  # The server takes no command-line arguments: the vendor template passes none
+  # either. Everything it reads comes from server_config.json.
+  args: []
+  stop:
+    # The server has no console shutdown command; the signal is the stop.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number carries the game and its ping traffic. A port declaration holds
+  # one protocol, so the UDP side is declared and the TCP side is left to the
+  # host rule: open both for this number. Neither is passed on the launch line —
+  # the file carries the allocation.
+  - { key: game, label: Game and ping traffic, protocol: udp, default: 30609 }
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Rules
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every variable here reaches the game through the rendered server_config.json.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server browser shows, written to server_config.json as name.
+    type: string
+    required: true
+    default: "Puck Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n\\]+$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, written to server_config.json as maxPlayers.
+    type: int
+    default: 12
+    group: Server
+    validation: { min: 1, max: 64 }
+
+  - key: tick_rate
+    label: Tick rate (Hz)
+    description: >-
+      Physics simulation and sync rate, written to server_config.json as
+      tickRate. The vendor's own default is 200.
+    type: int
+    default: 200
+    group: Server
+    validation: { min: 30, max: 400 }
+
+  - key: game_mode
+    label: Game mode
+    description: >-
+      Game mode the server opens with, written to server_config.json as
+      gameMode. The build ships "public"; a custom mode names one the server has
+      installed.
+    type: string
+    default: "public"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9 _.-]+$'
+
+  - key: level
+    label: Level
+    description: >-
+      Map loaded on start, written to server_config.json as level.
+    type: string
+    default: "default"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9 _./-]+$'
+
+  - key: public_server
+    label: List in the server browser
+    description: >-
+      Whether the server appears in the public list, written to
+      server_config.json as isPublic.
+    type: bool
+    default: true
+    group: Server
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must present, written to server_config.json as password.
+      An empty value writes null, which is what the shipped file holds and what
+      the server reads as "no password".
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n\\]*$'
+
+  - key: use_whitelist
+    label: Use whitelist
+    description: >-
+      Restrict joins to the accounts listed in whitelisted_steam_ids.json,
+      written to server_config.json as useWhitelist. The list itself is a file
+      the panel leaves to the file manager.
+    type: bool
+    default: false
+    group: Access
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: use_voip
+    label: Voice chat
+    description: >-
+      Enable in-game voice, written to server_config.json as useVoip.
+    type: bool
+    default: false
+    group: Rules
+
+# The whole configuration document: the vendor's own server_config.json is one
+# flat object, and the port is the panel's allocation.
+config:
+  - path: 3481440/server_config.json
+    mode: "0644"
+    template: |
+      {
+        "port": {{ .game_port }},
+        "name": "{{ .server_name }}",
+        "maxPlayers": {{ .max_players }},
+        "password": {{ if .join_password }}"{{ .join_password }}"{{ else }}null{{ end }},
+        "tickRate": {{ .tick_rate }},
+        "isPublic": {{ .public_server }},
+        "useVoip": {{ .use_voip }},
+        "useWhitelist": {{ .use_whitelist }},
+        "mods": [],
+        "gameMode": "{{ .game_mode }}",
+        "level": "{{ .level }}"
+      }
+
+health:
+  # The build prints no documented readiness line and answers no query protocol,
+  # so the panel reports the process up rather than claiming a gate it cannot
+  # prove.
+  type: none
+
+console:
+  # No console command surface is documented for this build.
+  mode: none
+
+backup:
+  # The build comes back with app_update 3481440. What an operator cannot get
+  # back is the configuration the panel writes beside it.
+  include:
+    - 3481440/server_config.json

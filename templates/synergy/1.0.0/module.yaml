@@ -1,0 +1,393 @@
+schema: 1
+id: synergy
+name: Synergy
+version: 1.0.0
+homepage: https://store.steampowered.com/app/17520/Synergy/
+description: >-
+  Synergy dedicated server, the Source engine's srcds installed from the mod's
+  own free Steam app 17520. SteamCMD writes the engine (srcds_linux and
+  srcds.exe), the shared Source content in hl2/ and platform/ and the synergy
+  mod into one directory, and the server is started with -game synergy so it
+  reads synergy/cfg/server.cfg and synergy/maps. The Linux engine is a 32-bit
+  x86 program: an amd64 host runs it through the i386 loader and needs the
+  i386 libatomic1 the vendor template names as its one host prerequisite. The
+  server takes a UDP game port that also answers Steam queries, the same number
+  over TCP for the RCON listener -usercon opens, a UDP client port and a UDP
+  SourceTV port. Operator settings live in synergy/cfg/server.cfg, the console
+  script the game executes at every map load; the module writes it from the
+  declarations and changes only the commands it declares, leaving a hand edit,
+  a comment and any command it does not declare exactly as they were written.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The depots are 32-bit x86 builds and the vendor template marks the title
+    NotSupported on arm64. An arm64 host would need an x86 emulation layer this
+    module does not declare, and no arm64 host was tried.
+
+# Read from api.steamcmd.net/v1/info/17520 on 2026-11-18: type game, the store
+# entry is free to play, public build 17830056 (there is also a development
+# branch and a frozen 56.16 "2015 version"). Depots:
+#   17522  shared content (oslist unset)   736,208,294
+#   17523  linux                           110,489,458
+#   17521  windows                         148,348,448
+#   17524  macos                           104,199,370
+# The app borrows no Steam library depot, so a Linux install measures 17522 +
+# 17523 = 846,697,752 bytes (the catalogue figure) and a Windows install
+# 884,556,742. The vendor template also fetches the paid Half-Life 2 content
+# (app 220) into a second tree and the SteamCMD components app 1007; neither is
+# part of this plan — the schema has one install target per module, and the
+# mod's own maps ship in depot 17522. See the page for what that costs.
+steam:
+  app_id: 17520
+  install_dir: .
+install:
+  - { type: steamcmd, app_id: 17520 }
+update:
+  - { type: steamcmd, app_id: 17520, validate: true }
+
+runtime:
+  # srcds_linux, not the depot's srcds_run wrapper: srcds_run re-execs the engine
+  # after a crash, and a panel that already restarts a dead process would end up
+  # with two restart loops racing for the same port.
+  executable: srcds_linux
+  windows_executable: srcds.exe
+  # -game synergy, synergy/cfg/server.cfg and synergy/maps all resolve against
+  # the directory the engine starts in, which is where SteamCMD wrote the
+  # install.
+  working_dir: .
+  env:
+    # The engine opens libtier0_srv.so, libsteam_api.so and the rest from the
+    # install root and bin/, which a Linux loader does not search on its own.
+    LD_LIBRARY_PATH: "{{ .install_dir }}:{{ .install_dir }}/bin"
+    # The mod authenticates as its own app; there is no separate game app.
+    SteamAppId: "17520"
+  args:
+    # The mod folder, never a setting: -game names the directory the engine
+    # loads and runs from.
+    - "-game"
+    - "synergy"
+    # The panel's console is this process's standard input.
+    - "-console"
+    # Opens the Source RCON listener on the game port for an operator's client.
+    - "-usercon"
+    # No breakpad crash handler; the panel collects the exit status and console.
+    - "-nobreakpad"
+    # The game port: game protocol and Steam queries on UDP, RCON on TCP.
+    - "-port"
+    - "{{ .game_port }}"
+    # Bind every interface; the host's firewall decides who may reach it.
+    - "-ip"
+    - "0.0.0.0"
+    # The player cap, read once at start.
+    - "-maxplayers"
+    - "{{ .max_players }}"
+    # Server simulation rate. The vendor template's value is 64 and the game's
+    # own is 66; the engine clamps to its own ceiling.
+    - "-tickrate"
+    - "{{ .tickrate }}"
+    # SourceTV's socket, held whether or not the broadcast is switched on.
+    - "+tv_port"
+    - "{{ .source_tv_port }}"
+    # The client port a listening server would use; on a dedicated server it is
+    # still reserved, so it is declared and passed together with the game port.
+    - "+clientport"
+    - "{{ .client_port }}"
+    - "+sv_logfile"
+    - "1"
+    # server.cfg is the script the game executes at start and at every map load.
+    - "+exec"
+    - "server.cfg"
+    # The map to load first. Without one the server starts with nothing loaded
+    # and accepts no connection, so it is required.
+    - "+map"
+    - "{{ .start_map }}"
+    - "+log"
+    - "on"
+  stop:
+    # The engine has no handler for either signal and saves nothing on the way
+    # out; the timeout only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, two protocols: game traffic and Steam's A2S queries arrive on
+  # UDP, and the Source RCON listener opened by -usercon is TCP on the same one.
+  - { key: game, label: Game and Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON on the game port, protocol: tcp, default: 27015 }
+  - { key: client, label: Client port, protocol: udp, default: 27005 }
+  - { key: source_tv, label: SourceTV, protocol: udp, default: 27020 }
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Launch
+
+variables:
+  # Every key in Server, Gameplay and Network is one command in
+  # synergy/cfg/server.cfg, the console script the game executes at start and at
+  # every map load. The panel edits one command's value in place on a save; a
+  # command this module does not declare, a comment and the file's own order
+  # survive.
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the in-game browser and in Steam's server list.
+      Written to synergy/cfg/server.cfg as hostname.
+    type: string
+    required: true
+    default: Synergy Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: synergy/cfg/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect; empty leaves the server open.
+      Written to synergy/cfg/server.cfg as sv_password, which the engine keeps in
+      clear text and the panel masks. It is not the RCON password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: synergy/cfg/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an external RCON client sends to the server's TCP port. Written to
+      synergy/cfg/server.cfg rather than passed on the command line, so the
+      process table does not show it. An empty value turns remote console access
+      off. The panel's own console does not use it — that is the engine's
+      standard input.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: synergy/cfg/server.cfg, format: source, key: rcon_password }
+
+  - key: tags
+    label: Server tags
+    description: >-
+      Comma-separated tags Steam's server browser filters on, such as
+      "coop,adventure". Empty advertises none. Written to
+      synergy/cfg/server.cfg as sv_tags.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: synergy/cfg/server.cfg, format: source, key: sv_tags }
+
+  - key: lan_only
+    label: LAN server
+    description: >-
+      Runs the server as a LAN server: no heartbeat to Steam and no Steam
+      authentication. Written to synergy/cfg/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: synergy/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server advertises in Steam's queries; -1 claims nothing,
+      0 is US East, 1 US West, 2 South America, 3 Europe, 4 Asia, 5 Australia
+      and 6 the Middle East. -1 is the game's own value. Written to
+      synergy/cfg/server.cfg as sv_region.
+    type: int
+    default: -1
+    group: Server
+    validation: { min: -1, max: 6 }
+    file: { path: synergy/cfg/server.cfg, format: source, key: sv_region }
+
+  - key: time_limit
+    label: Time limit per map
+    description: >-
+      Minutes a map is played before the server changes to the next one; 0, the
+      game's own value, leaves it to the players. Written to
+      synergy/cfg/server.cfg as mp_timelimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 1440 }
+    file: { path: synergy/cfg/server.cfg, format: source, key: mp_timelimit }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether players can damage their own team. Off is the game's own value.
+      Written to synergy/cfg/server.cfg as mp_friendlyfire.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: synergy/cfg/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice and text from every player to every player instead of to team
+      members only. Off is the game's own value. Written to
+      synergy/cfg/server.cfg as sv_alltalk.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: synergy/cfg/server.cfg, format: source, key: sv_alltalk }
+
+  - key: cheats
+    label: Allow cheats
+    description: >-
+      Enables the engine's cheat commands for everyone. Leave it off on a public
+      server: it also keeps the server out of secure mode. Written to
+      synergy/cfg/server.cfg as sv_cheats.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: synergy/cfg/server.cfg, format: source, key: sv_cheats }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Whether the server accepts spectators; on is the game's own value.
+      Written to synergy/cfg/server.cfg as mp_allowspectators.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: synergy/cfg/server.cfg, format: source, key: mp_allowspectators }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Lets clients fetch custom maps and content from the server itself; on is
+      the game's own value. Written to synergy/cfg/server.cfg as
+      sv_allowdownload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: synergy/cfg/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address clients download custom content from instead of the game
+      server, the usual FastDL web host. Empty, the game's own value, serves the
+      tree from the server itself. Written to synergy/cfg/server.cfg as
+      sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 400
+      pattern: '^(|https?://[^\s"]+)$'
+    file: { path: synergy/cfg/server.cfg, format: source, key: sv_downloadurl }
+
+  - key: min_rate
+    label: Minimum rate
+    description: >-
+      Smallest bandwidth in bytes per second a client may ask for; the game's own
+      value is 3500. Written to synergy/cfg/server.cfg as sv_minrate.
+    type: int
+    default: 3500
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: synergy/cfg/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_rate
+    label: Maximum rate
+    description: >-
+      Largest bandwidth in bytes per second a client may ask for; 0 applies no
+      ceiling, which is the game's own value. Written to synergy/cfg/server.cfg
+      as sv_maxrate.
+    type: int
+    default: 0
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: synergy/cfg/server.cfg, format: source, key: sv_maxrate }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as -maxplayers. The engine reads it once at
+      start and the Source protocol carries at most 32 during the campaign; the
+      vendor template's default is 12.
+    type: int
+    default: 12
+    group: Launch
+    validation: { min: 1, max: 32 }
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map. syn_antlions_way is one of the
+      campaign maps the mod ships in its own content; the Half-Life 2 campaign
+      maps (d1_trainstation_01 and the rest) need the Half-Life 2 content, which
+      this module does not install. A custom map is named the same way, by its
+      file name without the extension, once its .bsp is in synergy/maps.
+    type: string
+    required: true
+    default: syn_antlions_way
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+  - key: tickrate
+    label: Tick rate
+    description: >-
+      Frames per second the engine simulates, passed as -tickrate. The vendor
+      template's value is 64 and the game's own is 66.
+    type: int
+    default: 64
+    group: Launch
+    validation: { min: 1, max: 128 }
+
+health:
+  # Readiness is the console line the engine prints once it has registered with
+  # Steam; the sockets are bound before it, so the line is the gate. The vendor
+  # template waits for RCON instead, which needs an operator's rcon password and
+  # a challenge round trip the panel does not make.
+  type: none
+  log_pattern: '^Connection to Steam servers successful\.$'
+  interval: 1s
+  ready_timeout: 3m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # The engine reads console commands from standard input and answers on
+  # standard output; the runtime attaches the standard streams of a stdin-console
+  # module to a pseudo-terminal.
+  mode: stdin
+
+backup:
+  # The engine and the shipped content come back with app_update 17520, so they
+  # are not in this set. What an operator cannot get back is the configuration,
+  # the ban lists the game appends to, and installed addons and custom maps.
+  include:
+    - synergy/cfg
+    - synergy/maps
+    - synergy/addons
+    - synergy/downloadlists
+
+mods:
+  # Synergy has no Steam Workshop of its own. Metamod and SourceMod are installed
+  # by hand under synergy/addons and keep their own lists — SourceMod's
+  # addons/sourcemod/configs/plugins.ini is one plugin name per line with no key
+  # — neither of which is a key/value list this schema binds. The module
+  # declares the manual source only and the Mods view shows what is installed
+  # without an order.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a plugin archive

@@ -1,0 +1,433 @@
+schema: 1
+id: dota-2
+name: "Dota 2"
+version: 1.0.0
+homepage: https://www.dota2.com/home
+description: >-
+  Dota 2 dedicated server, installed from the game's own Steam application 570.
+  Valve ships the server inside the game: the same app id that installs the
+  client installs game/dota and the per-platform binaries, and SteamCMD writes
+  both into the instance root. There is no separate server application and no
+  anonymous download — app 570 needs a Steam account that has added the free
+  game, so a configured Steam credential file is the first step. On Linux the
+  server is game/bin/linuxsteamrt64/dota2 started from game/, the working
+  directory Valve's own dota.sh uses; that script refuses to run outside Valve's
+  sniper container, so the module runs the binary directly with the library path
+  the script would have set. The Windows server is game/bin/win64/dota2.exe, and
+  that host needs Steam's client libraries beside it. A Dota 2 server is
+  lobby-driven: it authenticates to Steam, prints "SV: Connection to Steam
+  servers successful." and waits to be claimed by a lobby, or for a client to
+  connect directly because the launch line passes -allow_no_lobby_connect.
+  Operator settings live in game/dota/cfg/server.cfg, a console script the depot
+  does not ship and the engine executes at start and on every map load; the panel
+  writes it from the declarations and edits only the commands it declares. One
+  number carries the game and Steam's queries on UDP and the Source RCON listener
+  on TCP once -usercon is passed; DotaTV has its own UDP port. The public branch
+  is 83.6 GB uncompressed, which no host in the estate can take under the 1.5x
+  rule; the verification tier is blocked-size and docs/games/dota-2.md records
+  the arithmetic.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Valve publishes no arm64 build. The Linux depot 373306 is an x86-64 ELF
+    tree under game/bin/linuxsteamrt64, the Windows depot names
+    game/bin/win64/dota2.exe, and no card has attempted the x86-64 server under
+    an emulator: this is a per-tick networked game server and its behaviour
+    under emulation is not claimed here.
+
+# App 570 is "Dota 2". The app's own installation config names "dota 2 beta" as
+# its default folder, but a SteamCMD force_install_dir puts game/ and the
+# per-platform bin/ tree in the directory it is given, so install_dir is the
+# instance root. api.steamcmd.net/v1/info/570 read 2026-11-18 (change
+# 41075472, public build 26718111): the public branch stages depot 381455
+# (62,887,854,441 bytes), 373301 (5,060,623,535), 373309 and 381451-381454
+# and the rest of the non-optional set, so a Linux install is 83,622,204,529
+# bytes and a Windows one 83,662,796,126. Of that, 797,728,138 (koreana),
+# 4,810,450,184 (schinese) and 580,546,525 (russian) are the non-English
+# language depots, which a Steam client fetches one of rather than all; the
+# remaining Linux tree is 77,433,479,682 bytes. Either figure is beyond every
+# test host under the 1.5x rule.
+#
+# The download is not anonymous. App 570 is a free game rather than a free
+# Tool: Valve's own Dota 2 dedicated-server guide says "For SteamCMD, you will
+# have to login to an existing Steam account since it is not available when
+# logging in anonymously", and the community template marks the same thing with
+# SteamUpdateAnonymousLogin=False and a forced login prompt. The panel supplies
+# the account through its Steam credential file; a SteamCMD anonymous login
+# answers "No subscription" for this app.
+steam:
+  app_id: 570
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 570 }
+update:
+  # A validating update re-reads the whole install. It is slow at 80 GB and is
+  # the only way SteamCMD repairs a depot left half-written by an interrupted
+  # download. Every other Steam title in this tree updates the same way.
+  - { type: steamcmd, app_id: 570, validate: true }
+
+runtime:
+  # The Linux binary inside the depot, not Valve's game/dota.sh. That script
+  # checks /etc/os-release and exits 1 with "FATAL: It appears dota.sh was not
+  # launched within the Steam for Linux sniper runtime environment" on any host
+  # that is not Valve's sniper container. Its remaining work is exporting the
+  # library path and changing into game/, which the env block and working_dir
+  # below do without the container. The Windows executable is the same build's
+  # win64 binary.
+  executable: game/bin/linuxsteamrt64/dota2
+  windows_executable: game/bin/win64/dota2.exe
+  # Valve's launcher changes into game/ before running bin/linuxsteamrt64/dota2,
+  # and the engine resolves game/dota and its cfg/ from there. Starting in the
+  # same directory means a hand-run and a panel run see the same relative paths.
+  working_dir: game
+  env:
+    # The path dota.sh prepends: the directory holding the server and the
+    # libraries it loads. The value is absolute so it does not depend on the
+    # working directory.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/game/bin/linuxsteamrt64"
+    # The app id the engine reads when the install is not launched by Steam;
+    # the community template sets the same variable.
+    SteamAppId: "570"
+  args:
+    # Without this the binary starts the client and tries to open a game
+    # window; the server has no such mode.
+    - "-dedicated"
+    # Open the remote console listener. RCON is TCP on the game port and the
+    # panel's console speaks it; without -usercon nothing listens to
+    # authenticate against.
+    - "-usercon"
+    # The number the game and Steam's A2S queries arrive on over UDP, and the
+    # RCON listener's number over TCP. One allocation carries both, which is
+    # why two ports share the default below.
+    - "-port"
+    - "{{ .game_port }}"
+    # Slots the server admits. Ten is a standard match; the game's lobbies
+    # allow up to 24 in a custom game, which is the ceiling here.
+    - "-maxplayers"
+    - "{{ .max_players }}"
+    # A server the game coordinator did not allocate is claimed by a lobby
+    # (matched through sv_search_key) or by a client's direct connect. Without
+    # this flag the server rejects the direct connection as unreserved; with
+    # it, a client that knows the address can join, which is the whole point
+    # of running one outside Valve's fleet.
+    - "-allow_no_lobby_connect"
+    # DotaTV's port. The relay only listens while tv_enable is on, but the
+    # number is passed every start so the panel's allocation is the number the
+    # engine uses when an operator turns the broadcast on.
+    - "+tv_port"
+    - "{{ .tv_port }}"
+    # Run the settings file once before the first map. The engine executes
+    # server.cfg itself at start and again on every map load; passing it here
+    # as well is what makes the file the operator sees the file the server has
+    # read, not one it reads later.
+    - "+exec"
+    - "server.cfg"
+    # The map the server loads first. dota is the standard map, and the name is
+    # the .vmap/.bsp file name without its extension. A lobby that claims the
+    # server replaces it with the map the match runs on.
+    - "+map"
+    - "{{ .start_map }}"
+  stop:
+    # Nothing in a match is persisted on the server, so the terminate signal is
+    # the whole story: a demo being recorded is closed and the process exits.
+    # The timeout is only there for a process that has stopped answering. A
+    # first real start has to prove the signal reaches this binary — see
+    # docs/games/dota-2.md.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, two protocols. -port sets the number; the game and Steam's A2S
+  # queries arrive on UDP, and -usercon opens the Source RCON listener on TCP
+  # under the same number.
+  - { key: game, label: Game and Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON on the game port, protocol: tcp, default: 27015 }
+  # DotaTV's relay port. It is passed as +tv_port at every start and is held
+  # only while tv_enable is on, which is the game's own behaviour for a
+  # broadcast that is not running.
+  - { key: tv, label: DotaTV, protocol: udp, default: 27020 }
+
+variable_groups:
+  - name: Server
+  - name: DotaTV
+  - name: Logging
+  - name: Launch
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group and the next two is a console command in
+  # game/dota/cfg/server.cfg, the console script the engine executes at start
+  # and on every map load. The depot ships no such file — game/dota/cfg holds
+  # lan_server.cfg, the per-platform configdefaults, dota_minimap.cfg and
+  # perftest.cfg — so the panel creates it from these declarations and, once it
+  # exists, edits one command's value in place. A command this module does not
+  # declare, a comment and the file's own order survive a save by construction.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name this server reports as its hostname: what a `status` command and a
+      DotaTV broadcast show. Dota 2 has no public server browser, so this is not
+      a listing title. Written to server.cfg as hostname.
+    type: string
+    required: true
+    default: "Dota 2 dedicated server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: game/dota/cfg/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a client must send when it connects directly to this server. An
+      empty value leaves the server open. It is written to server.cfg in clear
+      text and is not a secret the way the console password is. It does not
+      replace a lobby's own password, which is set on the lobby.
+    type: string
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: game/dota/cfg/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the panel's console and any external RCON client send to the
+      server's TCP game port. With -usercon the listener is open at start and
+      refuses every command until this is set, so the field is required. The
+      game stores it in clear text in server.cfg; the panel treats it as a
+      secret and redacts it.
+    type: password
+    required: true
+    group: Server
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: game/dota/cfg/server.cfg, format: source, key: rcon_password }
+
+  - key: lan_only
+    label: LAN server
+    description: >-
+      Runs the server as a LAN server: no heartbeat and no Steam
+      authentication, so a server that cannot reach Steam still serves a local
+      lobby. Off is the game's own value and the setting a server people reach
+      over the internet wants. Written to server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: game/dota/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent this server reports to Steam: 0 US East, 1 US West, 2 South
+      America, 3 Europe, 4 Asia, 5 Australia, 6 Middle East, 7 Africa and 255
+      worldwide. Valve's command reference gives -1 as the cvar's own default,
+      which claims nothing and is where this module starts; community lists
+      quote 255 instead, which is the same statement said differently.
+      Written to server.cfg as sv_region.
+    type: int
+    default: -1
+    group: Server
+    validation:
+      min: -1
+      max: 255
+    file: { path: game/dota/cfg/server.cfg, format: source, key: sv_region }
+
+  - key: search_key
+    label: Lobby search key
+    description: >-
+      String a lobby searches for when it wants one particular private server
+      instead of one from Valve's fleet: a server only matches a lobby whose
+      search key is the same string. Empty leaves this server out of every
+      keyed search, which is right for a server people reach by address.
+      Written to server.cfg as sv_search_key.
+    type: string
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]*$'
+    file: { path: game/dota/cfg/server.cfg, format: source, key: sv_search_key }
+
+  # ---------------------------------------------------------------------------
+  # DotaTV
+  #
+  # The spectator relay. The three keys are the game's own DotaTV convars; the
+  # port they use is the declared tv port, passed as +tv_port every start.
+  # ---------------------------------------------------------------------------
+  - key: tv_enable
+    label: DotaTV broadcast
+    description: >-
+      Starts the spectator relay, which is what lets spectators watch a match
+      on this server through DotaTV. Off is the game's own value; the port is
+      passed either way but is only held while the relay is on. A lobby's own
+      broadcast setting can still turn it off for a match. Written to
+      server.cfg as tv_enable.
+    type: bool
+    default: false
+    group: DotaTV
+    file: { path: game/dota/cfg/server.cfg, format: source, key: tv_enable }
+
+  - key: tv_delay
+    label: DotaTV delay
+    description: >-
+      Seconds the broadcast runs behind the live game, which is what stops a
+      spectator relaying positions to players. The game's own value is 120,
+      higher than other Source games' 30 because DotaTV is a tournament
+      broadcast. Written to server.cfg as tv_delay.
+    type: int
+    default: 120
+    unit: seconds
+    group: DotaTV
+    validation:
+      min: 0
+      max: 600
+    file: { path: game/dota/cfg/server.cfg, format: source, key: tv_delay }
+
+  - key: tv_password
+    label: DotaTV password
+    description: >-
+      Password a spectator must send to watch this server's DotaTV relay. Empty
+      leaves the broadcast open to anyone who can reach the port. It is a
+      separate password from the console's. Written to server.cfg as
+      tv_password; the panel masks the field.
+    type: password
+    group: DotaTV
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: game/dota/cfg/server.cfg, format: source, key: tv_password }
+
+  # ---------------------------------------------------------------------------
+  # Logging
+  # ---------------------------------------------------------------------------
+  - key: log_file
+    label: Write the server log
+    description: >-
+      Writes the server's own log into game/dota/logs/ as well as to the
+      console. Off is the game's own value and on is where this module starts:
+      a server's own log is what an admin tool or a tournament operator reads,
+      and the panel's console capture is a separate copy. Written to server.cfg
+      as sv_logfile.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: game/dota/cfg/server.cfg, format: source, key: sv_logfile }
+
+  - key: log_echo
+    label: Echo log lines to the console
+    description: >-
+      Repeats log lines on the server's console as well as in its log file; on
+      is the game's own value. Written to server.cfg as sv_logecho.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: game/dota/cfg/server.cfg, format: source, key: sv_logecho }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as -maxplayers. A standard match is ten
+      players; a custom game's lobby allows up to 24, which is the ceiling here.
+      A lobby can still start a match with fewer.
+    type: int
+    default: 10
+    group: Launch
+    flag: "-maxplayers"
+    validation:
+      min: 1
+      max: 24
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map and given last so the settings
+      file is already in force when it loads. dota is the standard map; the
+      value is the map file's name without its extension. A lobby that claims
+      the server loads the map its match runs on instead, and a custom game's
+      map comes from its addon.
+    type: string
+    required: true
+    default: dota
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+# server.cfg is the game's own console script and the depot ships none: a fresh
+# install's game/dota/cfg holds lan_server.cfg, the configdefaults and the
+# per-platform .vcfg files, and nothing named server.cfg. The panel therefore
+# writes the file from the declarations above and, once it exists, edits one
+# command's value in place. That is also why every settings key is a binding and
+# not a rendered template: a whole-file render would drop an operator's own
+# commands, and a hand edit made in the Files tab is read back on reload.
+#
+# The engine executes server.cfg at start and on every map load — Source 2's
+# dedicated server prints "Executing dedicated server config file" — and the
+# launch line also passes +exec server.cfg so the first map is not the
+# exception. See docs/games/dota-2.md for what a real run still has to settle.
+
+# Readiness is the RCON listener answering on the allocated TCP port. Dota 2
+# answers Steam's A2S query on UDP, but a lobby-driven server has no player
+# list worth querying and its A2S reply was not captured for this card; the RCON
+# listener is the socket the panel's own console uses, so a start that cannot
+# open it is a start whose console would not work either. The probe dials
+# loopback, and the module passes no -ip, so the server binds every interface.
+health:
+  type: tcp
+  port_key: rcon
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 3m
+
+console:
+  # -usercon opens the Source RCON listener on the game port's TCP side, and
+  # that is what the panel's console speaks. Standard input is not claimed: the
+  # community template marks the process's console as readable but not
+  # writable, and no stdin run of this binary was captured.
+  mode: rcon
+  rcon:
+    port_key: rcon
+    password_variable: rcon_password
+
+backup:
+  # The install is re-downloadable and makes up nearly all of the 80 GB, so
+  # game/dota's shipped content, the pak files and the language trees are not in
+  # this set. What an operator cannot get back is the console script the panel
+  # wrote, and the addons dropped in by hand or deployed from the Workshop.
+  include:
+    - game/dota/cfg
+    - game/dota_addons
+
+mods:
+  # Dota 2's mods are custom games: addons under the AddonRoot the game's own
+  # gameinfo.gi names, game/dota_addons. There is no ordered list and no
+  # loader file — a lobby (or a +dota_launch_custom_game command) names the
+  # addon a match runs, so the Mods view shows the installed items without an
+  # order. The Workshop is where those addons are published, and a manual
+  # upload covers an addon that never was. See docs/games/dota-2.md.
+  loader: none
+  sources:
+    - provider: workshop
+      app_id: 570
+      label: Steam Workshop
+    - provider: manual
+      label: Upload an addon
+
+workshop:
+  enabled: true
+  app_id: 570
+  mod_dir: game/dota_addons

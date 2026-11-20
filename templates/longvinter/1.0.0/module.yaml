@@ -1,0 +1,351 @@
+schema: 1
+id: longvinter
+name: Longvinter
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1635450/
+description: >-
+  Longvinter dedicated server: the free Steam Tool app 1639880 for game app
+  1635450. SteamCMD writes an Unreal build into 1639880/ and the server starts
+  from there with the map token, `-stdout`, the game socket, the server-list
+  socket and the bind address on the command line. Everything an operator tunes
+  is the game's own `Saved/Config/<Platform>Server/Game.ini`, which the module
+  renders into both platform trees from one set of values: the game reads the
+  tree that matches the host it runs on, and one file binding names one path.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Tool 1639880 lists a Windows depot (1639881) and a Linux one (1639882), both
+    x86-64 Unreal builds, plus the borrowed Steam library depots 1004 and 1006.
+    It lists no arm64 depot, and no card has tried this Unreal build under an
+    emulator, so this module claims no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/1639880 on 2026-11-18: type Tool
+# ("Longvinter Dedicated Server"), public build 26756310. Depot 1639882 is the
+# Linux build (1,785,584,535 bytes) and 1006 the borrowed Steam library depot of
+# app 1007 (111,284,048, oslist linux), so a Linux install measures 1,896,868,583
+# bytes — the figure the catalogue row carries. Depot 1639881 is the Windows
+# build (1,905,302,555) with 1004 (67,863,136), 1,973,165,691 in all. The game
+# itself is app 1635450: the server authenticates as it, and this module writes
+# that id into SteamAppId.
+steam:
+  app_id: 1639880
+  install_dir: "1639880"
+
+install:
+  - { type: steamcmd, app_id: 1639880 }
+update:
+  - { type: steamcmd, app_id: 1639880, validate: true }
+
+runtime:
+  executable: 1639880/Longvinter/Binaries/Linux/LongvinterServer-Linux-Shipping
+  windows_executable: 1639880/Longvinter/Binaries/Win64/LongvinterServer-Win64-Shipping.exe
+  # The build resolves Longvinter/Saved beside its own directory.
+  working_dir: "1639880"
+  env:
+    # The Unreal build loads its bundled .so files from linux64/ under the
+    # install root; the community template names the directory and a Linux loader
+    # does not search it on its own. Windows ignores the variable and finds its
+    # libraries through PATH.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/1639880/linux64"
+    # The server authenticates as the game, not as the Tool it was installed
+    # from.
+    SteamAppId: "1635450"
+  args:
+    # The map token the publisher's own launch options and both community
+    # launchers carry. Longvinter is one world, so the engine opens it from this
+    # token rather than from a chosen map name.
+    - Longvinter
+    - "-stdout"
+    # The socket players join on. The game's configuration page calls the flag
+    # -GamePort; the publisher's own container and the two community launchers
+    # pass -Port to the same binary, which is the shape proven in use.
+    - "-Port={{ .game_port }}"
+    # The server-list socket. The publisher's container passes it and forwards
+    # 27016 on both protocols; no A2S responder has been observed on it, so the
+    # panel opens and allocates it but probes nothing there.
+    - "-QueryPort={{ .query_port }}"
+    - "-MultiHome=0.0.0.0"
+  windows_args:
+    - Longvinter
+    - "-stdout"
+    - "-FullStdOutLogOutput"
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    - "-MultiHome=0.0.0.0"
+  stop:
+    # Unreal installs a SIGTERM handler, but whether Longvinter's own shutdown
+    # saves the island is unproven. The publisher's own systemd unit sends
+    # SIGCONT on stop and lets systemd's timeout kill the process, so its
+    # packaging relies on no graceful path either; the game saves on its own
+    # interval. A stop therefore loses at most that interval, and the timeout
+    # only bounds a process that stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # Two sockets, both of them on the launch line. The game socket is what
+  # players join; the server-list socket is the one the game's FAQ tells an
+  # operator to forward on UDP and TCP, and the publisher's own container
+  # forwards it on both. No A2S answer has been observed there, so the panel
+  # allocates and opens it and probes nothing.
+  - { key: game, label: "Game traffic (UDP)", protocol: udp, default: 7777 }
+  - { key: query, label: "Server list query (UDP and TCP)", protocol: udp, default: 27016 }
+
+config:
+  # The game reads the tree that matches its host and rewrites this document as
+  # it runs, so the panel writes the operator's values into both platform paths
+  # from one declaration set. From the second start the game's own copy is the
+  # source of truth: its FAQ warns that a running server saves over the file on
+  # its own interval, so an edit made outside a restart is lost.
+  - path: 1639880/Longvinter/Saved/Config/LinuxServer/Game.ini
+    mode: "0644"
+    template: &longvinterini |
+      [/Game/Blueprints/Server/GI_AdvancedSessions.GI_AdvancedSessions_C]
+      ServerName={{ .server_name }}
+      Tag={{ .server_tag }}
+      Password={{ .join_password }}
+      MaxPlayers={{ .max_players }}
+      ServerMOTD={{ .motd }}
+      CommunityWebsite={{ .community_website }}
+      CoopPlay={{ .coop_play }}
+      CoopSpawn={{ .coop_spawn }}
+      ChestRespawnTime={{ .chest_respawn_time }}
+      DisableWanderingTraders={{ .disable_wandering_traders }}
+      CheckVPN={{ .check_vpn }}
+
+      [/Game/Blueprints/Server/GM_Longvinter.GM_Longvinter_C]
+      RestartTime24h={{ .restart_time }}
+      AdminSteamID={{ .admin_ids }}
+      SaveBackups={{ .save_backups }}
+      PVP={{ .pvp }}
+      TentDecay={{ .tent_decay }}
+      MaxTents={{ .max_tents }}
+  - path: 1639880/Longvinter/Saved/Config/WindowsServer/Game.ini
+    mode: "0644"
+    template: *longvinterini
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Access
+    risky: true
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server lists under. The build writes it into
+      `GI_AdvancedSessions.ServerName`; the game's own copy of the file replaces
+      this value from the second start.
+    type: string
+    required: true
+    default: Gamekeeper Longvinter Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: server_tag
+    label: Server tag
+    description: >-
+      One tag that makes the server easier to find in the browser. The game asks
+      for a single tag and discourages the word OFFICIAL; `none` is the value
+      the game's own file ships.
+    type: string
+    default: none
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[A-Za-z0-9 _\-]*$'
+
+  - key: motd
+    label: Message of the day
+    description: Message shown on the signs around the island.
+    type: string
+    default: Welcome to Longvinter Island!
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: community_website
+    label: Community website
+    description: >-
+      Site shown next to the message of the day; the game opens the link when a
+      player selects it. The game's own default points at the publisher's site;
+      this module ships it empty rather than advertising on an operator's
+      island.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits at once, written as
+      `GI_AdvancedSessions.MaxPlayers`. The game's own default is 32 and its
+      documented example is 64, which is the highest figure anything documents,
+      so the field refuses more than that.
+    type: int
+    default: 32
+    group: Server
+    validation: { min: 1, max: 64 }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player needs to join. Empty leaves the server open. It is
+      written to the game's own settings document rather than passed on the
+      command line, so it does not appear in the process table; letters and
+      digits only, as the game's own hint says.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9]*$'
+
+  - key: admin_ids
+    label: Administrator EOS ids
+    description: >-
+      Space-separated EOS ids of the server's administrators, written as
+      `GM_Longvinter.AdminSteamID` despite the name. A player finds their id in
+      the game's Options → General page.
+    type: string
+    default: ""
+    group: Access
+    validation:
+      max_length: 400
+      pattern: '^[A-Za-z0-9 ]*$'
+
+  - key: pvp
+    label: Player versus player
+    description: >-
+      Let players damage and raid each other. The game's own default is on; a
+      co-op island usually turns it off.
+    type: bool
+    default: true
+    group: Gameplay
+
+  - key: coop_play
+    label: Co-op spawning
+    description: >-
+      Spawn players together at one point instead of separately; the point
+      itself is `CoopSpawn` below.
+    type: bool
+    default: false
+    group: Gameplay
+
+  - key: coop_spawn
+    label: Co-op spawn point
+    description: >-
+      Index of the spawn point players share when co-op spawning is on. The
+      game's own documentation gives no list of points, so the field accepts any
+      index and 0 is the game's default.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 64 }
+
+  - key: save_backups
+    label: Daily save backups
+    description: >-
+      Have the game copy its save once a day into two folders of its own. The
+      game's own default is off, and the panel's backup covers the same ground
+      on a schedule the operator can see.
+    type: bool
+    default: false
+    group: Gameplay
+
+  - key: tent_decay
+    label: Tent decay
+    description: >-
+      Remove abandoned tents so a long-running island does not fill with them;
+      the cap is `MaxTents` below.
+    type: bool
+    default: true
+    group: Gameplay
+
+  - key: max_tents
+    label: Maximum tents per player
+    description: >-
+      Tents one player may place while tent decay is on. The game's own default
+      is 2.
+    type: int
+    default: 2
+    group: Gameplay
+    validation: { min: 0, max: 50 }
+
+  - key: chest_respawn_time
+    label: Chest respawn period (seconds)
+    description: >-
+      Longest a loot chest waits before it refills, in seconds. The game's own
+      default is 600.
+    type: int
+    default: 600
+    group: Gameplay
+    validation: { min: 0, max: 86400 }
+
+  - key: disable_wandering_traders
+    label: Disable wandering traders
+    description: Stop the wandering trader from spawning on the island.
+    type: bool
+    default: false
+    group: Gameplay
+
+  - key: check_vpn
+    label: Check connecting players for VPNs
+    description: >-
+      Refuse players the game's VPN check flags. The game's own default is on,
+      which suits a public island.
+    type: bool
+    default: true
+    group: Gameplay
+
+  - key: restart_time
+    label: Daily restart hour
+    description: >-
+      Hour of the day, 0 to 23, at which the game runs its own daily restart.
+      The game reads an integer hour, not a clock time, so `6` is six in the
+      morning and `06:00` is refused. Empty leaves the game's restart off and
+      the panel's own schedule as the only one in force.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 2
+      pattern: '^([0-9]|1[0-9]|2[0-3])?$'
+
+health:
+  # Readiness is the engine's own level line: the world is up and the game
+  # socket is bound before it is printed.
+  type: none
+  log_pattern: 'LogWorld: Bringing up level for play took: \d+\.\d+'
+  interval: 1s
+  ready_timeout: 5m
+
+console:
+  # The Unreal server reads console commands from standard input and answers on
+  # standard output.
+  mode: stdin
+
+backup:
+  # The build comes back with app_update 1639880. What an operator cannot get
+  # back is the island itself, which the game keeps under Saved/. The publisher's
+  # own backup script archives the same tree and leaves Saved/Logs out, so the
+  # archive carries the world rather than the console history.
+  include:
+    - 1639880/Longvinter/Saved
+  exclude:
+    - 1639880/Longvinter/Saved/Logs
+
+mods:
+  # The game ships no mod loader, no Workshop and no ordered activation list;
+  # the model files a save carries are world data under Saved/, which the backup
+  # covers. Naming no store is what makes the Mods view say so rather than offer
+  # an upload that nothing would load.
+  loader: none

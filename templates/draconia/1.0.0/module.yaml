@@ -1,0 +1,342 @@
+schema: 1
+id: draconia
+name: Draconia
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1295900/
+description: >-
+  Draconia dedicated server (SteamCMD app 1956500, the Tool beside the game app
+  1295900). Draconia Dev Team ships an Unreal Engine server whose depot already
+  carries the Steam client library, so one SteamCMD step is the whole install.
+  The depot's DraconiaServer.sh is a two-line wrapper that prepends the project
+  name and runs the real binary; the module starts that binary itself, because
+  the panel signals the process it started and a wrapper would take the stop
+  instead of the world save. The map is the second positional argument and the
+  query port is the only socket the server binds in the open - the game port on
+  the command line is a Steam networking channel, not an OS socket, so it is an
+  operator field rather than an allocation the panel opens a firewall hole for.
+  Every operator setting is a key under [/Script/Draconia.DServerSettings] in
+  Draconia/Saved/Config/<platform>/ServerSettings_Dedicated_1.ini, a file the
+  server creates only when it has something to write. The module declares
+  linux-amd64 alone: the Windows server reads the same keys from a WindowsServer
+  directory, and the module has not been converted to the per-platform paths the
+  schema now offers.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 1956500's content depots are 1956501 (Linux) and 1956502 (Windows), both
+    osarch 64 x86_64; the application lists no arm64 depot and no arm64
+    architecture. Nothing was attempted under box64 on an arm64 host.
+
+# Read from api.steamcmd.net/v1/info/1956500 on 2026-11-18: type Tool, parent
+# game 1295900, oslist windows,linux, installdir "Draconia Dedicated Server".
+# Content depot 1956501 is 1,108,006,953 bytes (public download 688,092,576) and
+# the borrowed Linux Steam library depot 1006 from app 1007 is 111,284,048
+# (36,733,840), so an anonymous Linux install measures 1,219,291,001 bytes -
+# exactly the figure this catalogue row carries. Depot 1956502 is the Windows
+# server at 933,166,693 bytes beside depot 1004 at 67,863,136. 1.5x the Linux
+# size is 1.83 GB of free space for an install and its SteamCMD cache.
+steam:
+  app_id: 1956500
+  install_dir: .
+
+runtime:
+  # The depot's own launcher, DraconiaServer.sh, chmods this binary and execs it
+  # with the project name as the first argument:
+  #   "$UE_PROJECT_ROOT/Draconia/Binaries/Linux/DraconiaServer-Linux-Shipping" Draconia "$@"
+  # The module names the binary and passes the project name itself, so a stop
+  # signal reaches the process that holds the world instead of a shell.
+  executable: Draconia/Binaries/Linux/DraconiaServer-Linux-Shipping
+  # The wrapper runs from wherever the operator started it and the engine
+  # resolves Draconia/Saved from the binary's own location, so the working
+  # directory is the instance root the install wrote.
+  working_dir: .
+  args:
+    # The project name the wrapper prepends. The engine consumes it as the
+    # project token and logs the remaining command line, which is how the map
+    # below was confirmed to be the argument the game reads.
+    - Draconia
+    # The second positional argument is the map, and it is the only one the
+    # shipped server accepts: the depot carries Altuis, and an unknown name
+    # fails the load rather than falling back.
+    - "{{ .map }}"
+    - -log
+    - -stdout
+    - -FullStdOutLogOutput
+    # One argv entry each so a name with spaces travels as one token; the
+    # runtime quotes the value and the game reads everything after the '='.
+    - "-steamservername={{ .server_name }}"
+    # The query socket. Measured: this is the only port in the open - the
+    # server answers A2S_INFO on it.
+    - "-QueryPort={{ .query_port }}"
+    # The Steam networking channel the app's own launch entry names. It is not
+    # an OS socket (measured: nothing binds it), so it is a field here rather
+    # than a declared port the panel would reserve and open.
+    - "-port={{ .game_port }}"
+    # Three arguments the app's own launch entry passes and the game documents
+    # nowhere else. They are passed through unchanged: ServerID names both the
+    # world directory (DraconiaData/Server_<id>) and the settings file's
+    # _Dedicated_<id> suffix, so it stays 1 and the bindings below stay valid.
+    - -ServerType=3
+    - -ServerID=1
+    - "-Location={{ .location }}"
+  env:
+    # The depot ships steam_appid.txt beside the binary carrying the *game* app
+    # id 1295900, and the server initialises Steam as that game rather than as
+    # the Tool. Stating it here keeps the id the file names if the file is ever
+    # replaced by an update that writes something else.
+    SteamAppId: "1295900"
+    # The install root carries the Steam client library (steamclient.so, from
+    # the borrowed depot 1006) and a second copy in linux64/. The binary sits two
+    # directories down, so both are named explicitly; a path that is not there
+    # is ignored by the loader.
+    LD_LIBRARY_PATH: "{{ .install_dir }}:{{ .install_dir }}/linux64"
+  stop:
+    # Measured on the real binary: SIGTERM reaches the engine's Unix handler,
+    # which logs FUnixPlatformMisc::RequestExit(bForce=false), unloads the world
+    # save system and exits in 3-4 s with status 143. The timeout leaves room for
+    # a grown world to finish writing.
+    signal: SIGTERM
+    timeout: 60s
+  # The engine boots, loads the map and only then creates its session, which the
+  # health gate below owns.
+  ready_delay: 5s
+
+ports:
+  # The game binds one socket in the open: the Steam/Source query port, measured
+  # as UDP 27015 owned by the server process, answering A2S_INFO. The number on
+  # -port is a Steam networking channel - the process logs it as a tracked
+  # address and binds nothing - so declaring it would open a firewall hole for a
+  # port no packet arrives on. It is a variable instead.
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+
+queries:
+  - { type: a2s, port_key: query, timeout: 3s }
+
+health:
+  # The game's own line and the query socket, both measured on the real server:
+  # "Draconia Session Created" is logged about 17 s after the map finishes
+  # loading, and A2S_INFO answers with the configured name, the map, 65 slots and
+  # version 1.0.0.1.
+  type: a2s
+  port_key: query
+  interval: 10s
+  timeout: 5s
+  log_pattern: "Draconia Session Created"
+  ready_timeout: 5m
+
+backup:
+  # What a restore cannot re-download: the world the game writes itself. The
+  # directory is named after the ServerID argument, so it is Server_1 for every
+  # instance this module creates.
+  include:
+    - Draconia/Saved/DraconiaData
+    - Draconia/Saved/Config
+  # Engine logs and crash reports are re-creatable, and the crash directory
+  # collects one folder per failed start.
+  exclude:
+    - Draconia/Saved/Logs
+    - Draconia/Saved/Config/CrashReportClient
+
+variable_groups:
+  - name: Server
+  - name: Announcement
+  - name: Day and night
+  - name: Decay
+  - name: Dedicated server
+  - name: Network
+
+variables:
+  # ---- the launch line ----
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under, passed as -steamservername. It is a
+      launch argument on this game, not a file key: the server hands it to the
+      Steam session it creates and answers A2S_INFO with it.
+    type: string
+    required: true
+    default: Draconia Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 100
+      pattern: '^[^\x00\r\n]+$'
+  - key: map
+    label: Map
+    description: >-
+      The map the server loads, as the second positional argument. The shipped
+      server carries Altuis and nothing else; a name the depot does not contain
+      fails the load instead of falling back to a default.
+    type: string
+    required: true
+    default: Altuis
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_]+$'
+  - key: location
+    label: Region
+    description: >-
+      The region token the server passes to the Steam session, as -Location. The
+      app's own launch entry names NA; no list of other values is published, so
+      the field is free text and an unrecognised token is the game's to ignore
+      or reject.
+    type: string
+    default: NA
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 16
+      pattern: '^[A-Za-z0-9_-]+$'
+
+  # ---- the game port, which is not an allocated socket ----
+  - key: game_port
+    label: Steam networking port
+    description: >-
+      The port the server passes as -port, which the app's own launch entry sets
+      to 7777. Measured: the process logs it as a Steam networking channel and
+      binds no OS socket on it, so the panel does not reserve or open it. Two
+      Draconia servers on one host need different numbers here.
+    type: int
+    default: 7777
+    group: Network
+    validation:
+      min: 1024
+      max: 65535
+
+  # ---- ServerSettings_Dedicated_1.ini: the game's own section ----
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player must enter to join. Empty leaves the server open.
+      The panel owns the key: it writes the stored value on every save and
+      start, so a password typed into the file by hand is replaced by whatever
+      the panel holds.
+    type: password
+    group: Server
+    file: { path: Draconia/Saved/Config/LinuxServer/ServerSettings_Dedicated_1.ini, format: ini, section: /Script/Draconia.DServerSettings, key: ServerPassword }
+  - key: announcement
+    label: Announcement
+    description: >-
+      The message the server shows players. The key is AnnouncementString - the
+      name the shipped server build carries. The community template writes a
+      ServerAnnouncement key instead, which is the accessor's name rather than
+      the property, so a value put there is not read by this build.
+    type: string
+    default: ""
+    group: Announcement
+    file: { path: Draconia/Saved/Config/LinuxServer/ServerSettings_Dedicated_1.ini, format: ini, section: /Script/Draconia.DServerSettings, key: AnnouncementString }
+    validation:
+      pattern: '^[^\x00\r\n]*$'
+      max_length: 512
+
+  # ---- ServerSettings_Dedicated_1.ini: the world clock ----
+  - key: tod_one_day_in_sec
+    label: Seconds in an in-game day
+    description: >-
+      How many real seconds one in-game day lasts, the key TOD_OneDayInSec. The
+      server's own scale is 3600 for an hour-long day; a smaller number turns the
+      clock faster, and a value of zero is a division the game does not guard.
+    type: int
+    default: 3600
+    group: Day and night
+    file: { path: Draconia/Saved/Config/LinuxServer/ServerSettings_Dedicated_1.ini, format: ini, section: /Script/Draconia.DServerSettings, key: TOD_OneDayInSec }
+    validation:
+      min: 60
+      max: 86400
+  - key: tod_starting_time
+    label: Starting time of day
+    description: >-
+      The in-game clock the world starts at, the key TOD_StartingTime, written
+      as minutes: 1200 is 20:00. The game's own default is 1200, so a world
+      starts at dusk unless an operator says otherwise. Declared as a decimal
+      because the game writes this key as one.
+    type: string
+    default: "1200"
+    group: Day and night
+    file: { path: Draconia/Saved/Config/LinuxServer/ServerSettings_Dedicated_1.ini, format: ini, section: /Script/Draconia.DServerSettings, key: TOD_StartingTime }
+    validation:
+      max_length: 8
+      pattern: '^\d{1,4}(\.\d{1,6})?$'
+
+  # ---- ServerSettings_Dedicated_1.ini: decay ----
+  - key: default_decay_energy
+    label: Decay energy
+    description: >-
+      The energy multiplier the game applies when a construction decays, the key
+      DefaultDecayEnergy. The shipped default is 1; raising it makes abandoned
+      structures fall apart sooner, and the game exposes no other decay key in
+      this build (the rate and the damage the community template writes are not
+      properties of it).
+    type: string
+    default: "1.0"
+    group: Decay
+    file: { path: Draconia/Saved/Config/LinuxServer/ServerSettings_Dedicated_1.ini, format: ini, section: /Script/Draconia.DServerSettings, key: DefaultDecayEnergy }
+    validation:
+      max_length: 8
+      pattern: '^\d{1,3}(\.\d{1,6})?$'
+
+  # ---- ServerSettings_Dedicated_1.ini: dedicated-server pacing ----
+  - key: first_spawn_delay
+    label: First spawn delay
+    description: >-
+      Seconds the dedicated server waits before it spawns the first creatures
+      for a session, the key Dedicated_FirstSpawnDelay. The single-player key
+      beside it (SP_FirstSpawnDelay) is not exposed: this module only ever runs
+      the dedicated server.
+    type: string
+    default: "0.0"
+    group: Dedicated server
+    file: { path: Draconia/Saved/Config/LinuxServer/ServerSettings_Dedicated_1.ini, format: ini, section: /Script/Draconia.DServerSettings, key: Dedicated_FirstSpawnDelay }
+    validation:
+      max_length: 8
+      pattern: '^\d{1,4}(\.\d{1,6})?$'
+  - key: max_ai_character
+    label: Creature cap
+    description: >-
+      How many AI creatures the dedicated server keeps alive at once, the key
+      Dedicated_MaxAICharacter. The single-player cap is a separate key and is
+      not exposed, because a dedicated instance never reads it.
+    type: int
+    default: 25
+    group: Dedicated server
+    file: { path: Draconia/Saved/Config/LinuxServer/ServerSettings_Dedicated_1.ini, format: ini, section: /Script/Draconia.DServerSettings, key: Dedicated_MaxAICharacter }
+    validation:
+      min: 0
+      max: 1000
+  - key: restart_time
+    label: Restart interval
+    description: >-
+      The interval the server uses for its own restart schedule, the key
+      DedicatedRestartTime, in seconds. The server does not restart itself: the
+      panel owns the lifecycle, so this only matters to whatever the game does
+      with the value internally.
+    type: string
+    default: "0.0"
+    group: Dedicated server
+    file: { path: Draconia/Saved/Config/LinuxServer/ServerSettings_Dedicated_1.ini, format: ini, section: /Script/Draconia.DServerSettings, key: DedicatedRestartTime }
+    validation:
+      max_length: 10
+      pattern: '^\d{1,7}(\.\d{1,6})?$'
+
+install:
+  - { type: steamcmd }
+  # The game writes its settings file only when it has something to save, and
+  # the bindings above need the directory to exist before the first save.
+  - { type: mkdir, path: Draconia/Saved/Config/LinuxServer }
+update:
+  # validate re-reads the 1.1 GB the depot carries and repairs a file SteamCMD
+  # wrote badly; it cannot touch Saved/, which is outside the depot's file list.
+  - { type: steamcmd, validate: true }
+
+mods:
+  # The shipped server build carries no loader, no Workshop upload path and no
+  # activation list; the depot's content is its own paks. A mod would be a .pak
+  # an operator drops into Draconia/Content/Paks, which the engine mounts from
+  # the folder and orders by name, so there is nothing for an activation block to
+  # write and no store the panel can fetch from.
+  loader: none
+  sources:
+    - { provider: manual }

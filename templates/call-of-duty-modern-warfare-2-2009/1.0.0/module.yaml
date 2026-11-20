@@ -1,0 +1,564 @@
+schema: 1
+id: call-of-duty-modern-warfare-2-2009
+name: "Call of Duty: Modern Warfare 2 (2009)"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/10180/Call_of_Duty_Modern_Warfare_2_2009/
+description: >-
+  Call of Duty: Modern Warfare 2 (2009) dedicated server through IW4x, the
+  community client that restores dedicated-server support to a game Infinity Ward
+  shipped without it (Steam's own metadata for app 10180 carries "noservers").
+  The depot is Windows-only, so this module deploys on windows-amd64: it installs
+  the Steam content with SteamCMD, then the IW4x raw files, which carry iw4x.exe
+  and the patched zone files, and iw4x.dll beside them. The server reads one
+  console script, userraw/server.cfg, whose settings are `set <dvar> "<value>"`
+  lines; the panel edits the dvars it declares in place and leaves every other
+  line, comment and the file's order exactly as the game wrote them. Linux is the
+  Wine lane, and the tree provisions no Wine runtime yet, so the module does not
+  claim it.
+platforms: [windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Every depot of app 10180 that this module installs is oslist windows with an
+    x86 content set, and the IW4x build the raw files carry is a 32-bit Windows
+    program. Running it on arm64 Linux would need Wine plus an x86 emulation layer
+    under it, and no arm64 Windows host was available to try the Windows build on;
+    nothing of that was attempted, so the module claims no arm64 platform.
+
+# SteamCMD installs app 10180's depots at the top of the instance directory, so
+# iw4mp.exe, zone/, main/ and the rest land at the instance root, which is the
+# layout IW4x's own documentation calls a server folder. App 10190 is the
+# multiplayer sub-application Steam starts for the game: every one of its depots
+# is a shared install of 10180's content, so it installs nothing on its own and
+# the game app is what a server has to download.
+steam:
+  app_id: 10180
+  install_dir: .
+
+install:
+  - { type: steamcmd }
+  # IW4x's own server guide installs the raw files, then iw4x.dll beside them, and
+  # the archive is the whole client: iw4x.exe at its root, the iw4x/ asset folder,
+  # the patched zone/*.ff files and the Miles sound libraries. 112 files, 827,434,126
+  # bytes packed and 914,625,791 bytes on disk; its root is the server folder
+  # itself (no wrapping directory), so it extracts into the instance root and the
+  # patched zone files replace the depot's.
+  - type: download
+    url: "https://github.com/iw4x/iw4x-rawfiles/releases/download/v0.2.43/release.zip"
+    path: release.zip
+    sha256: "03b8a3c32cfe1a702cb9f40a2d0c3e89520e37403e8010f977b42dec6a645665"
+  - type: extract
+    archive: release.zip
+    path: .
+  # The client library iw4x.exe loads. It is a separate release from the raw
+  # files, so it is pinned by its own tag and digest; 4,933,120 bytes.
+  - type: download
+    url: "https://github.com/iw4x/iw4x-client/releases/download/r5318/iw4x.dll"
+    path: iw4x.dll
+    sha256: "d9f1440a6e17f397b1eb8a7d770d1be8043b9ea276b9c8775a4677cdaa10615d"
+  # The two directories the module binds and backs up. The game creates neither
+  # until it needs them, and a backup that names a missing folder is a
+  # permanently incomplete backup, so the install makes them.
+  - { type: mkdir, path: userraw }
+  - { type: mkdir, path: mods }
+
+update:
+  # A game update is not enough on its own: Steam restores the depot's zone
+  # files, and IW4x's patched zone/*.ff files have to sit on top of them again,
+  # so an update repeats the whole plan. The panel's download step always fetches,
+  # which means an update re-downloads the 827 MB raw archive; that is the price
+  # of a correct tree, and it is why the pins are versions rather than "latest".
+  - { type: steamcmd, validate: true }
+  - type: download
+    url: "https://github.com/iw4x/iw4x-rawfiles/releases/download/v0.2.43/release.zip"
+    path: release.zip
+    sha256: "03b8a3c32cfe1a702cb9f40a2d0c3e89520e37403e8010f977b42dec6a645665"
+  - type: extract
+    archive: release.zip
+    path: .
+  - type: download
+    url: "https://github.com/iw4x/iw4x-client/releases/download/r5318/iw4x.dll"
+    path: iw4x.dll
+    sha256: "d9f1440a6e17f397b1eb8a7d770d1be8043b9ea276b9c8775a4677cdaa10615d"
+
+runtime:
+  # iw4x.exe is the dedicated server binary the raw files carry. -dedicated makes
+  # it a match server, and -stdout sends its console output to the pipe the panel
+  # reads, which is where the readiness line comes from.
+  windows_executable: iw4x.exe
+  working_dir: .
+  args:
+    - -dedicated
+    - -stdout
+    # The mod folder, empty for vanilla. fs_game is read before the map loads,
+    # so it has to be on the command line rather than only in the config.
+    - +set
+    - fs_game
+    - "{{ .mod }}"
+    # Public or LAN-only. The game's own start scripts pass this on the command
+    # line and never write it into server.cfg.
+    - +set
+    - sv_lanonly
+    - "{{ if .lan_only }}1{{ else }}0{{ end }}"
+    # The game port, passed here as well as bound into the file: the engine binds
+    # its socket from net_port during startup, and the file's own `set net_port`
+    # line then re-states the same allocated number.
+    - +set
+    - net_port
+    - "{{ .game_port }}"
+    # The config the panel writes. IW4x resolves an exec name in userraw/, so
+    # `server.cfg` is userraw/server.cfg without a path.
+    - +exec
+    - server.cfg
+    # Match server, not a party (lobby) server: party mode ignores the map
+    # rotation and the gametype settings below.
+    - +set
+    - party_enable
+    - "0"
+    - +map_rotate
+  env:
+    # IW4x is a modification of the Steam build and expects the game's own app id
+    # in the environment. 10180 is the application this module installs.
+    SteamAppId: "10180"
+  stop:
+    # The dedicated server holds no state of its own: the settings are the file
+    # the panel writes and the map rotation is re-read from it on start, so a
+    # polite terminate loses nothing but the last lines of the console log. IW4x
+    # documents no signal handler, and its own quit path is the `quit` console
+    # command, which the panel's console box can send.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One UDP socket carries game traffic, the server's own status queries and
+  # Quake-style RCON. The game's own start script tells an operator to forward UDP
+  # and TCP on this number; the panel declares the UDP half, which is the socket
+  # the server binds, and the page repeats the TCP half for a firewall an operator
+  # manages by hand.
+  - { key: game, label: Game, default: 28960, protocol: udp }
+
+health:
+  # The server announces itself on standard output as it initialises the game.
+  # IW4x's own server guide names this line as the sign the server came up, and it
+  # arrives before the map rotation starts, so a start that stops before it is a
+  # start that never loaded the game.
+  type: none
+  log_pattern: 'Game Initialization'
+  ready_timeout: 5m
+
+backup:
+  # The install is re-downloadable from the pinned URLs, so the backup is what the
+  # operator wrote: the config files the panel and the operator edit, and the mods
+  # downloaded under mods/. zone/, main/, iw4x/ and miles/ are the two archives'
+  # output and are restored by the update plan.
+  include:
+    - userraw
+    - mods
+
+variable_groups:
+  - name: Server
+  - name: Map rotation
+  - name: Gameplay
+  - name: Voting and chat
+  - name: Access
+  - name: Logging
+  - name: Network
+  - name: Mods
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server is listed under. The game reads colour codes in it: ^1 red,
+      ^2 green, ^3 yellow, ^4 blue, ^5 cyan, ^6 pink, ^7 white, ^9 grey, ^0 black
+      and ^: for a rainbow, so the value is usually a code followed by the text.
+    type: string
+    required: true
+    default: Gamekeeper Modern Warfare 2 server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n;]+$'
+    file: { path: userraw/server.cfg, format: cod, key: sv_hostname }
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      Message a player sees on the intel screen while a map loads. Empty leaves
+      the game's own intel messages in place, which is what the shipped file does.
+      The same colour codes as the server name work here.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 255
+      pattern: '^[^"\x00\r\n;]*$'
+    file: { path: userraw/server.cfg, format: cod, key: sv_motd }
+
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must type to join; empty leaves the server open. The game
+      stores it in plain text in userraw/server.cfg, on the host that runs the
+      server, so the file itself is the secret and the field is redacted only in
+      the panel.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n;]*$'
+    file: { path: userraw/server.cfg, format: cod, key: g_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password for IW4x's own RCON, which is the Quake protocol over the game port
+      and not the Source RCON the panel's console speaks, so the panel cannot log
+      in with it: it is here for an operator's RCON client. Empty disables remote
+      administration. The docs recommend treating it like a root password, because
+      the password travels in plain text.
+    type: password
+    secret: true
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n;]*$'
+    file: { path: userraw/server.cfg, format: cod, key: rcon_password }
+
+  - key: max_clients
+    label: Player slots
+    description: >-
+      How many players may be connected at once. The game's own configuration file
+      ships 18, which is the largest a Modern Warfare 2 server takes.
+    type: int
+    default: 18
+    group: Server
+    validation:
+      min: 1
+      max: 18
+    file: { path: userraw/server.cfg, format: cod, key: sv_maxclients }
+
+  - key: server_port
+    label: Game port
+    description: >-
+      UDP port the server binds, allocated by the panel for this instance and
+      written into userraw/server.cfg as net_port. Read-only in the form: the
+      allocation is the only authority, so the number the launch line passes, the
+      number the file carries and the number a firewall rule names cannot drift.
+    type: int
+    group: Network
+    port: game
+    file: { path: userraw/server.cfg, format: cod, key: net_port }
+
+  - key: lan_only
+    label: LAN only
+    description: >-
+      Keep the server off the public server list and announce it on the local
+      network instead. Players on the same network can still join by address. The
+      game's own start scripts pass this as sv_lanonly on the command line, which
+      is why it is a launch argument here rather than a line in the config.
+    type: bool
+    default: false
+    group: Network
+
+  - key: mod
+    label: Mod folder
+    description: >-
+      Folder under mods/ to load, for example mods/bots. Empty runs the unmodded
+      game, which is what the shipped start script does. IW4x loads one mod folder
+      at a time through the game's fs_game setting, so this is a single choice and
+      not an ordered list.
+    type: string
+    default: ""
+    group: Mods
+    validation:
+      max_length: 96
+      pattern: '^(|mods/[A-Za-z0-9_.-]{1,64})$'
+    restart_required: true
+
+  - key: gametype
+    label: Game mode
+    description: >-
+      Mode a map is played in when the rotation names no mode of its own, and the
+      mode each map is played in when the rotation line below uses the short form.
+      The names are the game's own: war is team deathmatch, dm free-for-all, dom
+      domination, koth headquarters, sab sabotage, sd search and destroy, dd
+      demolition, ctf capture the flag, oneflag one-flag CTF, arena arena, gtnw
+      global thermo-nuclear war and gun gun game.
+    type: select
+    options: ["war", "dm", "dom", "koth", "sab", "sd", "dd", "ctf", "oneflag", "arena", "gtnw", "gun"]
+    default: "war"
+    group: Map rotation
+    file: { path: userraw/server.cfg, format: cod, key: g_gametype }
+
+  - key: map_rotation
+    label: Map rotation
+    description: >-
+      The maps the server rotates through, written as the game reads it: the pair
+      `map <mapname>` per map, each optionally preceded by `gametype <mode>`. With
+      the mode left out, the game mode above is used. The server runs the rotation
+      in the order written; the maps are the ones the install ships, and a mod can
+      add its own.
+    type: string
+    required: true
+    default: gametype war map mp_rust gametype war map mp_terminal gametype war map mp_highrise
+    group: Map rotation
+    validation:
+      min_length: 1
+      max_length: 1024
+      pattern: '^[^"\x00\r\n;]+$'
+    file: { path: userraw/server.cfg, format: cod, key: sv_maprotation }
+
+  - key: random_rotation
+    label: Shuffle the rotation
+    description: >-
+      Pick the next map at random from the rotation instead of following its
+      order. The rotation line itself is unchanged either way.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Map rotation
+    file: { path: userraw/server.cfg, format: cod, key: sv_randomMapRotation }
+
+  - key: killstreaks
+    label: Killstreak rewards
+    description: >-
+      Allow killstreak rewards at all. With this off, the three switches that
+      allow a helicopter, a UAV and an airstrike do nothing; they are left to the
+      file manager rather than shown here, because they only matter under this
+      switch.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Gameplay
+    file: { path: userraw/server.cfg, format: cod, key: scr_game_hardpoints }
+
+  - key: perks
+    label: Perks
+    description: >-
+      Let players use perks. Off makes every class run without them, which is the
+      usual setting for a server that wants the gunplay alone.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Gameplay
+    file: { path: userraw/server.cfg, format: cod, key: scr_game_perks }
+
+  - key: killcam
+    label: Killcam
+    description: >-
+      Show the killcam after a player is killed. Off also removes the replay from
+      a match a spectator is watching.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Gameplay
+    file: { path: userraw/server.cfg, format: cod, key: scr_game_allowkillcam }
+
+  - key: team_balance
+    label: Balance teams
+    description: >-
+      Move a joining player to the side with fewer players. Off lets players pick
+      a side, which is what a clan match wants.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Gameplay
+    file: { path: userraw/server.cfg, format: cod, key: scr_teambalance }
+
+  - key: spectators
+    label: Spectators
+    description: >-
+      How much a spectator may see: 0 turns spectating off, 1 restricts it to a
+      team or a chosen player, and 2 is free look, which is what the shipped file
+      sets.
+    type: select
+    options: ["0", "1", "2"]
+    default: "2"
+    group: Gameplay
+    file: { path: userraw/server.cfg, format: cod, key: scr_game_spectatetype }
+
+  - key: third_person
+    label: Third person
+    description: >-
+      Run the match in third person. Off is the game's own first-person view;
+      third person is a mode change rather than a camera option, so it applies to
+      everyone on the server.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Gameplay
+    file: { path: userraw/server.cfg, format: cod, key: scr_thirdperson }
+
+  - key: allow_vote
+    label: Allow voting
+    description: >-
+      Let players call a vote to change the map or the mode. With voting off, the
+      required-votes setting below has no effect.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Voting and chat
+    file: { path: userraw/server.cfg, format: cod, key: g_allowVote }
+
+  - key: votes_required
+    label: Votes needed
+    description: >-
+      How many votes a vote needs to pass. 0 lets the game work the number out
+      from the player count, which the shipped file recommends.
+    type: int
+    default: 0
+    group: Voting and chat
+    validation:
+      min: 0
+      max: 18
+    file: { path: userraw/server.cfg, format: cod, key: sv_votesRequired }
+
+  - key: alltalk
+    label: Voice across teams
+    description: >-
+      Let players on both sides hear each other's voice chat. Off keeps voice to a
+      player's own team.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Voting and chat
+    file: { path: userraw/server.cfg, format: cod, key: sv_alltalk }
+
+  - key: flood_protect
+    label: Chat flood protection
+    description: >-
+      Rate-limit chat so one player cannot fill the feed. Off lets a player send
+      as fast as they can type.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Voting and chat
+    file: { path: userraw/server.cfg, format: cod, key: sv_floodProtect }
+
+  - key: say_name
+    label: Server message name
+    description: >-
+      Name a message from the server console is shown under, in chat. The colour
+      codes from the server name work here too.
+    type: string
+    default: ^7Console
+    group: Voting and chat
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n;]+$'
+    file: { path: userraw/server.cfg, format: cod, key: sv_sayName }
+
+  - key: disable_chat
+    label: Disable chat
+    description: >-
+      Turn off player chat entirely, text and voice commands included. Off is the
+      game's own setting; this is for a server that wants no talk at all.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Voting and chat
+    file: { path: userraw/server.cfg, format: cod, key: sv_disableChat }
+
+  - key: max_ping
+    label: Maximum ping
+    description: >-
+      Kick a player whose ping is above this many milliseconds. 0 turns the limit
+      off, which the shipped file recommends: a high-ping player on a custom map is
+      otherwise refused with "this server is for low ping players only".
+    type: int
+    default: 0
+    group: Access
+    unit: milliseconds
+    validation:
+      min: 0
+      max: 999
+    file: { path: userraw/server.cfg, format: cod, key: sv_maxPing }
+
+  - key: inactivity
+    label: Idle kick
+    description: >-
+      Seconds an unresponsive player may stay connected before the server drops
+      them. 0 turns the check off.
+    type: int
+    default: 300
+    group: Access
+    unit: seconds
+    validation:
+      min: 0
+      max: 3600
+    file: { path: userraw/server.cfg, format: cod, key: g_inactivity }
+
+  - key: inactivity_spectator
+    label: Idle spectator kick
+    description: >-
+      Seconds a spectator may sit idle before the server drops them. Kept apart
+      from the player check because a spectator is not holding a slot in the match
+      and can watch a long game.
+    type: int
+    default: 500
+    group: Access
+    unit: seconds
+    validation:
+      min: 0
+      max: 3600
+    file: { path: userraw/server.cfg, format: cod, key: g_inactivitySpectator }
+
+  - key: kick_ban_time
+    label: Kick ban duration
+    description: >-
+      Seconds a kicked player must wait before they can rejoin. The shipped file
+      uses an hour.
+    type: int
+    default: 3600
+    group: Access
+    unit: seconds
+    validation:
+      min: 0
+      max: 86400
+    file: { path: userraw/server.cfg, format: cod, key: sv_kickBanTime }
+
+  - key: reconnect_limit
+    label: Reconnect attempts
+    description: >-
+      How many times a client may retry a connection before the server stops
+      answering it. A limit keeps a flapping client from holding a slot.
+    type: int
+    default: 4
+    group: Access
+    validation:
+      min: 0
+      max: 20
+    file: { path: userraw/server.cfg, format: cod, key: sv_reconnectlimit }
+
+  - key: logfile
+    label: Console log
+    description: >-
+      0 writes no log file, 1 writes it, and 2 writes it and flushes each line,
+      which is what an admin tool reading the file needs. The panel reads the
+      server's standard output either way; this file is the copy on disk.
+    type: select
+    options: ["0", "1", "2"]
+    default: "2"
+    group: Logging
+    file: { path: userraw/server.cfg, format: cod, key: logfile }
+
+  - key: log_sync
+    label: Flush every line
+    description: >-
+      Write each log line to disk as it happens instead of at the end of a match.
+      Off is cheaper on disk; an admin tool that follows the file needs it on.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Logging
+    file: { path: userraw/server.cfg, format: cod, key: g_logSync }
+
+console:
+  # iw4x.exe -stdout keeps the console on the process's own output, and the game
+  # reads console commands from standard input when it has no console window of its
+  # own: this is how an operator types `quit`, `map mp_rust` or `status` at the
+  # panel. The RCON password above is a separate, Quake-protocol login this panel
+  # does not speak, so it is not what the console box uses.
+  mode: stdin

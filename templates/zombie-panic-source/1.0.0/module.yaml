@@ -1,0 +1,512 @@
+schema: 1
+id: zombie-panic-source
+name: Zombie Panic! Source
+version: 1.0.0
+homepage: https://store.steampowered.com/app/17500/Zombie_Panic_Source/
+description: >-
+  Zombie Panic! Source dedicated server, installed from the mod's own free
+  Steam Tool app 17505 (parent game 17500). SteamCMD writes the Source 2013
+  engine (srcds_linux and srcds.exe) and the bin/ shim tree into 17505/ beside
+  the zps mod, and one content depot of the Tool carries the game itself: most
+  of the install's 7.9 GB is the mod's maps, models and the Half-Life 2 base
+  content it mounts, so a host needs about 12 GB free. The Linux engine is a
+  32-bit x86 program: an amd64 host runs it through the i386 loader and needs
+  the i386 C and C++ libraries, and no arm64 build exists. The server takes a
+  UDP game port that also answers Steam queries, the same number over TCP for
+  the RCON listener -usercon opens, a UDP client port and a UDP SourceTV port.
+  Operator settings live in zps/cfg/server.cfg, the console script the engine
+  executes at start and again at every map load; the module binds the commands
+  it exposes there, so a value set on the page is the value the game runs with
+  and every command it does not declare survives.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The depots carry 32-bit x86 builds — srcds_linux is an i386 ELF and the
+    Windows side is a 32-bit srcds.exe — and Valve publishes no arm64 Source
+    2013 server. An arm64 host would need an x86 emulation layer this module
+    does not declare, and none was tried.
+
+# Read from api.steamcmd.net/v1/info/17505 on 2026-11-18: type Tool ("Zombie
+# Panic! Source Dedicated Server"), parent game 17500, public build 26335118
+# (there are also the frozen legacy2.4 and v3.0.9a branches). Depots:
+#   686471  windows                     74,779,080
+#   686472  linux                       84,812,573
+#   686473  shared content (no oslist)  7,777,790,246
+# The app lists no borrowed Steam library depot, so a Linux install measures
+# 686472 + 686473 = 7,862,602,819 bytes — the catalogue figure — and a Windows
+# install 686471 + 686473 = 7,852,569,326. The Tool is freetodownload, so an
+# anonymous install is the shape; nothing was installed here (rendered tier),
+# and the page records the vendor template's extra Steam-runtime download as an
+# open question.
+steam:
+  app_id: 17505
+  install_dir: "17505"
+
+install:
+  - { type: steamcmd, app_id: 17505 }
+update:
+  - { type: steamcmd, app_id: 17505, validate: true }
+
+runtime:
+  # srcds_linux, not the depot's srcds_run wrapper: srcds_run re-execs the
+  # engine after a crash, and a panel that already restarts a dead process would
+  # end up with two restart loops racing for the same port. The wrapper's other
+  # job, exporting the library path, is one environment variable below.
+  executable: 17505/srcds_linux
+  windows_executable: 17505/srcds.exe
+  # -game zps, zps/cfg/server.cfg and zps/maps all resolve against 17505/, which
+  # is where SteamCMD wrote the install.
+  working_dir: "17505"
+  env:
+    # The engine opens libtier0_srv.so, libsteam_api.so and the rest from the
+    # install root, bin/ and the mod's own zps/bin, and a Linux loader searches
+    # none of them. Windows finds the same DLLs beside srcds.exe without help.
+    # .install_dir is the instance root, so the Tool's own tree is its /17505.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/17505:{{ .install_dir }}/17505/bin:{{ .install_dir }}/17505/zps/bin"
+    # The Tool is not a game: the process joins Steam's session as the game it
+    # serves, app 17500.
+    SteamAppId: "17500"
+  args:
+    # The mod folder, never a setting: -game names the directory the engine
+    # loads and runs from.
+    - "-game"
+    - "zps"
+    # The panel's console is this process's standard input.
+    - "-console"
+    # Opens the Source RCON listener on the game port, for an operator's own
+    # client; the panel's console does not need it.
+    - "-usercon"
+    # No breakpad crash handler; the panel collects the exit status and console.
+    - "-nobreakpad"
+    # The game port: game protocol and Steam queries on UDP, RCON on TCP.
+    - "-port"
+    - "{{ .game_port }}"
+    # Bind every interface; the host's firewall decides who may reach it.
+    - "-ip"
+    - "0.0.0.0"
+    # The player cap, read once at start.
+    - "-maxplayers"
+    - "{{ .max_players }}"
+    # Server simulation rate. Source accepts 33, 66 or 100.
+    - "-tickrate"
+    - "{{ .tickrate }}"
+    # SourceTV's socket, held whether or not the broadcast is switched on.
+    - "+tv_port"
+    - "{{ .source_tv_port }}"
+    # The client port a listening server would use; on a dedicated server it is
+    # still reserved, so it is declared and passed together with the game port.
+    - "+clientport"
+    - "{{ .client_port }}"
+    - "+sv_logfile"
+    - "1"
+    # server.cfg is the script the game executes at start and at every map load.
+    - "+exec"
+    - "server.cfg"
+    # The map to load first. Without one the server starts with nothing loaded
+    # and accepts no connection, so it is required.
+    - "+map"
+    - "{{ .start_map }}"
+    - "+log"
+    - "on"
+  stop:
+    # The engine has no handler for either signal and saves nothing on the way
+    # out; the timeout only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, two protocols: game traffic and Steam's A2S queries arrive on
+  # UDP, and the Source RCON listener opened by -usercon is TCP on the same one.
+  - { key: game, label: Game and Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON on the game port, protocol: tcp, default: 27015 }
+  - { key: client, label: Client port, protocol: udp, default: 27005 }
+  - { key: source_tv, label: SourceTV, protocol: udp, default: 27020 }
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Logging
+  - name: Launch
+
+variables:
+  # Every key in Server, Gameplay, Network and Logging is one command in
+  # zps/cfg/server.cfg, the console script the engine executes at start and at
+  # every map load. The panel writes the file from these declarations and edits
+  # one command's value in place on a save; a command this module does not
+  # declare, a comment and the file's own order survive.
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the game's own browser and in Steam's server
+      list. Written to zps/cfg/server.cfg as hostname.
+    type: string
+    required: true
+    default: Zombie Panic! Source server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: zps/cfg/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect; an empty value leaves the server
+      open. Written to zps/cfg/server.cfg as sv_password, which the engine keeps
+      in clear text and the panel masks. It is not the RCON password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the panel's console and any external RCON client send. The
+      engine serves RCON over TCP on the game port once -usercon is passed, and
+      refuses a remote console while this is empty, so the field is required.
+      Written to zps/cfg/server.cfg rather than passed on the command line, so
+      the process table does not show it.
+    type: password
+    required: true
+    group: Server
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: zps/cfg/server.cfg, format: source, key: rcon_password }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server reports itself in. Source's codes are -1 for none,
+      0 East Coast US, 1 West Coast US, 2 South America, 3 Europe, 4 Asia,
+      5 Australia, 6 Middle East, 7 Africa and 255 the whole world. -1 is the
+      vendor template's value and leaves the entry out of every regional filter.
+    type: int
+    default: -1
+    group: Server
+    validation: { min: -1, max: 255 }
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_region }
+
+  - key: steam_group
+    label: Steam group id
+    description: >-
+      Steam group the server is listed under, as the numeric group id from the
+      group's admin page. Empty advertises no group. Written to
+      zps/cfg/server.cfg as sv_steamgroup.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 24
+      pattern: '^[0-9]*$'
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_steamgroup }
+
+  - key: server_tags
+    label: Server tags
+    description: >-
+      Comma-separated tags Steam's server browser filters on. Empty is the
+      vendor template's value. Written to zps/cfg/server.cfg as sv_tags.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_tags }
+
+  - key: lan_only
+    label: LAN only
+    description: >-
+      Keeps the server off Steam's master list: no heartbeat, no
+      authentication and no non-class-C addresses. Off is the vendor template's
+      value and the right one for a public server. Written to
+      zps/cfg/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: time_limit
+    label: Map time limit
+    description: >-
+      Game time on one map before it changes, in MINUTES: Zombie Panic! Source
+      counts this value in minutes, so 20 is twenty minutes. 0 disables the
+      limit. Written to zps/cfg/server.cfg as mp_timelimit.
+    type: int
+    default: 20
+    group: Gameplay
+    validation: { min: 0, max: 120 }
+    file: { path: zps/cfg/server.cfg, format: source, key: mp_timelimit }
+
+  - key: round_time
+    label: Round time
+    description: >-
+      Minutes a round may run before the map logic starts closing it out. The
+      vendor template's value is 5. Written to zps/cfg/server.cfg as
+      mp_roundtime.
+    type: int
+    default: 5
+    group: Gameplay
+    validation: { min: 1, max: 60 }
+    file: { path: zps/cfg/server.cfg, format: source, key: mp_roundtime }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Let survivors damage each other. Off is the vendor template's value; the
+      two sides are already opposed, so this changes what a survivor can do to
+      their own team.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: zps/cfg/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Let a player watch without joining a side. On is the vendor template's
+      value, and it is what makes a full server tolerable for someone waiting
+      for a slot.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: zps/cfg/server.cfg, format: source, key: mp_allowspectators }
+
+  - key: force_respawn
+    label: Force respawn
+    description: >-
+      Respawn a player after the death timer instead of waiting for them to ask.
+      On is the vendor template's value.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: zps/cfg/server.cfg, format: source, key: mp_forcerespawn }
+
+  - key: fade_to_black
+    label: Fade to black on death
+    description: >-
+      Cut a dead player's view to black instead of letting them watch the room
+      they died in. Off is the vendor template's value.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: zps/cfg/server.cfg, format: source, key: mp_fadetoblack }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Let a client fetch maps, sounds and models from the server itself when it
+      joins without them. On is the vendor template's value. Off refuses a
+      player who has not subscribed on the Workshop, with the file's name.
+    type: bool
+    default: true
+    group: Network
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: allow_upload
+    label: Allow clients to upload files
+    description: >-
+      Accept the customisation files a client offers, sprays among them. Off is
+      the vendor template's value and keeps an unknown client from adding a
+      file to the server.
+    type: bool
+    default: false
+    group: Network
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_allowupload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address a client downloads custom content from instead of the game
+      server, the usual FastDL web host. Empty keeps the server itself as the
+      source and is the vendor template's value. Written to
+      zps/cfg/server.cfg as sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 400
+      pattern: '^(|https?://[^\s"]+)$'
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_downloadurl }
+
+  - key: max_file_size
+    label: Largest custom file
+    description: >-
+      Ceiling in MEGABYTES on one file a client may download from the server;
+      16 is the vendor template's value and the engine's own ceiling is 1023.
+      It has no effect while custom downloads are off.
+    type: int
+    default: 16
+    group: Network
+    validation: { min: 1, max: 1023 }
+    file: { path: zps/cfg/server.cfg, format: source, key: net_maxfilesize }
+
+  - key: min_rate
+    label: Minimum client rate
+    description: >-
+      Floor on the bandwidth one client may ask for, in bytes per second; 0
+      means no floor. 3500 is the vendor template's value and stops a client
+      configured for a modem from lagging the round.
+    type: int
+    default: 3500
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_rate
+    label: Maximum client rate
+    description: >-
+      Highest bandwidth in bytes per second the server grants one client; 0 is
+      unlimited and is the vendor template's value. A public server with many
+      slots sets a ceiling rather than letting one client take the host's
+      upstream.
+    type: int
+    default: 0
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_maxrate }
+
+  - key: voice_enable
+    label: Voice chat
+    description: >-
+      Allow voice communication at all. On is the vendor template's value; off
+      silences the server.
+    type: bool
+    default: true
+    group: Network
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_voiceenable }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice and text from every player to every player instead of to a
+      team only. Off is the vendor template's value. Written to
+      zps/cfg/server.cfg as sv_alltalk.
+    type: bool
+    default: false
+    group: Network
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_alltalk }
+
+  - key: pure_server
+    label: sv_pure mode
+    description: >-
+      How strictly the engine checks a client's content: -1 no restriction,
+      0 and 1 allow files from the whitelist and refuse the rest, 2 allows only
+      whitelisted content. -1 is the vendor template's value. Written to
+      zps/cfg/server.cfg as sv_pure.
+    type: int
+    default: -1
+    group: Network
+    validation: { min: -1, max: 2 }
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_pure }
+
+  - key: statistics
+    label: Report statistics
+    description: >-
+      Send Valve statistics about the server. On is the vendor template's
+      value. Written to zps/cfg/server.cfg as sv_stats.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_stats }
+
+  - key: allow_wait
+    label: Allow the wait command
+    description: >-
+      Let a client script use the engine's wait command, which some map logic
+      relies on and some cheats do. On is the vendor template's value. Written
+      to zps/cfg/server.cfg as sv_allow_wait_command.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: zps/cfg/server.cfg, format: source, key: sv_allow_wait_command }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as -maxplayers. The engine reads it once
+      at start; 24 is the vendor template's value.
+    type: int
+    default: 24
+    group: Launch
+    validation: { min: 1, max: 32 }
+
+  - key: tickrate
+    label: Tick rate
+    description: >-
+      Server simulation rate, passed as -tickrate. Source accepts 33, 66 or
+      100; the vendor template's 64 is clamped to 66, the engine's own rate.
+      Raising it costs CPU on every connected player.
+    type: select
+    default: "66"
+    group: Launch
+    options: ["33", "66", "100"]
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map. The name's prefix picks the
+      mode: zpo_ objective, zps_ survival, zph_ hardcore. A custom map is named
+      the same way, by its file name without the .bsp extension, once its BSP
+      or VPK is in zps/maps.
+    type: string
+    required: true
+    default: zpo_biotec
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+# zps/cfg/server.cfg is the game's own console script: nothing renders it, every
+# setting above is bound to the command it sets and the panel edits that one
+# value in place. The depot ships no server.cfg, so the panel creates the file
+# from these declarations on create, install or start, and the page says so.
+
+health:
+  # Source answers A2S on the game port; that is how Steam's server browser
+  # lists a server, so a server that answers nothing fails its start here
+  # instead of sitting "running" and unjoinable.
+  type: a2s
+  port_key: game
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 4m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # The engine reads commands from standard input and answers on standard
+  # output; the runtime attaches a stdin console's streams to a pseudo-terminal.
+  # The rcon listener exists for an operator's own client, not for the panel.
+  mode: stdin
+
+backup:
+  # The engine and the mod's official content come back with app_update 17505,
+  # so neither is in this set. What an operator cannot get back is the
+  # configuration the panel wrote, the ban lists the engine appends to, and any
+  # map or addon placed by hand.
+  include:
+    - zps/cfg
+    - zps/maps
+    - zps/addons
+    - zps/logs
+
+mods:
+  # Zombie Panic! Source has no Steam Workshop of its own; its content is the
+  # mod's own maps and models, and a server-side plugin is a VDF/CFG addition
+  # under zps/addons with no key/value list this schema binds. The module
+  # declares the manual source only and the Mods view shows what is installed
+  # without an order.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a map or addon

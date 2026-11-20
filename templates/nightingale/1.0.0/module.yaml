@@ -1,0 +1,205 @@
+schema: 1
+id: nightingale
+name: Nightingale
+version: 1.0.0
+homepage: https://playnightingale.com/support/dedicated-servers
+description: >-
+  Nightingale dedicated server, the free Steam Tool app 3796810 for game app
+  1928980. The depot carries Inflexion's own shipping builds for both platforms
+  under NWX/Binaries, so each one starts from the app's directory. The game
+  port, the HTTP status listener, the player cap and the optional cheat menu are
+  launch arguments the game reads only there; the join password, the admin
+  password and the starting difficulty are the three keys of
+  NWX/Config/ServerSettings.ini, which the module binds under the game's own
+  section. Readiness is the game's own /status endpoint answering 200 instead of
+  its loading 503, so a start is ready only when players can actually join.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam app 3796810 lists Linux depot 2834901 and Windows depot 2834902, both
+    x86-64 Unreal shipping builds, and no arm64 depot. No arm64 host is claimed.
+
+# Read from api.steamcmd.net/v1/info/3796810 on 2026-11-18: type Tool
+# ("Nightingale Dedicated Server"), freetodownload 1, public build 22204011 and
+# a public-test-realm branch. Depot 2834901 is the Linux build
+# (11,133,122,575 bytes) and 2834902 the Windows one (11,267,900,267); the app
+# lists no shared content depot and no borrowed Steam library depot, so a Linux
+# install measures 11,133,122,575 bytes, the figure the catalogue row carries -
+# a host needs about 15.6 GiB free for it. The server authenticates as the game,
+# app 1928980.
+steam:
+  app_id: 3796810
+  install_dir: 3796810
+
+# One SteamCMD download and a validating update. The depot also ships
+# NWX/Config/ExampleServerSettings.ini, which the game never reads: it reads
+# ServerSettings.ini beside it, and the panel writes that file on the first
+# settings save from the keys the module declares below. The example lists those
+# same three keys, so a copy step would add nothing the panel does not write,
+# and the schema has no copy step.
+install:
+  - { type: steamcmd, app_id: 3796810 }
+update:
+  - { type: steamcmd, app_id: 3796810, validate: true }
+
+runtime:
+  # The shipping builds, relative to the instance root. The depot's own
+  # NWXServer.sh is a launcher wrapper; the panel signals the process it starts,
+  # so the module names the binary the wrapper would have run.
+  executable: 3796810/NWX/Binaries/Linux/NWXServer-Linux-Shipping
+  windows_executable: 3796810/NWX/Binaries/Win64/NWXServer-Win64-Shipping.exe
+  working_dir: 3796810
+  env:
+    # The Steam client library ships in linux64/ at the depot root, and the
+    # panel runs the server as a service account with no ~/.steam/sdk64 copy of
+    # it. The loader path is what lets libsteam_api find it; the relative form
+    # resolves against the working directory, which is the depot root.
+    LD_LIBRARY_PATH: "./linux64"
+    # The server authenticates as the game, not as the dedicated-server Tool.
+    SteamAppId: "1928980"
+  args:
+    # The vendor's own line. NWX is the UE map name; -port is the game socket
+    # and -statusPort the HTTP listener, and the game takes both only here.
+    # -multihome pins the bind explicitly; the MaxPlayers override is the only
+    # way to set the cap, because the ini does not carry it.
+    - NWX
+    - "-port={{ .game_port }}"
+    - "-statusPort={{ .status_port }}"
+    - -multihome=0.0.0.0
+    - "-ini:Game:[/Script/Engine.GameSession]:MaxPlayers={{ .max_players }}"
+    # Cheats are a launch flag and cannot be set in the ini. Off renders an
+    # empty argument, which the engine's argument scan does not match, so no
+    # cheat surface appears.
+    - "{{ if .enable_cheats }}-EnableCheats{{ end }}"
+    # The two flags that put the engine log on the process's own stdout, which
+    # is where the panel's console reads it. The status listener keeps the
+    # engine's documented default bind (localhost), so the readiness probe and
+    # the console are its only consumers.
+    - -stdout
+    - -FullStdOutLogOutput
+  stop:
+    # The shipping build has no console shutdown command; the signal is the
+    # stop. The game saves on its own cadence, which is what bounds a stop's
+    # loss.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # Game traffic is UDP on the game socket. The status listener is the engine's
+  # HTTP endpoint, TCP, and stays on the loopback interface the game binds by
+  # default: the panel's probe runs on the host that runs the server, and
+  # publishing player names is not part of hosting.
+  - { key: game, label: Game traffic, protocol: udp, default: 7777 }
+  - { key: status, label: Status endpoint (loopback), protocol: tcp, default: 7778 }
+
+health:
+  # The game documents this signal itself: /status answers 503 with
+  # "status": "loading" while the world loads and 200 with "status": "ready",
+  # the player count and the player names once players can join. The probe
+  # accepts only a 2xx, so loading is not readiness.
+  type: http
+  port_key: status
+  path: /status
+  interval: 5s
+  timeout: 3s
+  ready_timeout: 10m
+
+variable_groups:
+  - name: Server
+  - name: Access
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the realm admits. The launch line passes it to the engine's
+      GameSession as MaxPlayers, because the ini cannot carry it. Six is the
+      documented default and the supported maximum, and the game's own guide
+      says a higher number is unsupported, so the form refuses anything above
+      it.
+    type: int
+    default: 6
+    group: Server
+    validation: { min: 1, max: 6 }
+
+  - key: starting_difficulty
+    label: Starting difficulty
+    description: >-
+      Difficulty the first realm starts on, written to ServerSettings.ini as
+      StartingDifficulty. It applies when the server creates the realm; the
+      first player to connect may send their own realms instead, which keep
+      their difficulty. The build knows easy, medium, hard and extreme.
+    type: select
+    default: "easy"
+    options: ["easy", "medium", "hard", "extreme"]
+    group: Server
+    file:
+      path: 3796810/NWX/Config/ServerSettings.ini
+      format: ini
+      section: /Script/NWX.NWXServerSettings
+      key: StartingDifficulty
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must present, written to ServerSettings.ini as Password.
+      A fresh server has none, so anyone with the address can join; set one.
+      The engine keeps it in clear text in the file, and the panel masks the
+      field.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: 3796810/NWX/Config/ServerSettings.ini
+      format: ini
+      section: /Script/NWX.NWXServerSettings
+      key: Password
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password that authenticates a player for the in-game kick and ban
+      commands, written to ServerSettings.ini as AdminPassword. Empty disables
+      them. Keep it different from the join password.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: 3796810/NWX/Config/ServerSettings.ini
+      format: ini
+      section: /Script/NWX.NWXServerSettings
+      key: AdminPassword
+
+  - key: enable_cheats
+    label: Enable cheats
+    description: >-
+      Pass -EnableCheats so an admin who authenticates gets the debug and cheat
+      menu. It is a launch flag, not a file key, and it is off by default: on a
+      server other people play on, cheats are a decision to make deliberately.
+    type: bool
+    default: false
+    group: Access
+
+console:
+  # The shipping build has no console command surface; the signal is the stop.
+  mode: none
+
+backup:
+  # The developer's own backup set: what the dedicated server persists and what
+  # an operator cannot re-download. The install comes back with app_update
+  # 3796810; the realm, the characters and the settings do not.
+  include:
+    - 3796810/NWX/Saved/Offline
+    - 3796810/NWX/Saved/Config
+    - 3796810/NWX/Config

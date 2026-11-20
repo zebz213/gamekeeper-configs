@@ -1,0 +1,305 @@
+schema: 1
+id: rising-storm-2-vietnam
+name: "Rising Storm 2: Vietnam"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/418480/Rising_Storm_2_Vietnam_Dedicated_Server/
+description: >-
+  Rising Storm 2: Vietnam's dedicated server (free Steam Tool 418480 beside the
+  game). It is a 64-bit Windows Unreal Engine 3 build: Binaries/win64/VNGame.exe
+  at the depot root, so the panel runs it natively on Windows and under Wine on
+  Linux with the X display the engine opens. The map and the session rules ride
+  on one URL token at the head of the launch line, while the server name, the
+  join and admin passwords, the player cap and the web-admin switch live in
+  ROGame/Config/ROGame.ini and ROGame/Config/ROWeb.ini, two Unreal ini files the
+  panel edits key by key. Three sockets are declared: the game port, the Steam
+  query port and the web-admin listener, each allocated by the panel and written
+  into the file that carries it.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 418480's one content depot, 418481, carries x86_64 Windows PE binaries
+    and no other platform. There is no arm64 server build, no arm64 Windows host
+    in the estate, and an arm64 Linux host would need Wine plus an x86_64
+    emulation layer such as box64 under a build that was never tested that way.
+    No arm64 platform is claimed.
+
+# App 418480 is "Rising Storm 2 - Dedicated Server", type Tool, freetodownload 1,
+# so an anonymous SteamCMD login installs it. api.steamcmd.net/v1/info/418480
+# read 2026-11-19: depot 418481 is 21,184,485,234 bytes and the app borrows no
+# library depot, so the install is that one number and a host needs about 32 GB
+# free by the 1.5x rule. That is why this title stays at the rendered tier: the
+# test hosts here carry less than the install needs.
+steam:
+  app_id: 418480
+  install_dir: .
+install:
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# The content is the Windows build, so both steps force the platform. Wine is
+# the host's package and the panel probes it; the display is seated by the
+# supervisor because the engine's window is part of how the player runs. The
+# community template wraps the same executable in an X-server wrapper; the
+# module names the engine binary instead so the panel signals the server itself.
+runtimes:
+  - kind: wine
+    display: xvfb
+    platforms: [linux-amd64]
+
+runtime:
+  executable: Binaries/win64/VNGame.exe
+  windows_executable: Binaries/win64/VNGame.exe
+  working_dir: .
+  env:
+    # Steamworks registers the server as the game, not as the dedicated-server
+    # Tool; the Tool exists to carry the depot.
+    SteamAppId: "418460"
+  args:
+    # Unreal takes the map and the session options as one URL token: the map
+    # name, then `?Key=Value` pairs. The admin password is here and in
+    # Engine.AccessControl, both from the one variable, because the URL opens
+    # the session and the ini carries the console login.
+    - "{{ .map }}?AdminName={{ .admin_name }}?AdminPassword={{ .admin_password }}?MaxPlayers={{ .max_players }}?Difficulty={{ .difficulty }}"
+    # The three sockets. The web-admin port is also written to
+    # IpDrv.WebServer's ListenPort, so the listener and the panel agree even if
+    # the engine prefers the file.
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    - "-WebAdminPort={{ .web_admin_port }}"
+    - "-MultiHome={{ .bind_address }}"
+    # The engine's own log on standard output: without these two the panel sees
+    # nothing at all from the process.
+    - "-stdout"
+    - "-FullStdOutLogOutput"
+  stop:
+    # An Unreal 3 server exits on a console close, which is what the panel's
+    # stop is under Wine and on Windows; the panel also runs `wineserver -k` for
+    # the instance prefix afterwards.
+    signal: SIGTERM
+    timeout: 30s
+  # Nothing on standard output says the map is loaded and the session is
+  # joinable — the engine prints its startup log and then the match begins — so
+  # readiness is the map load, which is what this delay covers.
+  ready_delay: 2m
+
+ports:
+  # Unreal binds the game socket on UDP; the Steam query socket is UDP and the
+  # web-admin listener is TCP. One number each, so the allocator can reserve all
+  # three.
+  - { key: game, label: Game, default: 7787, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+  - { key: webadmin, label: Web admin, default: 8190, protocol: tcp }
+
+health:
+  type: none
+
+console:
+  # The engine reads console commands on standard input (the community
+  # template's admin method is STDIO).
+  mode: stdin
+
+backup:
+  # The two ini files are the whole server-side state: rounds leave no world
+  # save, and the maps ship in the depot.
+  include:
+    - ROGame/Config
+
+variable_groups:
+  - name: Server
+  - name: Session
+  - name: Web admin
+  - name: Network
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Launch line
+  # ---------------------------------------------------------------------------
+  - key: map
+    label: Map
+    description: >-
+      The map the server opens, passed as the first token of the URL argument.
+      The list is the dedicated server's own: every map the game ships, grouped
+      by game mode in the name (VNSU supremacy, VNTE territories, VNSK skirmish,
+      VNSP training). A custom map is not in this list.
+    type: select
+    default: VNSU-SongBe
+    options:
+      - VNSU-SongBe
+      - VNSU-AnlaoValley
+      - VNSU-HueCity
+      - VNSU-OperationForrest
+      - VNSU-QuangTri
+      - VNTE-AnlaoValley
+      - VNTE-ApacheSnow
+      - VNTE-ASau
+      - VNTE-BorderWatch
+      - VNTE-Compound
+      - VNTE-CuaViet
+      - VNTE-CuChi
+      - VNTE-DaNangAirBase
+      - VNTE-DemilitarizedZone
+      - VNTE-DongHa
+      - VNTE-Firebase
+      - VNTE-FirebaseGeorgina
+      - VNTE-Highway14
+      - VNTE-Hill937
+      - VNTE-HueCity
+      - VNTE-KheSanh
+      - VNTE-LongTan
+      - VNTE-Mekong
+      - VNTE-NinhPhu
+      - VNTE-OperationForrest
+      - VNTE-QuangTri
+      - VNTE-Resort
+      - VNTE-RungSac
+      - VNTE-Saigon
+      - VNTE-SongBe
+      - VNSK-Compound
+      - VNSK-Firebase
+      - VNSK-JungleCamp
+      - VNSK-Riverbed
+      - VNSK-Temple
+      - VNSP-HelicopterRange
+      - VNSP-ShootingRange
+    group: Session
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      The AI difficulty the session starts on, passed as `?Difficulty=`. The
+      engine reads a number: 0 is Normal, 1 Hard, 2 Suicidal and 3 Hell on
+      Earth. The server does not change it when the map changes.
+    type: int
+    default: 0
+    group: Session
+    validation:
+      min: 0
+      max: 3
+  - key: admin_name
+    label: Admin name
+    description: >-
+      The name the session's admin logs in as, passed as `?AdminName=`. It is
+      the account the game's in-match admin commands answer to, not the web
+      console login.
+    type: string
+    required: true
+    default: "Admin"
+    group: Session
+    validation:
+      min_length: 1
+      max_length: 32
+      pattern: '^[^\s?]+$'
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The in-match admin password, passed as `?AdminPassword=` and written to
+      Engine.AccessControl. Empty disables admin login. The value travels in the
+      process's own argument list, so it is visible to anyone who can read the
+      process table on the host; the panel redacts it from previews and logs.
+    type: password
+    required: true
+    group: Session
+    validation:
+      min_length: 4
+      max_length: 64
+      pattern: '^[^\s?]+$'
+
+  # ---------------------------------------------------------------------------
+  # ROGame/Config/ROGame.ini
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server browser shows, written to ServerName in
+      [Engine.GameReplicationInfo].
+    type: string
+    required: true
+    default: "Rising Storm 2: Vietnam Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 60
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: ROGame/Config/ROGame.ini
+      format: ini
+      section: Engine.GameReplicationInfo
+      key: ServerName
+  - key: game_password
+    label: Join password
+    description: >-
+      The password a player needs to join, written to GamePassword in
+      [Engine.AccessControl]. Empty leaves the server open.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\s]*$'
+    file:
+      path: ROGame/Config/ROGame.ini
+      format: ini
+      section: Engine.AccessControl
+      key: GamePassword
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players the session accepts, passed as `?MaxPlayers=` and written
+      to MaxPlayers in [Engine.GameInfo]. The community template's default is
+      32; the engine's ceiling is 64.
+    type: int
+    default: 32
+    group: Server
+    validation:
+      min: 1
+      max: 64
+    file:
+      path: ROGame/Config/ROGame.ini
+      format: ini
+      section: Engine.GameInfo
+      key: MaxPlayers
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The interface the engine's sockets bind to, passed as -MultiHome. 0.0.0.0
+      is every interface; a host with several addresses names the one its
+      forwarding points at.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    validation:
+      max_length: 15
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+
+  # ---------------------------------------------------------------------------
+  # The web-admin socket
+  # ---------------------------------------------------------------------------
+  - key: web_admin_port
+    label: Web admin port
+    description: >-
+      The web-admin listener, allocated by the panel, passed as -WebAdminPort
+      and written to ListenPort in [IpDrv.WebServer] of ROGame/Config/ROWeb.ini.
+    type: int
+    group: Web admin
+    port: webadmin
+    file:
+      path: ROGame/Config/ROWeb.ini
+      format: ini
+      section: IpDrv.WebServer
+      key: ListenPort
+  - key: web_admin_enabled
+    label: Enable web admin
+    description: >-
+      Whether the engine starts its web-admin listener, written to bEnabled in
+      [IpDrv.WebServer] of ROGame/Config/ROWeb.ini. The engine's ini spells a
+      boolean True or False, which is why this is a choice of those two words
+      rather than a checkbox.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: Web admin
+    file:
+      path: ROGame/Config/ROWeb.ini
+      format: ini
+      section: IpDrv.WebServer
+      key: bEnabled

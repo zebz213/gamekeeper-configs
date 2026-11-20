@@ -1,0 +1,462 @@
+schema: 1
+id: myth-of-empires
+name: "Myth of Empires"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1371580/Myth_of_Empires/
+description: >-
+  Myth of Empires' dedicated server (Steam Tool 1794810, 8,305,553,130 bytes
+  beside the game, 1371580). The server is a 64-bit Windows Unreal Engine 4
+  build, so the module runs it natively on Windows and through the panel's
+  Proton lane on Linux. SteamCMD stages the server tree at the instance root;
+  the launch line starts MOE/Binaries/Win64/MOEServer.exe with the vendor's
+  `MOE` URL token and map, the three ports, the server and cluster ids, the
+  session name and description, the remote-management key and the mod pak
+  directory. The remote-management socket is Source RCON, so it is the panel's
+  console; Steam Workshop items are deployed into the directory the game loads
+  them from. Every operator setting this module exposes is an argument on that
+  line: the game's own settings file is not part of AMP's template and was not
+  verified here, so the module does not bind one.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 1794810's content depot 1794811 carries an x86_64 Windows PE server
+    build. There is no arm64 build of the server. An arm64 Windows host cannot
+    run an x86_64 binary, and an arm64 Linux host would need Proton plus an
+    x86_64 emulation layer such as box64, which was neither attempted nor
+    claimed.
+
+# App 1794810 is "Myth of Empires Dedicated Server", type Tool, parent 1371580,
+# and free to download, so an anonymous SteamCMD login installs it.
+# api.steamcmd.net/v1/info/1794810 read 2026-11-18: content depot 1794811
+# (public) is 8,305,553,130 bytes and the app borrows the Steamworks depot
+# 228988 from app 228980.
+steam:
+  app_id: 1794810
+  install_dir: .
+install:
+  # The content is a Windows build, so the depot is forced on both hosts:
+  # SteamCMD would otherwise take the host's platform and install nothing.
+  #
+  # Both directories the game only reads are created here: the pak directory
+  # the launch line names (after the server list id, so the step is a
+  # template) and the Workshop deployment directory the panel downloads items
+  # into. The server never creates either.
+  - { type: steamcmd, force_platform: windows }
+  - { type: mkdir, path: "MOE/{{ .server_list_id }}Mods" }
+  - { type: mkdir, path: MOE/Binaries/Win64/Mods }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+  - { type: mkdir, path: "MOE/{{ .server_list_id }}Mods" }
+  - { type: mkdir, path: MOE/Binaries/Win64/Mods }
+
+# Proton on Linux only: the same Windows build runs natively on Windows, so the
+# panel adds no wrapper there. The panel installs Proton itself and runs
+# `proton run` with STEAM_COMPAT_DATA_PATH inside the instance.
+#
+# The vendor template runs the server through its own `.proton/proton` with no
+# Xvfb and no per-title winescript, the same headless shape Astroneer's Proton
+# verification proved.
+runtimes:
+  - kind: proton
+    platforms: [linux-amd64]
+
+runtime:
+  # The vendor's App.BaseDirectory is its own per-app directory
+  # (./moe/1794810/) and its Windows executable path repeats that folder name;
+  # this repo installs the app's content at the instance root, so the path below
+  # drops it.
+  executable: MOE/Binaries/Win64/MOEServer.exe
+  windows_executable: MOE/Binaries/Win64/MOEServer.exe
+  working_dir: .
+  env:
+    # Steamworks registers the server as the game, not as the dedicated-server
+    # Tool; the Tool app exists only to carry the depot.
+    SteamAppId: "1371580"
+  args:
+    # The vendor's launch line. `MOE` is the URL token Unreal takes as the
+    # first non-switch argument, followed by the map the server opens.
+    - "MOE"
+    - "{{ .map }}"
+    - "-game"
+    - "-server"
+    - "-DataLocalFile"
+    - "-NotCheckServerSteamAuth"
+    - "-stdout"
+    - "-FullStdOutLogOutput"
+    - "log={{ .server_list_id }}.log"
+    - "-LOCALLOGTIMES"
+    - "-PrivateServer"
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    - "-ShutDownServicePort={{ .admin_port }}"
+    - "-bStartShutDownServiceInPrivateServer=true"
+    - "-SessionName={{ .session_name }}"
+    - "-SteamServerName={{ .session_name }}"
+    - "-ShutDownServiceKey={{ .admin_key }}"
+    - "-OutAddress={{ .out_address }}"
+    # The server's identity in a cluster and the text its browser entry shows.
+    # The vendor sends these through its formatted-argument list; they are on
+    # the line for the same reason as the rest.
+    - "-ServerId={{ .server_id }}"
+    - "-ClusterId={{ .cluster_id }}"
+    - "-Description={{ .description }}"
+    - "-EnableVACBan={{ .vac_ban }}"
+    - "-pakdir={{ .install_dir }}/MOE/{{ .server_list_id }}Mods"
+    # The vendor's anti-cheat switch. It is a bare flag, so it is fixed on the
+    # line the same way the vendor template leaves it: a variable whose off
+    # value is "no argument at all" cannot be expressed by an argv element.
+    - "-UseACE"
+    # The vendor's command-line settings. Every value is a single argv entry,
+    # so the engine's parser — which ends a value at the first space — is why
+    # each string setting refuses whitespace.
+    - "-MaxPlayers={{ .max_players }}"
+    - "-PrivateServerPassword={{ .join_password }}"
+    - "-bUseServerAdmin={{ .use_server_admin }}"
+    - "-ServerAdminAccounts={{ .server_admins }}"
+    - "-GameServerPVPType={{ .pvp }}"
+    - "-bCanChat={{ .text_chat }}"
+    - "-bCanVoiceChat={{ .voice_chat }}"
+    - "-NoticeAllEnable={{ .join_leave_notices }}"
+    - "-SaveGameIntervalMinute={{ .save_interval }}"
+    - "-MapDifficultyRate={{ .difficulty }}"
+    - "-NoticeSelfEnable=true"
+    - "-NoticeSelfEnterServer={{ .welcome_message }}"
+    - "-SteamModList={{ .steam_mods }}"
+  stop:
+    # Windows has no SIGTERM: the supervisor delivers a stop to a console
+    # process as CTRL_BREAK to its process group. On Linux the signal reaches
+    # the Proton process, and the panel terminates it and its wineserver. The
+    # vendor stops by writing "ShutdownServer" to its console instead; a first
+    # run records what this build does with the signal (see the doc).
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The vendor declares the game and query sockets as UDP and the
+  # remote-management service as TCP. All three numbers reach the launch line
+  # from the allocation.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Steam query, default: 7778, protocol: udp }
+  - { key: admin, label: Remote management (RCON), default: 7779, protocol: tcp }
+
+queries:
+  # The server lists itself in the Steam server browser, so its query socket
+  # answers A2S; the reply feeds the player roster and the readiness probe.
+  - { type: a2s, port_key: query, timeout: 3s }
+
+# Readiness accepts either signal: the A2S reply says the query socket is up,
+# and the engine's init line says the process reached a running engine. Waiting
+# for both would make a slow first start look like a failure; waiting for the
+# line alone would trust output a future build may move to a file. The vendor
+# template waits for its RCON connection instead.
+health:
+  type: a2s
+  port_key: query
+  interval: 5s
+  timeout: 3s
+  require: any
+  log_pattern: 'LogGameEngine: Display: Game Engine Initialized'
+  ready_timeout: 15m
+
+console:
+  # The socket on ShutDownServicePort is Source RCON: the vendor declares it as
+  # its admin method (AdminMethod=SourceRCON, heartbeat "ping") and the game's
+  # community guide connects to the same port with mcrcon. Its password is
+  # -ShutDownServiceKey, the same value the shutdown service accepts. A first
+  # run confirms the dialect and that the panel's client authenticates.
+  mode: rcon
+  rcon:
+    port_key: admin
+    password_variable: admin_key
+
+backup:
+  # The world and its settings live under MOE/Saved. The mod pak directory is
+  # downloaded content a restore can re-fetch.
+  include:
+    - MOE/Saved
+  exclude:
+    - MOE/Saved/Logs
+    - MOE/Saved/Crashes
+
+mods:
+  # The server loads its own mods: -SteamModList is a '+' separated list of
+  # directories relative to MOE/Binaries/Win64, not an ordered file the panel
+  # can edit, so there is no activation block. The steam_mods variable above is
+  # that list. The stores it can draw from are the game's Workshop and a manual
+  # upload.
+  loader: none
+  sources:
+    - { provider: workshop, app_id: 1371580 }
+    - { provider: manual }
+
+workshop:
+  # Workshop items are published under the game's own application, 1371580;
+  # the dedicated-server Tool has no Workshop of its own. The vendor deploys
+  # downloads into MOE/Binaries/Win64/Mods, which is the directory
+  # -SteamModList names as Mods/<id>.
+  enabled: true
+  app_id: 1371580
+  mod_dir: MOE/Binaries/Win64/Mods
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: World
+  - name: Chat
+
+variables:
+  # Every variable is argument-backed. The game's settings file is not part of
+  # the vendor template and was not verified here, so nothing is bound: an
+  # operator value reaches the server on the launch line or not at all.
+
+  - key: session_name
+    label: Server name
+    description: >-
+      The name the server advertises, sent as -SessionName and
+      -SteamServerName. It is also the name the server writes into its world
+      listing. Spaces are refused: the engine's command-line parser ends a
+      value at the first space, so a spaced name would list truncated instead
+      of failing.
+    type: string
+    required: true
+    default: "Myth-of-Empires-Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^\S+$'
+
+  - key: server_id
+    label: Server ID
+    description: >-
+      The server's identifier inside its cluster, sent as -ServerId. It is not
+      the server list id used for the log file and pak directory.
+    type: int
+    default: 100
+    group: Server
+    validation:
+      min: 0
+      max: 999999
+
+  - key: cluster_id
+    label: Cluster ID
+    description: >-
+      The cluster the server belongs to, sent as -ClusterId. Servers sharing a
+      cluster id can transfer characters between each other.
+    type: int
+    default: 1
+    group: Server
+    validation:
+      min: 0
+      max: 999999
+
+  - key: description
+    label: Server description
+    description: >-
+      The text the server browser shows under the name, sent as -Description.
+      Spaces are refused for the same reason as the name; an empty value sends
+      an empty description.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^\S*$'
+
+  - key: server_list_id
+    label: Server list ID
+    description: >-
+      The numeric id that names this server's log file and its pak directory,
+      sent as the `log=` token and in -pakdir. The vendor's default is a random
+      six-digit number; the module creates the pak directory for the value you
+      set on install and update.
+    type: string
+    default: "100"
+    group: Server
+    validation:
+      pattern: '^[0-9]{1,6}$'
+
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once, sent as -MaxPlayers. The
+      vendor's own default is 100.
+    type: int
+    default: 100
+    group: Server
+    validation:
+      min: 1
+      max: 200
+
+  - key: steam_mods
+    label: Loaded Steam mods
+    description: >-
+      The directories the server loads, sent as -SteamModList. Entries are
+      paths relative to MOE/Binaries/Win64 joined with '+', or full paths; a
+      Workshop item deployed by the panel is Mods/<id>, so two items read
+      Mods/3181632026+Mods/3202759474. Empty loads no mods.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 400
+      pattern: '^\S*$'
+
+  - key: out_address
+    label: Outbound address
+    description: >-
+      The address the server advertises, sent as -OutAddress. Empty lets the
+      server decide; a host behind NAT or a VPN names the address players
+      reach.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 45
+      pattern: '^[0-9A-Fa-f:.]*$'
+
+  - key: use_server_admin
+    label: Enable server admins
+    description: >-
+      Whether the names in the admin list are honoured, sent as
+      -bUseServerAdmin. The vendor enables it by default.
+    type: bool
+    default: true
+    group: Access
+
+  - key: server_admins
+    label: Server admins
+    description: >-
+      The Steam64 accounts that receive admin rights, sent as
+      -ServerAdminAccounts. The vendor passes the list as one
+      semicolon-separated argument; empty means no named admins.
+    type: string
+    default: ""
+    group: Access
+    validation:
+      max_length: 400
+      pattern: '^[0-9;]*$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must type to join, sent as -PrivateServerPassword.
+      Empty leaves the server open. It is on the process table of the host and
+      in the panel's rendered arguments, so the panel redacts it from previews
+      and logs.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^\S*$'
+
+  - key: admin_key
+    label: Remote management key
+    description: >-
+      The key the server's remote-management service accepts, sent as
+      -ShutDownServiceKey. It is also the password the panel's RCON console
+      uses, so it may not be empty. The vendor generates a random one; this
+      panel has no generator, so an operator sets it.
+    type: password
+    required: true
+    group: Access
+    validation:
+      min_length: 5
+      max_length: 64
+      pattern: '^\S+$'
+
+  - key: pvp
+    label: PvP
+    description: >-
+      Whether players may fight each other, sent as -GameServerPVPType (1 on,
+      0 off). The vendor's default is on.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Access
+
+  - key: vac_ban
+    label: VAC ban checks
+    description: >-
+      Whether Steam VAC bans are respected, sent as -EnableVACBan (1 on,
+      0 off). The vendor's default is on.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Access
+
+  - key: map
+    label: Map
+    description: >-
+      The map the server opens, sent as the positional argument after `MOE`.
+      The vendor offers the three shipped terrains.
+    type: select
+    default: LargeTerrain_Central_Main
+    options:
+      - "LargeTerrain_Central_Main"
+      - "LargeTerrain_Central2_Main"
+      - "LargeTerrain_Desert_Main"
+    group: World
+
+  - key: save_interval
+    label: Auto-save interval
+    description: >-
+      Minutes between automatic world saves, sent as
+      -SaveGameIntervalMinute. The vendor's own default is 10; 0 disables the
+      timer.
+    type: int
+    default: 10
+    group: World
+    validation:
+      min: 0
+      max: 1440
+
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      The strength and health multiplier applied to NPCs and animals, sent as
+      -MapDifficultyRate on the vendor's 1 to 5 scale.
+    type: int
+    default: 1
+    group: World
+    validation:
+      min: 1
+      max: 5
+
+  - key: text_chat
+    label: Text chat
+    description: >-
+      Whether players may use text chat, sent as -bCanChat.
+    type: bool
+    default: true
+    group: Chat
+
+  - key: voice_chat
+    label: Voice chat
+    description: >-
+      Whether players may use voice chat, sent as -bCanVoiceChat.
+    type: bool
+    default: true
+    group: Chat
+
+  - key: join_leave_notices
+    label: Join and leave broadcasts
+    description: >-
+      Whether the server announces joins and leaves, sent as -NoticeAllEnable.
+    type: bool
+    default: true
+    group: Chat
+
+  - key: welcome_message
+    label: Welcome message
+    description: >-
+      The notice a player sees on joining, sent as -NoticeSelfEnterServer with
+      -NoticeSelfEnable=true. Spaces are refused: the engine ends the value at
+      the first space, so a spaced message would arrive truncated.
+    type: string
+    default: "Welcome!"
+    group: Chat
+    validation:
+      max_length: 200
+      pattern: '^\S*$'

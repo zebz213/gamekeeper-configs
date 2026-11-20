@@ -1,0 +1,972 @@
+schema: 1
+id: night-of-the-dead
+name: Night of the Dead
+version: 0.1.0
+homepage: https://store.steampowered.com/app/1377380/Night_of_the_Dead/
+description: >-
+  Night of the Dead dedicated server, Steam tool 1420710 - the free app the
+  developer publishes beside the game, 1377380. The tool publishes one content
+  depot and it is a Windows x86_64 Unreal Engine 4 shipping build, so the panel
+  installs the Windows depots on both hosts and runs the server natively on
+  Windows and through its Wine lane on Linux. The launch line is the shape the
+  game's own StartServer.bat uses: a bare ?listen token, the game port, the
+  Steam query port and the bind address, then the engine's console switches.
+  The operator's settings are one file, ServerSettings.ini - the copy the game
+  reads under LF/Saved/Config, seeded from the one the depot ships at the
+  install root - and every setting the module exposes but the bind address is a
+  key of it. The world
+  is a save folder named by SaveName under LF/Saved/SaveGames. There is no
+  Steam Workshop, no mod folder and no ordered load list, so the module offers
+  no store and no load-order editor.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 1420710 publishes one content depot, 1420711, whose public manifest is a
+    Windows x86_64 Unreal shipping build; there is no Linux or arm64 depot. An
+    arm64 Linux host would need Wine plus an x86_64 emulation layer beneath it,
+    and the estate has no arm64 Windows host. No arm64 platform is claimed.
+
+# Where the facts come from.
+#
+# Seed: the community template set `night-of-the-dead` in the public AMP
+# template collection (MIT) at commit 93c2d1da8aeb7e482b41f6d66f67ecaadbf38cd0
+# (2026-11-17), read with `go run ./tools/amp-seed -slug night-of-the-dead`. It
+# names app 1420710,
+# the executable 1420710/LF/Binaries/Win64/LFServer-Win64-Shipping.exe under the
+# working directory 1420710, ports 7777/udp (game) and 27015/udp (query), the
+# config paths LF/Saved/Config/ServerSettings.ini and ServerSettings.ini, and a
+# Linux line of `/usr/bin/xvfb-run -a wine "./LF/Binaries/Win64/..."`. Its
+# wording, labels, grouping and structure are not reused; the launch line, the
+# settings and this file are authored here.
+#
+# The game's own material is the source of truth for everything else:
+#   - the dedicated-server post the developer publishes on
+#     https://www.nightofthedead.org/dedicated-servers/ (app id, the two UDP
+#     ports, edit ServerSettings.ini in the install folder, run StartServer.bat,
+#     saves under LF/Saved/SaveGames);
+#   - the game's StartServer.bat, as operators quote it:
+#       xcopy ServerSettings.ini "%cd%\LF\Saved\Config\" /y
+#       LFServer.exe ?listen -log -Port=7777 -QueryPort=27015 -CRASHREPORTS
+#     which is what settles the two-file question below;
+#   - the shipped ServerSettings.ini and its key list, read from the file the
+#     depot ships (the copy the community template carries) and cross-checked
+#     against the developer's published example (Steam guide 2252239447) and a
+#     maintained hosting recipe (pterodactyl/game-eggs, 2024-06-15).
+#
+# Steam's own metadata for app 1420710 was read from
+# api.steamcmd.net/v1/info/1420710 on 2026-11-19: type Tool ("Night of the Dead
+# Dedicated Server"), freetodownload=1, released, public build 20201504
+# (timeupdated 2026-10-13), installdir "Night of the Dead Dedicated Server";
+# depot 1420711's public manifest is 1,962,141,232 bytes compressed and
+# 7,264,707,571 bytes installed, which is the figure the catalogue records.
+# Depots 1004/1005/1006 are Steam's shared client libraries borrowed from app
+# 1007 and 228988/228990 are sharedinstall depots borrowed from 228980. The
+# app's own launch entry names StartServer.bat.
+#
+# The live AMP controller was not consulted: it runs this title under its generic
+# module, so there was nothing title-specific for it to show. No instance was
+# created, installed or started.
+steam:
+  app_id: 1420710
+  install_dir: .
+
+install:
+  # One depot, Windows only, so the platform is forced: left to pick for itself
+  # on a Linux host, SteamCMD installs the borrowed Linux client libraries and no
+  # server at all. The two directories are the ones the game writes into and the
+  # ones the developer's own instructions assume exist before the first start.
+  - { type: steamcmd, force_platform: windows }
+  - { type: mkdir, path: LF/Saved/Config }
+  - { type: mkdir, path: LF/Saved/SaveGames }
+
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+  # Made again on update: a restore or a hand cleanup can remove an empty
+  # directory, and the server then has nowhere to write its settings file.
+  - { type: mkdir, path: LF/Saved/Config }
+  - { type: mkdir, path: LF/Saved/SaveGames }
+
+# Wine on Linux only: the same Windows build runs natively on Windows, so the
+# panel adds no wrapper there. Wine is a host package, not something the panel
+# downloads; it probes `wine --version` after an install and before every start
+# and reports `apt install wine` when the host lacks it.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # The shipping server. The depot also ships StartServer.bat, which is what the
+  # developer's page tells an operator to double-click and what Steam's launch
+  # entry names; it is a wrapper that copies the ini and then runs this program,
+  # so a supervisor that started it would be signalling a shell rather than the
+  # server. The argv below is the batch file's own line, which is why the panel
+  # needs no copy step: it writes the file the server reads (see `variables`).
+  executable: LF/Binaries/Win64/LFServer-Win64-Shipping.exe
+  windows_executable: LF/Binaries/Win64/LFServer-Win64-Shipping.exe
+  working_dir: .
+  env:
+    # Steamworks registers the server as the game, not as the dedicated-server
+    # tool app; the tool id exists only to host the depot.
+    SteamAppId: "1377380"
+  args:
+    # `?listen` is a travel-URL option, not a key: it makes the process a
+    # listen server, and the game's own batch file passes it as one token.
+    - "?listen"
+    # Both sockets the developer names. The panel allocates them per instance,
+    # so two servers on one host cannot collide.
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    # The address the sockets bind. 0.0.0.0 is the shipped default; a host with
+    # more than one address can name one here.
+    - "-MultiHome={{ .bind_address }}"
+    # -log writes LF/Saved/Logs/LF.log for support; -stdout and
+    # -FullStdOutLogOutput put the same log on the process's own stdout, where
+    # the panel's console and the readiness line read it. The batch file carries
+    # -log; the two stdout switches are the engine's own and are what makes the
+    # console useful.
+    - "-log"
+    - "-stdout"
+    - "-FullStdOutLogOutput"
+    # The crash reporter's dumps, which the batch file enables too.
+    - "-CRASHREPORTS"
+  stop:
+    # The game documents no quit command and no console command list: the
+    # community's stop is Ctrl+C on the console, which is a signal, and the
+    # batch file's own window is closed the same way. The 30 s timeout is the
+    # allowance the community template gives it. On Linux the signal reaches the
+    # wine process and the panel then stops the prefix's Windows processes with
+    # wineserver -k.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The two sockets the developer documents, both UDP: the game port the launch
+  # line passes and the Steam query port the server browser lists.
+  - { key: game, label: Game traffic, protocol: udp, default: 7777 }
+  - { key: query, label: Steam query, protocol: udp, default: 27015 }
+
+queries:
+  # The query port is a Steam query port: the game's own list of servers is read
+  # over it, so an A2S request is the same conversation the browser has.
+  - { type: a2s, port_key: query, timeout: 3s }
+
+health:
+  # A log-only gate. The line is the one the community template gates on, in the
+  # engine's own log format: the game mode's blueprint reports a successful
+  # session update once the world is up. No probe is declared: an A2S reply
+  # proves the query listener is open, not that a client can join.
+  type: none
+  log_pattern: 'LogBlueprintUserMessages: \[BP_LFGameMode_C_[0-9]+\] Session Update success$'
+  interval: 2s
+  ready_timeout: 10m
+
+console:
+  # The publisher documents no server console: its own instructions are to edit
+  # the file and run the batch file. Typed input is not claimed, so the console
+  # tab shows the process's own output and nothing pretends to send commands.
+  mode: none
+
+backup:
+  # The world the server saves and the settings file it reads. Logs, the depot
+  # and the shipped root copy of the ini are not state: an update brings the
+  # root copy back and the log is reproducible.
+  include:
+    - LF/Saved/SaveGames
+    - LF/Saved/Config
+
+mods:
+  # No Steam Workshop app, no documented mod folder and no ordered load list:
+  # the module declares no store, no provider and no activation block rather
+  # than inventing one.
+  loader: none
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: World
+  - name: Rules
+  - name: Zombies and animals
+  - name: Resources and power
+  - name: Detail
+
+variables:
+  # Every variable below except bind_address is one key of
+  # LF/Saved/Config/ServerSettings.ini, the file the server reads. The depot
+  # ships a ServerSettings.ini at the install root and StartServer.bat copies it
+  # into LF/Saved/Config on every start; the module does not run the batch file,
+  # so it writes the copy the server reads and never the root one.
+  #
+  # Defaults are the values the developer's published example carries; where the
+  # game's own annotations or a maintained recipe disagree, the description says
+  # which one this module took. A default only matters the first time the panel
+  # creates the file - an existing file is never rewritten to it.
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under in the game's Multiplayer > Dedicated
+      Server list. Written to ServerName under [ServerSettings].
+    type: string
+    required: true
+    default: "Night of the Dead Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: ServerSettings, key: ServerName }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player types to join; empty leaves the server open to
+      anyone who finds it in the list. The game keeps it in clear text in
+      ServerSettings.ini, so the panel masks the field.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: ServerSettings, key: Password }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits at once, written as MaxPlayers. The game's own
+      file ships 16; hosting guides publish a ceiling of 100, which is what the
+      field enforces so a typo cannot hand the engine an absurd number. Nightly
+      hordes cost CPU per player, so a co-op group is usually the whole point.
+    type: int
+    default: 16
+    group: Server
+    validation: { min: 1, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: ServerSettings, key: MaxPlayers }
+
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The address the launcher binds both sockets to, passed to the engine as
+      -MultiHome. 0.0.0.0 listens on every address the host has, which is what
+      a single-homed game host wants; a machine with more than one address can
+      name one here so the server is reachable on that address alone.
+    type: string
+    default: "0.0.0.0"
+    group: Server
+    validation:
+      pattern: '^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$'
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password that unlocks the in-game admin menu, where the world can be
+      saved and players managed. Written to IngameAdminPassword under
+      [SystemSettings]; empty leaves admin tools closed to everyone. Kept in
+      clear text in the file, so the panel masks it.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: SystemSettings, key: IngameAdminPassword }
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      The message a player sees on joining, written to DefaultMessageOfTheDay
+      under [SystemSettings]. Empty sends nothing.
+    type: string
+    default: "Welcome to Night of the Dead."
+    group: Access
+    validation:
+      max_length: 256
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: SystemSettings, key: DefaultMessageOfTheDay }
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: save_name
+    label: World save name
+    description: >-
+      Which world the server loads or creates, written as SaveName under
+      [SystemSettings]. It is the folder name under LF/Saved/SaveGames, so it is
+      restricted to characters a folder name can carry; matching an uploaded
+      save is a matter of using the folder's own name. Changing it on an
+      existing server starts a second world and leaves the first on disk.
+    type: string
+    required: true
+    default: "world"
+    group: World
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9._-]+$'
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: SystemSettings, key: SaveName }
+
+  - key: autosave_hours
+    label: Autosave interval
+    description: >-
+      How often the world is saved, counted in in-game hours (SaveIntervalHour).
+      The game's own annotation says one in-game hour is five real minutes, so
+      the shipped 1 saves about every five real minutes and the field stops at a
+      full in-game day. The developer's example file uses 2.
+    type: int
+    default: 1
+    group: World
+    validation: { min: 1, max: 24 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: SystemSettings, key: SaveIntervalHour }
+
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      The preset the world runs on, written to Difficulty under [GameSettings].
+      Custom is the one that makes the detailed values in the last three groups
+      apply; every other preset uses the game's own numbers and ignores them.
+    type: select
+    default: "Normal"
+    group: World
+    options: ["Peaceful", "Easy", "Normal", "Hard", "Survival", "Challenge", "Legend", "Custom"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: GameSettings, key: Difficulty }
+
+  - key: game_mode
+    label: PvP or PvE
+    description: >-
+      Whether players can damage each other's characters and buildings, written
+      as MODSelect. The game's numbering reads backwards to most people: 1 is
+      PvE and 0 is PvP, which is the order this field shows.
+    type: select
+    default: "1"
+    group: World
+    options: ["1", "0"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/General", key: MODSelect }
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: no_wave
+    label: No nightly waves
+    description: >-
+      Turns the nightly horde off entirely, so only the world's ordinary
+      population remains. 1 disables waves, 0 leaves them on.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/General", key: NoWave }
+
+  - key: no_building_blocker
+    label: No building restriction zone
+    description: >-
+      Removes the restricted area that otherwise forbids building in it. 1
+      removes the restriction, 0 keeps it.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/General", key: NoSpawnBuildingBlocker }
+
+  - key: no_zombie_respawn
+    label: No zombie respawn
+    description: >-
+      Stops cleared zombies from being replaced while the server runs, so a
+      swept area stays swept until the world reloads. 1 disables respawning.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/General", key: NoZombieRespawn }
+
+  - key: natural_object_respawn
+    label: Natural objects respawn
+    description: >-
+      Whether trees, rocks and plants grow back after being harvested. 1
+      respawns them, 0 leaves a stripped island stripped.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/General", key: NaturalObjectRespawn }
+
+  - key: synthetic_object_respawn
+    label: Synthetic objects respawn
+    description: >-
+      Whether the lootable man-made containers and debris refill over time. 1
+      respawns them, 0 leaves them looted.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/General", key: SyntheticObjectRespawn }
+
+  - key: no_generator_trouble
+    label: No generator breakdowns
+    description: >-
+      Stops generators from breaking down and needing repair. 1 disables the
+      breakdown, 0 keeps it.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/General", key: NoGeneratorTrouble }
+
+  - key: no_death_research_drop
+    label: No research lost on death
+    description: >-
+      Keeps a player's research data when they die instead of dropping it with
+      the body. 1 keeps it, 0 drops it.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/General", key: NoDeathResearchDrop }
+
+  - key: drop_items_on_exit
+    label: Drop items on exit
+    description: >-
+      Whether a player's inventory is dropped in the world when they leave the
+      session, which decides whether logging out is a way to keep gear. 1 drops
+      it, 0 carries it out with them.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/General", key: DropItemsOnExit }
+
+  - key: no_team_kill
+    label: No team kill
+    description: >-
+      Stops players damaging each other even on a PvP server, which is how a
+      co-op group that still wants PvP buildings plays. 1 blocks team damage,
+      0 allows it. The community template defaults this to 1; the game's own
+      file ships 0, which is what this module keeps.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/General", key: NoTeamKill }
+
+  - key: building_corrode
+    label: Building decay when inactive
+    description: >-
+      Lets an inactive player's buildings decay after five days, which is what
+      keeps an abandoned base from holding a spot for ever. 1 enables the decay,
+      0 keeps every building standing.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/General", key: UsePlayerBuildingCorrode }
+
+  - key: max_wave_spawn
+    label: Wave zombie limit
+    description: >-
+      The most wave zombies the server spawns at once (MaxWaveSpawnCount), from
+      the six-step scale the game publishes. It is the setting that decides
+      whether a wave is playable on the host: each one is simulated, so a
+      crowded server wants a smaller number. The developer's example file
+      carries 600, which is not one of the six values it lists; 200 is the one
+      the community template marks as the default.
+    type: select
+    default: "200"
+    group: Rules
+    options: ["50", "100", "200", "400", "800", "2000"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/General", key: MaxWaveSpawnCount }
+
+  - key: hardcore
+    label: Hardcore
+    description: >-
+      Turns the hardcore rules on. The game's own file keeps this key beside the
+      other general switches, which is where this module writes it; the
+      community template's settings list files it under the detail section
+      instead. 1 enables hardcore, 0 leaves the standard rules.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/General", key: Hardcore }
+
+  # ---------------------------------------------------------------------------
+  # Zombies and animals - the [GameSettings/Basic] block, used only on Custom
+  # ---------------------------------------------------------------------------
+  - key: normal_zombie_health
+    label: Light zombie health
+    description: >-
+      Light zombie hit points on the game's 0-100 scale. Ignored unless the
+      difficulty is Custom.
+    type: int
+    default: 17
+    group: Zombies and animals
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: NormalZombieHealth }
+
+  - key: special_zombie_health
+    label: Heavy zombie health
+    description: >-
+      Heavy zombie hit points on the same 0-100 scale. Ignored unless the
+      difficulty is Custom.
+    type: int
+    default: 17
+    group: Zombies and animals
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: SpecialZombieHealth }
+
+  - key: giant_zombie_health
+    label: Giant zombie health
+    description: >-
+      Giant zombie hit points on the same 0-100 scale. Ignored unless the
+      difficulty is Custom.
+    type: int
+    default: 17
+    group: Zombies and animals
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: GiantZombieHealth }
+
+  - key: boss_zombie_health
+    label: Unique zombie health
+    description: >-
+      The health of the boss-class zombies on the same 0-100 scale
+      (BossZombieHealth). It is in the developer's published key list and in the
+      community template's settings; the maintained hosting recipe's copy of the
+      file does not carry it. Ignored unless the difficulty is Custom.
+    type: int
+    default: 17
+    group: Zombies and animals
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: BossZombieHealth }
+
+  - key: zombie_damage
+    label: Zombie damage
+    description: >-
+      How hard a zombie hits, on the same 0-100 scale. Ignored unless the
+      difficulty is Custom.
+    type: int
+    default: 25
+    group: Zombies and animals
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: ZombieDamage }
+
+  - key: zombie_speed
+    label: Zombie movement speed
+    description: >-
+      How fast zombies move, on the same 0-100 scale. Ignored unless the
+      difficulty is Custom.
+    type: int
+    default: 37
+    group: Zombies and animals
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: ZombieMovementSpeed }
+
+  - key: world_zombie_spawn
+    label: World zombie amount
+    description: >-
+      How many zombies the world itself keeps around the island, on the same
+      0-100 scale. Ignored unless the difficulty is Custom.
+    type: int
+    default: 25
+    group: Zombies and animals
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: WorldZombieSpawn }
+
+  - key: wave_zombie_health
+    label: Wave zombie health
+    description: >-
+      The hit-point multiplier applied to zombies a wave spawns, on the same
+      0-100 scale. Ignored unless the difficulty is Custom.
+    type: int
+    default: 25
+    group: Zombies and animals
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: WaveZombieHealth }
+
+  - key: wave_normal_amount
+    label: Wave light zombie amount
+    description: >-
+      How many light zombies a wave brings, on the same 0-100 scale. Ignored
+      unless the difficulty is Custom.
+    type: int
+    default: 44
+    group: Zombies and animals
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: WaveNormalZombieAmount }
+
+  - key: wave_special_amount
+    label: Wave heavy zombie amount
+    description: >-
+      How many heavy zombies a wave brings, on the same 0-100 scale. Ignored
+      unless the difficulty is Custom.
+    type: int
+    default: 18
+    group: Zombies and animals
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: WaveSpecialZombieAmount }
+
+  - key: wave_giant_amount
+    label: Wave giant zombie amount
+    description: >-
+      How many giant zombies a wave brings, on the same 0-100 scale. Ignored
+      unless the difficulty is Custom.
+    type: int
+    default: 21
+    group: Zombies and animals
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: WaveGiantZombieAmount }
+
+  - key: animal_health
+    label: Animal health
+    description: >-
+      Animal hit points on the same 0-100 scale. Ignored unless the difficulty
+      is Custom.
+    type: int
+    default: 17
+    group: Zombies and animals
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: AnimalHealth }
+
+  - key: animal_damage
+    label: Animal attack damage
+    description: >-
+      How hard an animal hits, on the same 0-100 scale. Ignored unless the
+      difficulty is Custom.
+    type: int
+    default: 18
+    group: Zombies and animals
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: AnimalDamage }
+
+  - key: world_normal_respawn
+    label: Light zombie respawn delay
+    description: >-
+      The delay in seconds before the world repopulates a light zombie, one of
+      the five values the game lists. Ignored unless the difficulty is Custom.
+    type: select
+    default: "120"
+    group: Zombies and animals
+    options: ["30", "60", "120", "180", "240"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: WorldNormalZombieRespawnTime }
+
+  - key: world_special_respawn
+    label: Heavy zombie respawn delay
+    description: >-
+      The delay in seconds before the world repopulates a heavy zombie, one of
+      the five values the game lists. Ignored unless the difficulty is Custom.
+    type: select
+    default: "600"
+    group: Zombies and animals
+    options: ["120", "300", "600", "900", "1200"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: WorldSpecialZombieRespawnTime }
+
+  - key: world_giant_respawn
+    label: Giant zombie respawn delay
+    description: >-
+      The delay in seconds before the world repopulates a giant zombie, one of
+      the five values the game lists. Ignored unless the difficulty is Custom.
+    type: select
+    default: "600"
+    group: Zombies and animals
+    options: ["120", "300", "600", "900", "1200"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Basic", key: WorldGiantZombieRespawnTime }
+
+  # ---------------------------------------------------------------------------
+  # Resources and power - the [GameSettings/Advanced] block, used only on Custom
+  # ---------------------------------------------------------------------------
+  - key: no_exp_loss
+    label: No experience lost on death
+    description: >-
+      Keeps a player's experience when they die. 1 keeps it, 0 applies the
+      normal loss. Ignored unless the difficulty is Custom.
+    type: select
+    default: "0"
+    group: Resources and power
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: NoExperienceLoss }
+
+  - key: no_death_item_drop
+    label: No item drop on death
+    description: >-
+      Keeps a player's inventory when they die. 1 keeps everything, 0 drops it
+      where they fell. Ignored unless the difficulty is Custom.
+    type: select
+    default: "0"
+    group: Resources and power
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: NoDeathItemDrop }
+
+  - key: no_death_equipment_drop
+    label: No equipment drop on death
+    description: >-
+      Keeps worn equipment when a player dies, separately from the inventory
+      above. 1 keeps it, 0 drops it. Ignored unless the difficulty is Custom.
+    type: select
+    default: "0"
+    group: Resources and power
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: NoDeathEquipmentItemDrop }
+
+  - key: research_consumption
+    label: Research data consumption
+    description: >-
+      How much research data a research costs, on the 0-100 scale. Ignored
+      unless the difficulty is Custom.
+    type: int
+    default: 50
+    group: Resources and power
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: ResearchDataConsumption }
+
+  - key: fish_speed
+    label: Fish speed
+    description: >-
+      How quickly the fishing minigame's meter moves, on the 0-100 scale.
+      Ignored unless the difficulty is Custom.
+    type: int
+    default: 66
+    group: Resources and power
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: FishSpeed }
+
+  - key: fishing_gauge
+    label: Fishing gauge decrease
+    description: >-
+      How fast the fishing gauge drains, on the 0-100 scale (the game calls the
+      in-game setting Fish Power). Ignored unless the difficulty is Custom.
+    type: int
+    default: 40
+    group: Resources and power
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: FishingGaugeDecrease }
+
+  - key: high_grade_drop
+    label: High-grade equipment drop rate
+    description: >-
+      How often superior or better equipment drops, on the 0-100 scale.
+      Ignored unless the difficulty is Custom.
+    type: int
+    default: 40
+    group: Resources and power
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: SuperiorOrHigherEquipmentGainMultiplier }
+
+  - key: building_hit
+    label: Building hit points
+    description: >-
+      How much damage a player-built structure takes, on the 0-100 scale.
+      Ignored unless the difficulty is Custom.
+    type: int
+    default: 90
+    group: Resources and power
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: BuildingHit }
+
+  - key: trap_damage
+    label: Trap attack damage
+    description: >-
+      How much damage a trap deals, on the 0-100 scale. Ignored unless the
+      difficulty is Custom.
+    type: int
+    default: 66
+    group: Resources and power
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: TrapDamage }
+
+  - key: build_refund
+    label: Materials returned on destruction
+    description: >-
+      The share of a destroyed structure's materials a player gets back, on the
+      0-100 scale. Ignored unless the difficulty is Custom.
+    type: int
+    default: 30
+    group: Resources and power
+    validation: { min: 0, max: 100 }
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: ResourcesReturnedAfterBuildingDestroyed }
+
+  - key: xp_gain
+    label: Experience gained
+    description: >-
+      The experience multiplier, one of the five values the game lists. Ignored
+      unless the difficulty is Custom.
+    type: select
+    default: "1"
+    group: Resources and power
+    options: ["1", "2", "3", "4", "5"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: AmountOfExperienceGained }
+
+  - key: resource_acquisition
+    label: Item obtained amount
+    description: >-
+      How many items one harvest yields, one of the three values the game
+      lists. Ignored unless the difficulty is Custom.
+    type: select
+    default: "1"
+    group: Resources and power
+    options: ["1", "2", "3"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: ResourceAcquisition }
+
+  - key: initial_food
+    label: Starting food
+    description: >-
+      The food a new character starts with, one of the seven values the game
+      lists. Ignored unless the difficulty is Custom.
+    type: select
+    default: "10"
+    group: Resources and power
+    options: ["0", "1", "2", "5", "10", "12", "15"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: InitialFoodAmount }
+
+  - key: natural_respawn_time
+    label: Natural object respawn time
+    description: >-
+      How long a harvested tree, rock or plant takes to come back, in seconds,
+      one of the seven values the game lists. It only has an effect when natural
+      object respawning is on. Ignored unless the difficulty is Custom.
+    type: select
+    default: "720"
+    group: Resources and power
+    options: ["240", "360", "480", "600", "720", "840", "960"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: NaturalObjectRespawnTime }
+
+  - key: synthetic_respawn_time
+    label: Synthetic object respawn time
+    description: >-
+      How long a looted container or debris pile takes to come back, in
+      seconds, one of the seven values the game lists. It only has an effect
+      when synthetic object respawning is on. Ignored unless the difficulty is
+      Custom.
+    type: select
+    default: "720"
+    group: Resources and power
+    options: ["240", "360", "480", "600", "720", "840", "960"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: SyntheticObjectRespawnTime }
+
+  - key: farm_output
+    label: Farm production amount
+    description: >-
+      How much a farm harvest yields, from half to double. Ignored unless the
+      difficulty is Custom.
+    type: select
+    default: "1.25"
+    group: Resources and power
+    options: ["1", "1.25", "1.5", "1.75", "2"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: FarmResourceOutput }
+
+  - key: machine_output
+    label: Machine production amount
+    description: >-
+      How much a production machine yields per cycle. The developer's example
+      file carries 1.25, which is not one of the values its own list gives, so
+      the module offers the five values and follows the community template at
+      1.5. Ignored unless the difficulty is Custom.
+    type: select
+    default: "1.5"
+    group: Resources and power
+    options: ["0.5", "1", "1.5", "2", "2.5"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: MachineResourceOutput }
+
+  - key: animal_trap_time
+    label: Animal trap time
+    description: >-
+      How long an animal trap takes to fill, as a multiplier on the base time.
+      Ignored unless the difficulty is Custom.
+    type: select
+    default: "1"
+    group: Resources and power
+    options: ["0.5", "1", "1.5", "2", "2.5"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: AnimalTrapTime }
+
+  - key: farm_production_time
+    label: Farm production time
+    description: >-
+      How long a farm cycle takes, as a multiplier on the base time. Ignored
+      unless the difficulty is Custom.
+    type: select
+    default: "1"
+    group: Resources and power
+    options: ["0.5", "1", "1.5"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: FarmResourceProductionTime }
+
+  - key: machine_production_time
+    label: Machine production time
+    description: >-
+      How long a production machine's cycle takes, as a multiplier on the base
+      time. Ignored unless the difficulty is Custom.
+    type: select
+    default: "1"
+    group: Resources and power
+    options: ["0.5", "1", "1.5"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: MachineResourceProductionTime }
+
+  - key: electric_generation
+    label: Power generated
+    description: >-
+      How much power a generator produces, as a multiplier. Ignored unless the
+      difficulty is Custom.
+    type: select
+    default: "1"
+    group: Resources and power
+    options: ["0.5", "1", "1.5", "2", "2.5"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: ElectricGeneration }
+
+  - key: electric_consumption
+    label: Power consumption
+    description: >-
+      How much power a device draws, as a multiplier. Ignored unless the
+      difficulty is Custom.
+    type: select
+    default: "1"
+    group: Resources and power
+    options: ["0.5", "1", "1.5"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: ElectricConsumption }
+
+  - key: electric_limit
+    label: Power limit
+    description: >-
+      The overcurrent limit of the power network, as a multiplier. Ignored
+      unless the difficulty is Custom.
+    type: select
+    default: "1"
+    group: Resources and power
+    options: ["0.5", "1", "1.5", "2", "2.5"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: ElectricOvercurrentLimit }
+
+  - key: electric_standby
+    label: Standby power
+    description: >-
+      How much power an idle device draws, as a multiplier. Ignored unless the
+      difficulty is Custom.
+    type: select
+    default: "1"
+    group: Resources and power
+    options: ["0.5", "1", "1.5"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Advanced", key: ElectricStandbyPower }
+
+  # ---------------------------------------------------------------------------
+  # Detail
+  # ---------------------------------------------------------------------------
+  - key: day_length
+    label: Day length
+    description: >-
+      How long one in-game day lasts, in real seconds (OneDayTime), one of the
+      seven values the game lists. It changes how much time a night leaves for
+      building, which is the setting most servers tune first.
+    type: select
+    default: "240"
+    group: Detail
+    options: ["60", "120", "180", "240", "300", "360", "420"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Detail", key: OneDayTime }
+
+  - key: unlock_all_buildings
+    label: Unlock all buildings
+    description: >-
+      Starts every building with no research requirement, which is what a
+      creative or testing server wants. 1 unlocks them, 0 leaves progression
+      alone.
+    type: select
+    default: "0"
+    group: Detail
+    options: ["0", "1"]
+    file: { path: LF/Saved/Config/ServerSettings.ini, format: ini, section: "GameSettings/Detail", key: UnlockAllBuilding }

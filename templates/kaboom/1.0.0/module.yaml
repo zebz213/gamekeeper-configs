@@ -1,0 +1,310 @@
+schema: 1
+id: kaboom
+name: Kaboom!
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1574670/
+description: >-
+  Kaboom! dedicated server: the Steam Tool app 1574860 published beside game app
+  1574670. SteamCMD writes a native Linux Unity build into 1574860/ whose whole
+  session is the command line: the bind address, the game and query sockets, and
+  sixteen game settings as `+key value` tokens. It binds no settings file — the
+  community template declares none and the build reads none — so every operator
+  value below is an argument. The Tool publishes a Linux depot only, so this
+  module claims a Linux host; readiness is the build's own `Server started
+  listening` line and the console is standard input. The Tool carries no Steam
+  client library, so the plan also fetches Valve's redistributable app 1007 into
+  the same directory. A download needs a Steam account that owns Kaboom!: an
+  anonymous login answers `No subscription`.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Tool 1574860 lists one depot only, 1574861 for linux x86-64, and no arm64
+    depot. No card has tried this Unity headless build under an emulator, so
+    this module claims no arm64 host.
+steam:
+  app_id: 1574860
+  install_dir: "1574860"
+
+# Read from api.steamcmd.net/v1/info/1574860 on 2026-11-18: type Tool ("Kaboom!
+# Dedicated Server"), public build 7262215, parent game app 1574670, one content
+# depot — 1574861, oslist linux, 370,248,261 bytes. The app lists no Windows
+# depot, which is why the vendor's game-server note says Windows needs Docker.
+#
+# Two applications, not one. The Tool's depot carries no steamclient.so, and the
+# seed template opens with a "Steam Common Components" stage that installs app
+# 1007 (Steamworks SDK Redist) into the same 1574860 directory. That app's linux
+# depot is 1006 at 111,284,048 bytes and lands steamclient.so at the root and in
+# linux64/ — the directory LD_LIBRARY_PATH already names. The two depots measure
+# 370,248,261 + 111,284,048 = 481,532,309 bytes, the catalogue row's figure.
+install:
+  - { type: steamcmd, app_id: 1574860 }
+  - { type: steamcmd, app_id: 1007 }
+update:
+  - { type: steamcmd, app_id: 1574860, validate: true }
+  - { type: steamcmd, app_id: 1007, validate: true }
+
+runtime:
+  executable: 1574860/LinuxHeadless_Core.x86_64
+  # The build runs from the directory SteamCMD filled, beside its own linux64/
+  # libraries and the redistributable's steamclient.so.
+  working_dir: "1574860"
+  env:
+    # The Unity build loads its bundled libraries from linux64/ beside the
+    # executable; the vendor template's own LD_LIBRARY_PATH names it and a Linux
+    # loader does not search there on its own. The redistributable app's
+    # steamclient.so also lands in that directory.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/1574860/linux64"
+    # The server authenticates as the game, not as the Tool it was installed
+    # from.
+    SteamAppId: "1574670"
+  args:
+    # The bind address and the two sockets the launch line moves. The build
+    # parses `+flag value` pairs, and every game setting below is one of them.
+    - "+ip"
+    - "0.0.0.0"
+    - "+port"
+    - "{{ .game_port }}"
+    - "+queryport"
+    - "{{ .query_port }}"
+    - "+servername"
+    - "{{ .server_name }}"
+    - "+region"
+    - "{{ .region }}"
+    - "+botmode"
+    - "{{ .bot_mode }}"
+    - "+respawndelay"
+    - "{{ .respawn_delay }}"
+    - "+saferespawntime"
+    - "{{ .safe_respawn_time }}"
+    - "+autolobby"
+    - "{{ .auto_lobby }}"
+    - "+joinmidmatch"
+    - "{{ .join_mid_match }}"
+    - "+startonfirstjoin"
+    - "{{ .start_on_first_join }}"
+    - "+lobbyminplayers"
+    - "{{ .lobby_min_players }}"
+    - "+lobbyholdtime"
+    - "{{ .lobby_hold_time }}"
+    - "+lobbyfulltime"
+    - "{{ .lobby_full_time }}"
+    - "+lobbyovertime"
+    - "{{ .lobby_over_time }}"
+    - "+matchlength"
+    - "{{ .match_length }}"
+    - "+lowmatchtime"
+    - "{{ .low_match_time }}"
+    - "+specialskins"
+    - "{{ .special_skins }}"
+    - "+aigpuacceleration"
+    - "{{ .ai_gpu_acceleration }}"
+  stop:
+    # The build's console answers `stop`; a signal is the fallback for a
+    # process that stopped reading its input.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The vendor template lists all three sockets as both protocols. The launch
+  # line carries the game and query numbers; the RCON listener is bound at its
+  # own default and the build takes no token for it, so it is declared rather
+  # than passed. A number on UDP and TCP is two keys with the same default.
+  - { key: game, label: "Game traffic (UDP)", protocol: udp, default: 7777 }
+  - { key: game_tcp, label: "Game traffic (TCP, same number)", protocol: tcp, default: 7777 }
+  - { key: query, label: "Steam query (UDP)", protocol: udp, default: 27015 }
+  - { key: query_tcp, label: "Steam query (TCP, same number)", protocol: tcp, default: 27015 }
+  - { key: rcon, label: "RCON listener (TCP, fixed)", protocol: tcp, default: 40100 }
+
+variable_groups:
+  - name: Server
+  - name: Bots and lobby
+  - name: Match
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server lists under in the game's browser. Passed as
+      `+servername "value"`; the build writes nothing to disk.
+    type: string
+    required: true
+    default: Gamekeeper Kaboom Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: region
+    label: Region
+    description: >-
+      Region the server advertises. The build takes the numeric code, not the
+      name; the options are the codes the vendor template ships.
+    type: select
+    default: "0"
+    options: ["0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "210", "220", "999"]
+    group: Server
+
+  - key: bot_mode
+    label: Bot mode
+    description: >-
+      How the server fills a match with bots: none, top the lobby up to its
+      minimum, fill every remaining space, or only replace players who leave.
+    type: select
+    default: NoBots
+    options: [NoBots, MaintainMinimum, FillRemainingSpaces, ReplaceLeaversOnly]
+    group: Bots and lobby
+
+  - key: respawn_delay
+    label: Respawn delay (seconds)
+    description: Seconds a player waits before respawning after a death.
+    type: int
+    default: 5
+    group: Bots and lobby
+    validation: { min: 0, max: 300 }
+
+  - key: safe_respawn_time
+    label: Safe respawn time (seconds)
+    description: >-
+      Seconds of spawn protection after a respawn, during which the player
+      cannot be hit.
+    type: int
+    default: 2
+    group: Bots and lobby
+    validation: { min: 0, max: 60 }
+
+  - key: auto_lobby
+    label: Automatic lobby
+    description: >-
+      Start the lobby without an operator command once the first player joins.
+      The build spells a boolean `True` or `False` on the command line, so the
+      selector carries that spelling.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: Bots and lobby
+
+  - key: join_mid_match
+    label: Join mid-match
+    description: >-
+      Let players join a match already in progress, spelled `True` or `False`
+      by the build.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: Bots and lobby
+
+  - key: start_on_first_join
+    label: Start on first join
+    description: >-
+      Begin the match the moment the first player arrives rather than waiting
+      for the lobby to fill.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: Bots and lobby
+
+  - key: lobby_min_players
+    label: Lobby minimum players
+    description: >-
+      Players the lobby waits for before a match can start. The build refuses
+      fewer than two.
+    type: int
+    default: 4
+    group: Bots and lobby
+    validation: { min: 2, max: 8 }
+
+  - key: lobby_hold_time
+    label: Lobby hold time (seconds)
+    description: >-
+      Seconds the lobby stays open after it reaches its minimum, before the
+      countdown starts.
+    type: int
+    default: 20
+    group: Bots and lobby
+    validation: { min: 0, max: 600 }
+
+  - key: lobby_full_time
+    label: Lobby full time (seconds)
+    description: >-
+      Seconds the countdown runs when the lobby is full. The build reads this
+      as `+lobbyfulltime`.
+    type: int
+    default: 20
+    group: Bots and lobby
+    validation: { min: 0, max: 600 }
+
+  - key: lobby_over_time
+    label: Lobby over time (seconds)
+    description: >-
+      Seconds the lobby keeps waiting once its hold time passes and the match
+      has not filled. The build reads this as `+lobbyovertime`, a different key
+      from the full-lobby value above.
+    type: int
+    default: 120
+    group: Bots and lobby
+    validation: { min: 0, max: 900 }
+
+  - key: match_length
+    label: Match length (seconds)
+    description: Seconds a match runs before the server ends it on time.
+    type: int
+    default: 300
+    group: Match
+    validation: { min: 30, max: 3600 }
+
+  - key: low_match_time
+    label: Low match time (seconds)
+    description: >-
+      Seconds left on the clock when the server announces the match is nearly
+      over.
+    type: int
+    default: 60
+    group: Match
+    validation: { min: 0, max: 600 }
+
+  - key: special_skins
+    label: Special skins
+    description: >-
+      Allow the game's special character skins. Spelled `True` or `False` on
+      the command line.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Match
+
+  - key: ai_gpu_acceleration
+    label: AI GPU acceleration
+    description: >-
+      Let the server compute bot AI on the GPU. Off by default, because a
+      headless host without a usable GPU driver fails to start the compute
+      path.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: Match
+
+health:
+  # The seed records this line as the build's ready marker.
+  type: none
+  log_pattern: 'Server started listening'
+  interval: 1s
+  ready_timeout: 2m
+
+console:
+  # The build reads console commands from standard input and answers on
+  # standard output; `stop` is its shutdown word.
+  mode: stdin
+
+# No backup block: the server keeps no settings file, no saves and no operator
+# content — every value lives in the panel's instance row and is passed on the
+# command line, and an app_update restores the build. The logs a run leaves
+# behind are diagnostics, not state worth restoring.
+
+mods:
+  # The game ships its content in the depot: no Workshop category on app
+  # 1574670, no loader and no content directory the server mounts. It names no
+  # store, so the Mods view offers none rather than inviting an upload that
+  # could never load.
+  loader: none

@@ -1,0 +1,1270 @@
+schema: 1
+id: humanitz
+name: "HumanitZ"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1766060/
+description: >-
+  HumanitZ dedicated server, the free Steam Tool app 2728330 for the game app
+  1766060. The depot is one Unreal shipping build, HumanitZServer, which takes
+  the game and query sockets and the server name on the command line and reads
+  its rules from HumanitZServer/GameServerSettings.ini, the sectioned file the
+  game's own REF_GameServerSettings.ini documents. This module claims
+  linux-amd64 only: the vendor's template installs Linux from Steam's
+  `linuxbranch` branch and Windows from the public one, the schema carries one
+  branch per module, and a Windows module is therefore a separate change rather
+  than a guess. Readiness is the engine's own initialisation line, and the panel's
+  console is Source RCON on RConPort.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 2728330 lists one content depot (2728331) with no oslist and no arm64
+    architecture, plus the borrowed Steam client depots 1004 and 1006. The
+    linuxbranch manifest is an x86_64 Unreal shipping build and nothing here
+    claims an arm64 host.
+
+# Read from api.steamcmd.net/v1/info/2728330 on 2026-11-18: type Tool,
+# freetodownload 1. Depot 2728331 is the whole install; its public manifest is
+# 1,285,231,140 bytes and its `linuxbranch` manifest, which this module
+# installs, is 1,440,311,795 bytes. The borrowed Linux Steam library depot 1006
+# from app 1007 is 111,284,048, so a Linux install measures 1,551,595,843 bytes
+# - the figure the catalogue row carries. The public branch's manifest equals
+# the `windowsbranch` one, which is why the Linux lane needs the branch: the
+# public build is the Windows one.
+steam:
+  app_id: 2728330
+  # The vendor's own template installs Linux from this branch and Windows from
+  # the public one. The two builds are not interchangeable.
+  branch: linuxbranch
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 2728330 }
+  # The server writes its Saved tree on the first start; GameServerSettings.ini
+  # is built from this module's bindings before that, so no mkdir is needed.
+update:
+  - { type: steamcmd, app_id: 2728330, validate: true }
+
+runtime:
+  executable: HumanitZServer/Binaries/Linux/HumanitZServer-Linux-Shipping
+  # The engine resolves HumanitZServer/Saved against the directory the process
+  # starts in, which is the install root the depot wrote.
+  working_dir: .
+  args:
+    # The project token the shipping binary is started with, as the vendor's
+    # template spells it.
+    - HumanitZServer
+    - "-Port={{ .game_port }}"
+    # The socket Steam queries the server on for its player list.
+    - "-QueryPort={{ .query_port }}"
+    # The name the server is listed under. It is a launch argument and not a
+    # GameServerSettings.ini key, so it carries no file binding.
+    - "-SteamServerName={{ .server_name }}"
+    # Without -stdout the Unreal log stays in the engine's own device and the
+    # panel's console sees nothing, including the readiness line below.
+    - "-stdout"
+  env:
+    # The depot ships Steam's client library in linux64/ beside the project
+    # folder, and the shipping binary dlopen()s it. The vendor template exports
+    # this path before the binary starts; the game's own HumanitZServer.sh does
+    # the same for the wrapper it launches.
+    LD_LIBRARY_PATH: "./linux64"
+    # The server is Steam Tool 2728330 while the game is 1766060. Steam's server
+    # API registers the process as the game, which is what the server browser
+    # lists; the vendor template sets the same value for that reason. Rendered
+    # only: a native run has not been observed to confirm it.
+    SteamAppId: "1766060"
+  stop:
+    # The world saves through the engine's own shutdown path, so the signal is
+    # SIGTERM with a generous timeout rather than a kill.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # The game's own numbers: 7777 for game traffic on both protocols, 27015/udp
+  # for Steam queries and 8888/tcp for RCON. A port key carries one protocol, so
+  # the game port is declared twice on the same number and a fresh instance
+  # allocates one number for both.
+  - { key: game, label: Game, protocol: udp, default: 7777 }
+  - { key: game_tcp, label: Game (TCP), protocol: tcp, default: 7777 }
+  - { key: query, label: Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON, protocol: tcp, default: 8888 }
+
+variable_groups:
+  - name: Server listing
+  - name: Access
+  - name: World
+  - name: Loot
+  - name: Difficulty
+  - name: Companions
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server listing
+  #
+  # Every key here is one entry in HumanitZServer/GameServerSettings.ini, the
+  # file the game's own REF_GameServerSettings.ini documents and the file the
+  # server reads at start. The panel edits one key in place and leaves every key
+  # it does not declare, and every comment, exactly where the game wrote it.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under, passed as -SteamServerName, the
+      switch the game's own ReadMe and the vendor template both use. Avoid the
+      word "Official", which the developers warn can keep a server out of the
+      public list. The settings file has its own ServerName key; this module
+      leaves it alone and names the server on the command line instead.
+    type: string
+    required: true
+    default: "HumanitZ Server"
+    group: Server listing
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    flag: -SteamServerName
+
+  - key: save_name
+    label: Save name
+    description: >-
+      Name of the save the server writes under HumanitZServer/Saved. Changing it
+      starts a new world and hides the old one from the server, so treat it as a
+      world identity rather than a label. Written to
+      HumanitZServer/GameServerSettings.ini as SaveName, in the [Host Settings]
+      section.
+    type: string
+    required: true
+    default: DedicatedSaveMP
+    group: Server listing
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: Host Settings
+      key: SaveName
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players the server admits at once. Sixteen is the game's own
+      value; the vendor template caps the field at twenty-four, and the game's
+      reference file documents no ceiling of its own. Written to
+      HumanitZServer/GameServerSettings.ini as MaxPlayers.
+    type: int
+    default: 16
+    group: Server listing
+    validation: { min: 1, max: 24 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: Host Settings
+      key: MaxPlayers
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to join; empty leaves the server open. Written
+      to HumanitZServer/GameServerSettings.ini as Password and masked by the
+      panel. It is not the admin password.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: Host Settings
+      key: Password
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password that unlocks the in-game admin commands (`/adminaccess`).
+      Written to HumanitZServer/GameServerSettings.ini as AdminPass and masked by
+      the panel.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: Host Settings
+      key: AdminPass
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the panel's Source RCON console sends to the server, and the one
+      an operator's own RCON tool uses. Written to
+      HumanitZServer/GameServerSettings.ini as RCONPass and masked by the panel.
+      Empty leaves RCON unauthenticated, so the module requires it.
+    type: password
+    required: true
+    group: Access
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: Host Settings
+      key: RCONPass
+
+  - key: rcon_enabled
+    label: RCON listener
+    description: >-
+      Opens the server's Source RCON listener on RConPort. The panel's console
+      needs it, so it is on by default even though the game ships it off. Written
+      to HumanitZServer/GameServerSettings.ini as RCONEnabled.
+    type: bool
+    default: true
+    group: Access
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: Host Settings
+      key: RCONEnabled
+
+  - key: rcon_listen_port
+    label: RCON port
+    description: >-
+      The TCP port the RCON listener binds, written to
+      HumanitZServer/GameServerSettings.ini as RConPort. The number is the
+      panel's allocation for the declared `rcon` port, not an operator value.
+    type: int
+    port: rcon
+    group: Access
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: Host Settings
+      key: RConPort
+
+  - key: whitelist_only
+    label: Whitelist only
+    description: >-
+      Admits only the NetIDs listed in the server's F_MVPAccess.txt and
+      rejects everyone else. Off is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as OnlyAllowedPlayers, in the
+      [Host Settings] section. The file itself is created by hand in the
+      instance root.
+    type: bool
+    default: false
+    group: Access
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: Host Settings
+      key: OnlyAllowedPlayers
+
+  - key: reserve_slots
+    label: Reserved slots
+    description: >-
+      Slots kept for the players whose NetIDs are listed in
+      F_ReservedSlots.txt; 0 disables reservations and is the game's own value.
+      Written to HumanitZServer/GameServerSettings.ini as ReserveSlots, in the
+      [Host Settings] section.
+    type: int
+    default: 0
+    group: Access
+    validation: { min: 0 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: Host Settings
+      key: ReserveSlots
+
+  - key: use_global_ban_list
+    label: Use the global ban list
+    description: >-
+      Rejects players who are already banned on the developers' official
+      servers. On is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as UseGlobalBanList, in the
+      [Host Settings] section.
+    type: bool
+    default: true
+    group: Access
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: Host Settings
+      key: UseGlobalBanList
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: save_interval
+    label: Autosave interval
+    description: >-
+      Seconds between automatic saves of the world; 0 turns autosaving off.
+      Three hundred is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as SaveIntervalSec.
+    type: int
+    default: 300
+    group: World
+    unit: seconds
+    validation: { min: 0, max: 3600 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: SaveIntervalSec
+
+  - key: hide_death_notifications
+    label: Hide death notifications
+    description: >-
+      Keeps a player's death out of the chat; on is the game's own behaviour.
+      The game stores this as the positive NoDeathFeedback key rather than its
+      inverse, so the field reads "hide" where the game's file reads "no".
+      Written to HumanitZServer/GameServerSettings.ini as NoDeathFeedback, in
+      the [Host Settings] section.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: Host Settings
+      key: NoDeathFeedback
+
+  - key: no_join_feedback
+    label: Hide join and leave notifications
+    description: >-
+      Keeps player join and leave messages out of the chat; admins still see
+      them. On is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as the positive NoJoinFeedback
+      key, in the [Host Settings] section.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: Host Settings
+      key: NoJoinFeedback
+
+  - key: limited_spawns
+    label: Coast spawns only
+    description: >-
+      Limits a respawn to the random coast spawns, or the player's own spawn
+      point when one exists. Off is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as LimitedSpawns, in the
+      [Host Settings] section.
+    type: bool
+    default: false
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: Host Settings
+      key: LimitedSpawns
+
+  - key: permadeath
+    label: Permanent death
+    description: >-
+      A dead player loses the character and has to create a new one. Off is the
+      game's own value. Written to HumanitZServer/GameServerSettings.ini as
+      PermaDeath.
+    type: bool
+    default: false
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: PermaDeath
+
+  - key: on_death
+    label: What a death drops
+    description: >-
+      What a dead player loses: 0 loses nothing, 1 the backpack and the weapon in
+      hand, 2 those plus pockets and backpack, 3 everything including equipment.
+      Two is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as OnDeath.
+    type: int
+    default: 2
+    group: World
+    validation: { min: 0, max: 3 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: OnDeath
+
+  - key: respawn_timer
+    label: Respawn delay
+    description: >-
+      Seconds a dead player waits before respawning. Fifteen is the game's own
+      value. Written to HumanitZServer/GameServerSettings.ini as RespawnTimer.
+    type: int
+    default: 15
+    group: World
+    unit: seconds
+    validation: { min: 0, max: 300 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: RespawnTimer
+
+  - key: pvp
+    label: Player damage
+    description: >-
+      Whether players can damage each other. On is the game's own value. Written
+      to HumanitZServer/GameServerSettings.ini as PVP.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: PVP
+
+  - key: logout_timer
+    label: Logout delay
+    description: >-
+      Seconds a player must stand still before logging out while PVP is on; 0
+      turns the timer off. Thirty is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as LogoutTimer.
+    type: int
+    default: 30
+    group: World
+    unit: seconds
+    validation: { min: 0, max: 300 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: LogoutTimer
+
+  - key: air_drops
+    label: Air drops
+    description: >-
+      Whether airdrop events happen at all. On is the game's own value. Written
+      to HumanitZServer/GameServerSettings.ini as AirDrop.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: AirDrop
+
+  - key: air_drop_interval
+    label: Days between air drops
+    description: >-
+      In-game days between airdrops when they are enabled. One is the game's own
+      value. Written to HumanitZServer/GameServerSettings.ini as AirDropInterval.
+    type: int
+    default: 1
+    group: World
+    validation: { min: 1, max: 30 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: AirDropInterval
+
+  - key: weapon_break
+    label: Weapons break
+    description: >-
+      A weapon whose durability reaches zero breaks and leaves the inventory.
+      On is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as WeaponBreak.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: WeaponBreak
+
+  - key: max_owned_cars
+    label: Cars per player
+    description: >-
+      How many cars one player may own; more than this can be driven only as a
+      loan. Two is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as MaxOwnedCars.
+    type: int
+    default: 2
+    group: World
+    validation: { min: 0, max: 10 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: MaxOwnedCars
+
+  - key: multiplayer_sleep
+    label: Players can sleep
+    description: >-
+      Time passes when every player performs the sleep emote at once. Off is the
+      game's own value. Written to HumanitZServer/GameServerSettings.ini as
+      MultiplayerSleep.
+    type: bool
+    default: false
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: MultiplayerSleep
+
+  - key: freeze_time
+    label: Freeze time on an empty server
+    description: >-
+      Stops the in-game clock while nobody is online. On is the game's own
+      value. Written to HumanitZServer/GameServerSettings.ini as FreezeTime.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: FreezeTime
+
+  - key: free_build
+    label: Free building
+    description: >-
+      Lets players build without spending materials. On is the game's own value.
+      Written to HumanitZServer/GameServerSettings.ini as FreeBuild.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: FreeBuild
+
+  - key: no_build_zone
+    label: Protected build zones
+    description: >-
+      Keeps players from building inside certain zones. On is the game's own
+      value. Written to HumanitZServer/GameServerSettings.ini as NoBuildZone.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: NoBuildZone
+
+  - key: decay_days
+    label: Building decay
+    description: >-
+      Real days it takes for a spawn point at full health to disappear once it
+      starts decaying. Seven is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as Decay.
+    type: int
+    default: 7
+    group: World
+    validation: { min: 0, max: 90 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: Decay
+
+  - key: building_decay
+    label: Building decay
+    description: >-
+      Real days a player-built structure takes to decay fully once no spawn
+      point protects it; 0 disables building decay. Seven is the game's own
+      value. Written to HumanitZServer/GameServerSettings.ini as BuildingDecay,
+      in the [World Settings] section.
+    type: int
+    default: 7
+    group: World
+    validation: { min: 0 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: BuildingDecay
+
+  - key: allow_dismantle
+    label: Players can dismantle their buildings
+    description: >-
+      Lets a player take down a structure they built. On is the game's own
+      value. Written to HumanitZServer/GameServerSettings.ini as
+      AllowDismantle, in the [World Settings] section.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: AllowDismantle
+
+  - key: allow_house_dismantle
+    label: Players can dismantle house props
+    description: >-
+      Lets a player take down furniture and props found in the world's houses.
+      On is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as AllowHouseDismantle, in the
+      [World Settings] section.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: AllowHouseDismantle
+
+  - key: territory
+    label: Territory protection
+    description: >-
+      A spawn point claims the ground around it and only the owner's group may
+      build inside that area. On is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as Territory, in the [World
+      Settings] section.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: Territory
+
+  - key: pickup_cleanup
+    label: Dropped item cleanup
+    description: >-
+      In-game days before a dropped pickup is removed; 0 leaves it in the world
+      for good. Six is the game's own value. Items placed in the world are not
+      affected. Written to HumanitZServer/GameServerSettings.ini as
+      PickupCleanup, in the [World Settings] section.
+    type: int
+    default: 6
+    group: World
+    validation: { min: 0 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: PickupCleanup
+
+  - key: fake_building_cleanup
+    label: Blueprint cleanup
+    description: >-
+      Minutes before the white blueprint building is removed; 0 disables the
+      cleanup. Three thousand is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as FakeBuildingCleanup, in the
+      [World Settings] section.
+    type: int
+    default: 3000
+    group: World
+    validation: { min: 0 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: FakeBuildingCleanup
+
+  - key: recycle_car
+    label: Car recycling
+    description: >-
+      Real days after which a claimed car goes back into the world pool and
+      respawns somewhere else; 0 keeps cars with their owners permanently.
+      Fourteen is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as RecycleCar, in the [World
+      Settings] section.
+    type: int
+    default: 14
+    group: World
+    validation: { min: 0 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: RecycleCar
+
+  - key: sleep_deprivation
+    label: Sleep deprivation
+    description: >-
+      Whether staying awake carries a penalty. On is the game's own value, and
+      it is separate from multiplayer_sleep, which decides whether time passes
+      while everyone sleeps. Written to HumanitZServer/GameServerSettings.ini as
+      Sleep, in the [World Settings] section.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: Sleep
+
+  - key: voice_chat
+    label: Voice chat
+    description: >-
+      Whether the server relays proximity voice. On is the game's own value.
+      Written to HumanitZServer/GameServerSettings.ini as Voip.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: Voip
+
+  - key: loot_respawn
+    label: Loot respawns
+    description: >-
+      Whether loot containers and pickup items come back at all. On is the
+      game's own value. Written to HumanitZServer/GameServerSettings.ini as
+      LootRespawn.
+    type: bool
+    default: true
+    group: Loot
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: LootRespawn
+
+  - key: loot_respawn_timer
+    label: Container respawn time
+    description: >-
+      Minutes before a loot container respawns when loot respawn is on. Sixty is
+      the game's own value. Written to HumanitZServer/GameServerSettings.ini as
+      LootRespawnTimer.
+    type: int
+    default: 60
+    group: Loot
+    validation: { min: 0, max: 600 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: LootRespawnTimer
+
+  - key: pickup_respawn_timer
+    label: Pickup respawn time
+    description: >-
+      Minutes before a pickup item respawns when loot respawn is on. Ninety is
+      the game's own value. Written to HumanitZServer/GameServerSettings.ini as
+      PickupRespawnTimer.
+    type: int
+    default: 90
+    group: Loot
+    validation: { min: 0, max: 600 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: PickupRespawnTimer
+
+  - key: rarity_food
+    label: Food rarity
+    description: >-
+      How common food loot is, 0 scarcest to 4 most abundant; two is the game's
+      own value. Written to HumanitZServer/GameServerSettings.ini as
+      RarityFood.
+    type: int
+    default: 2
+    group: Loot
+    validation: { min: 0, max: 4 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: RarityFood
+
+  - key: rarity_drink
+    label: Drink rarity
+    description: >-
+      How common drink loot is, 0 scarcest to 4 most abundant; two is the game's
+      own value. Written to HumanitZServer/GameServerSettings.ini as
+      RarityDrink.
+    type: int
+    default: 2
+    group: Loot
+    validation: { min: 0, max: 4 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: RarityDrink
+
+  - key: rarity_melee
+    label: Melee weapon rarity
+    description: >-
+      How common melee weapons are, 0 scarcest to 4 most abundant; two is the
+      game's own value. Written to HumanitZServer/GameServerSettings.ini as
+      RarityMelee.
+    type: int
+    default: 2
+    group: Loot
+    validation: { min: 0, max: 4 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: RarityMelee
+
+  - key: rarity_ranged
+    label: Ranged weapon rarity
+    description: >-
+      How common ranged weapons are, 0 scarcest to 4 most abundant; two is the
+      game's own value. Written to HumanitZServer/GameServerSettings.ini as
+      RarityRanged.
+    type: int
+    default: 2
+    group: Loot
+    validation: { min: 0, max: 4 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: RarityRanged
+
+  - key: rarity_ammo
+    label: Ammunition rarity
+    description: >-
+      How common ammunition is, 0 scarcest to 4 most abundant; two is the game's
+      own value. Written to HumanitZServer/GameServerSettings.ini as
+      RarityAmmo.
+    type: int
+    default: 2
+    group: Loot
+    validation: { min: 0, max: 4 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: RarityAmmo
+
+  - key: rarity_armor
+    label: Armour rarity
+    description: >-
+      How common armour is, 0 scarcest to 4 most abundant; two is the game's own
+      value. Written to HumanitZServer/GameServerSettings.ini as RarityArmor.
+    type: int
+    default: 2
+    group: Loot
+    validation: { min: 0, max: 4 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: RarityArmor
+
+  - key: rarity_resources
+    label: Resource rarity
+    description: >-
+      How common resource loot is, 0 scarcest to 4 most abundant; two is the
+      game's own value. Written to HumanitZServer/GameServerSettings.ini as
+      RarityResources.
+    type: int
+    default: 2
+    group: Loot
+    validation: { min: 0, max: 4 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: RarityResources
+
+  - key: rarity_other
+    label: Other loot rarity
+    description: >-
+      How common everything else is, 0 scarcest to 4 most abundant; two is the
+      game's own value. Written to HumanitZServer/GameServerSettings.ini as
+      RarityOther.
+    type: int
+    default: 2
+    group: Loot
+    validation: { min: 0, max: 4 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: RarityOther
+
+  # ---------------------------------------------------------------------------
+  # Difficulty
+  # ---------------------------------------------------------------------------
+  - key: zombie_health
+    label: Zombie health difficulty
+    description: >-
+      Health of the infected, 0 very easy, 1 easy, 2 default, 3 hard, 4 very
+      hard, 5 nightmare. One is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as ZombieDiffHealth.
+    type: int
+    default: 1
+    group: Difficulty
+    validation: { min: 0, max: 5 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: ZombieDiffHealth
+
+  - key: zombie_speed
+    label: Zombie speed difficulty
+    description: >-
+      Speed of the infected on the same 0-5 scale; two is the game's own value.
+      Written to HumanitZServer/GameServerSettings.ini as ZombieDiffSpeed.
+    type: int
+    default: 2
+    group: Difficulty
+    validation: { min: 0, max: 5 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: ZombieDiffSpeed
+
+  - key: zombie_damage
+    label: Zombie damage difficulty
+    description: >-
+      Damage the infected deal on the same 0-5 scale; three is the game's own
+      value. Written to HumanitZServer/GameServerSettings.ini as
+      ZombieDiffDamage.
+    type: int
+    default: 3
+    group: Difficulty
+    validation: { min: 0, max: 5 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: ZombieDiffDamage
+
+  - key: human_health
+    label: Hostile human health difficulty
+    description: >-
+      Health of the hostile human AI on the same 0-5 scale; two is the game's
+      own value. The game has one key per attribute, not one overall difficulty.
+      Written to HumanitZServer/GameServerSettings.ini as HumanHealth, in the
+      [World Settings] section.
+    type: int
+    default: 2
+    group: Difficulty
+    validation: { min: 0, max: 5 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: HumanHealth
+
+  - key: human_speed
+    label: Hostile human speed difficulty
+    description: >-
+      Speed of the hostile human AI on the same 0-5 scale; two is the game's own
+      value. Written to HumanitZServer/GameServerSettings.ini as HumanSpeed, in
+      the [World Settings] section.
+    type: int
+    default: 2
+    group: Difficulty
+    validation: { min: 0, max: 5 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: HumanSpeed
+
+  - key: human_damage
+    label: Hostile human damage difficulty
+    description: >-
+      Damage the hostile human AI deals on the same 0-5 scale; two is the game's
+      own value. Written to HumanitZServer/GameServerSettings.ini as
+      HumanDamage, in the [World Settings] section.
+    type: int
+    default: 2
+    group: Difficulty
+    validation: { min: 0, max: 5 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: HumanDamage
+
+  - key: zombie_respawn_timer
+    label: Zombie respawn time
+    description: >-
+      Minutes before an infected respawns; ninety is the value the vendor
+      template ships. Written to HumanitZServer/GameServerSettings.ini as
+      ZombieRespawnTimer.
+    type: int
+    default: 90
+    group: Difficulty
+    validation: { min: 0, max: 600 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: ZombieRespawnTimer
+
+  - key: human_respawn_timer
+    label: Hostile human respawn time
+    description: >-
+      Minutes before a hostile human respawns; ninety is the value the vendor
+      template ships. Written to HumanitZServer/GameServerSettings.ini as
+      HumanRespawnTimer.
+    type: int
+    default: 90
+    group: Difficulty
+    validation: { min: 0, max: 600 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: HumanRespawnTimer
+
+  - key: animal_respawn_timer
+    label: Animal respawn time
+    description: >-
+      Minutes before an animal respawns; ninety is the value the vendor template
+      ships. Written to HumanitZServer/GameServerSettings.ini as
+      AnimalRespawnTimer.
+    type: int
+    default: 90
+    group: Difficulty
+    validation: { min: 0, max: 600 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: AnimalRespawnTimer
+
+  - key: starting_season
+    label: Starting season
+    description: >-
+      Season a new world starts in: 0 summer, 1 autumn, 2 winter, 3 spring. One
+      is the game's own value. Written to HumanitZServer/GameServerSettings.ini
+      as StartingSeason.
+    type: int
+    default: 1
+    group: Difficulty
+    validation: { min: 0, max: 3 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: StartingSeason
+
+  - key: days_per_season
+    label: Days per season
+    description: >-
+      In-game days each season lasts; five is the game's own value. Written to
+      HumanitZServer/GameServerSettings.ini as DaysPerSeason.
+    type: int
+    default: 5
+    group: Difficulty
+    validation: { min: 1, max: 30 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: DaysPerSeason
+
+  - key: day_duration
+    label: Day length
+    description: >-
+      Minutes of real time an in-game day lasts; forty is the game's own value.
+      Written to HumanitZServer/GameServerSettings.ini as DayDur.
+    type: int
+    default: 40
+    group: Difficulty
+    validation: { min: 1, max: 240 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: DayDur
+
+  - key: night_duration
+    label: Night length
+    description: >-
+      Minutes of real time an in-game night lasts; twenty is the game's own
+      value. Written to HumanitZServer/GameServerSettings.ini as NightDur.
+    type: int
+    default: 20
+    group: Difficulty
+    validation: { min: 1, max: 240 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: NightDur
+
+  - key: vitals_drain
+    label: Vitals drain speed
+    description: >-
+      How fast hunger, thirst and stamina drain: 0 slow, 1 normal, 2 fast. One
+      is the game's own value. Written to HumanitZServer/GameServerSettings.ini
+      as VitalDrain.
+    type: int
+    default: 1
+    group: Difficulty
+    validation: { min: 0, max: 2 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: VitalDrain
+
+  - key: ai_events
+    label: AI event frequency
+    description: >-
+      How often the game stages an AI event such as a zombie wave or a raid on a
+      player's position: 0 disabled, 1 low, 2 default, 3 high, 4 insane. Two is
+      the game's own value. Written to HumanitZServer/GameServerSettings.ini as
+      AIEvent, in the [World Settings] section.
+    type: int
+    default: 2
+    group: Difficulty
+    validation: { min: 0, max: 4 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: AIEvent
+
+  # ---------------------------------------------------------------------------
+  # Companions
+  # ---------------------------------------------------------------------------
+  - key: dogs_enabled
+    label: Dog companions
+    description: >-
+      Lets players recruit a dog companion by dropping food and claiming it. On
+      is the game's own value. Written to HumanitZServer/GameServerSettings.ini
+      as DogEnabled.
+    type: bool
+    default: true
+    group: Companions
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: DogEnabled
+
+  - key: recruit_dog
+    label: Players can recruit dogs
+    description: >-
+      Lets a player claim a dog companion by dropping food near it. On is the
+      game's own value. It is separate from dogs_enabled: spawns can exist
+      without being recruitable. Written to
+      HumanitZServer/GameServerSettings.ini as RecruitDog, in the [World
+      Settings] section.
+    type: bool
+    default: true
+    group: Companions
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: RecruitDog
+
+  - key: dog_count
+    label: Dog companions per world
+    description: >-
+      How many dog companions may exist at once; eight is the game's own value.
+      Written to HumanitZServer/GameServerSettings.ini as DogNum.
+    type: int
+    default: 8
+    group: Companions
+    validation: { min: 0, max: 50 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: DogNum
+
+  - key: companion_health
+    label: Companion health
+    description: >-
+      Health of a recruited dog: 0 low, 1 default, 2 high. One is the game's own
+      value. Written to HumanitZServer/GameServerSettings.ini as
+      CompanionHealth.
+    type: int
+    default: 1
+    group: Companions
+    validation: { min: 0, max: 2 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: CompanionHealth
+
+  - key: companion_damage
+    label: Companion damage
+    description: >-
+      Damage a recruited dog deals: 0 low, 1 default, 2 high. One is the game's
+      own value. Written to HumanitZServer/GameServerSettings.ini as
+      CompanionDmg.
+    type: int
+    default: 1
+    group: Companions
+    validation: { min: 0, max: 2 }
+    file:
+      path: HumanitZServer/GameServerSettings.ini
+      format: ini
+      section: World Settings
+      key: CompanionDmg
+
+health:
+  # Readiness is the engine's own initialisation line: the sockets are bound
+  # before it, so a probe would report a server that is not yet accepting
+  # players. The wording is the Unreal engine's summary and the marker the
+  # vendor template waits on; it was not measured here.
+  type: none
+  log_pattern: 'Engine is initialized\. Leaving FEngineLoop::Init\(\)$'
+  interval: 1s
+  ready_timeout: 10m
+
+console:
+  # The server answers Source RCON on RConPort with RCONPass, which is what the
+  # vendor template's AdminMethod records and why RCONEnabled defaults to true
+  # here. The password is written into the same file the listener reads, so the
+  # console and the game agree on it.
+  mode: rcon
+  rcon:
+    port_key: rcon
+    password_variable: rcon_password
+
+mods:
+  # HumanitZ has no Steam Workshop and no mod loader: a community mod is a .pak
+  # dropped into HumanitZServer/Content/Paks/~mods, and the engine mounts every
+  # pak it finds there at start. There is no ordered activation file to edit, so
+  # the Mods view shows the folder's contents instead of a load order. Mods are
+  # posted on Nexus Mods, which no store provider in this schema speaks, so the
+  # only declared source is a manual upload.
+  loader: none
+  activation:
+    mode: folder
+  sources:
+    - provider: manual
+
+backup:
+  # The depot is re-downloadable; what an operator cannot get back is the world
+  # and the players under HumanitZServer/Saved, the settings the panel edits,
+  # and the .pak mods that are not in any Steam depot.
+  include:
+    - HumanitZServer/Saved
+    - HumanitZServer/GameServerSettings.ini
+    - HumanitZServer/Content/Paks/~mods
+  exclude:
+    - HumanitZServer/Saved/Logs

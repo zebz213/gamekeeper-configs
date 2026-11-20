@@ -1,0 +1,208 @@
+schema: 1
+id: romestead
+name: Romestead
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1805320/Romestead/
+description: >-
+  Romestead dedicated server, the free Steam Tool app 4763510 for game app
+  1805320. The depot carries one shared content tree, 4763511, with no platform
+  filter: it holds a .NET build started through the runtime the depot ships in
+  Dotnet/ and a Windows launcher beside it. The Linux build runs
+  4763510/Dotnet/dotnet with Server.dll as its argument, while the Windows
+  Server.exe takes no argument at all, and a module carries one argument list -
+  so this module claims Linux only and the Windows gap is recorded in the
+  catalogue row. Settings are the flat config.json in the app directory, which
+  the game itself creates on first start; the module renders the operator keys
+  the vendor template exposes and leaves the rest of the document to the game.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 4763510 lists one content depot, 4763511, whose manifest carries x86-64
+    builds only, plus the borrowed Steam library depots 1004 and 1006 from app
+    1007. No arm64 depot and no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/4763510 on 2026-11-18: type Tool, name
+# "Romestead Dedicated Server", freetodownload 1, public build 17325304 and a
+# 0.26.3-beta branch. Depot 4763511 carries the whole server (82,721,768 bytes)
+# with no oslist, and 1006 is the borrowed Linux Steam library depot
+# (111,284,048 bytes) from app 1007. A Linux install therefore measures
+# 194,005,816 bytes - the figure the catalogue row carries. The game itself is
+# app 1805320: the server authenticates as it and the client asks for it.
+steam:
+  app_id: 4763510
+  install_dir: 4763510
+
+install:
+  - { type: steamcmd, app_id: 4763510 }
+  # The panel writes config.json before the server has ever run, so the app
+  # directory the render targets is made here; the game reads its own writes
+  # from the same file afterwards.
+  - { type: mkdir, path: 4763510 }
+update:
+  - { type: steamcmd, app_id: 4763510, validate: true }
+
+runtime:
+  # The depot's own .NET host, not the host's. Romestead ships the runtime it
+  # was built against in Dotnet/, so nothing is installed on the machine.
+  executable: 4763510/Dotnet/dotnet
+  # The engine resolves its data and the config file against the app directory
+  # the depot wrote.
+  working_dir: 4763510
+  env:
+    # The bundled host finds its libraries through DOTNET_ROOT; XDG_DATA_HOME
+    # keeps the .NET user stores inside the instance instead of the operator's
+    # home directory.
+    DOTNET_ROOT: "{{ .install_dir }}/4763510/Dotnet"
+    XDG_DATA_HOME: "{{ .install_dir }}/4763510"
+    # The server authenticates as the game, not as the Tool it was installed
+    # from.
+    SteamAppId: "1805320"
+  args:
+    # The one argument the bundled host takes: the assembly beside it. It is
+    # Linux-shaped - the Windows Server.exe accepts no argument - which is why
+    # this module claims one platform.
+    - "Server.dll"
+  stop:
+    # The server saves the world on shutdown; the signal is the trigger and the
+    # timeout covers a large world still writing.
+    signal: SIGTERM
+    timeout: 45s
+
+ports:
+  # One UDP socket: the game and its Steam query answer on the same number, as
+  # the vendor template's single port declares.
+  - { key: game, label: Game traffic, protocol: udp, default: 8050 }
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Access
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group and the next is one member of the flat config.json.
+  # The module renders the whole document, so a key it does not declare keeps
+  # the game's default and an operator who needs it edits the file.
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, written to config.json as MaxPlayers.
+    type: int
+    default: 8
+    group: Server
+    validation: { min: 1, max: 16 }
+
+  - key: enable_cheats
+    label: Enable cheats
+    description: >-
+      Lets an admin use the game's cheat commands, written to config.json as
+      EnableCheats.
+    type: bool
+    default: false
+    group: Server
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: world_name
+    label: World name
+    description: >-
+      Name of the world the server loads or creates, written to config.json as
+      AutoStartWorldName.
+    type: string
+    required: true
+    default: "world"
+    group: World
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9 _.-]+$'
+
+  - key: auto_create_world
+    label: Create the world on start
+    description: >-
+      Creates the named world when it does not exist yet, written to config.json
+      as AutoCreateAndLoadWorld. Without it the server exits when the world is
+      missing.
+    type: bool
+    default: true
+    group: World
+
+  - key: world_size
+    label: World size
+    description: >-
+      Size of a newly created world, written to config.json as
+      AutoCreateWorldSize. 1 is small, 2 medium and 3 large; it only matters
+      while the world is being created.
+    type: select
+    default: "1"
+    options: ["1", "2", "3"]
+    group: World
+
+  - key: world_seed
+    label: World seed
+    description: >-
+      Seed used when the world is created, written to config.json as
+      AutoCreateWorldSeed. Empty lets the game pick one.
+    type: string
+    default: ""
+    group: World
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9_-]*$'
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must present, written to config.json as Password. Empty
+      leaves the server open.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^"\\\x00\r\n]*$'
+
+# The whole settings document. The game writes more keys into it on its first
+# start; every key the module does not declare is left to the game, and the port
+# it carries is the panel's allocation.
+config:
+  - path: 4763510/config.json
+    mode: "0644"
+    template: |
+      {
+        "Port": {{ .game_port }},
+        "MaxPlayers": {{ .max_players }},
+        "Password": "{{ .join_password }}",
+        "AutoCreateAndLoadWorld": {{ .auto_create_world }},
+        "AutoCreateWorldSize": {{ .world_size }},
+        "AutoCreateWorldSeed": "{{ .world_seed }}",
+        "AutoStartWorldName": "{{ .world_name }}",
+        "EnableCheats": {{ .enable_cheats }}
+      }
+
+health:
+  # The console line the server prints once the world is loaded and it accepts
+  # connections; the vendor template gates readiness on the same line.
+  type: none
+  log_pattern: '^Server ready\.\.\.$'
+  interval: 2s
+  ready_timeout: 5m
+
+console:
+  # The server reads stdin as its command console and answers "stop" there.
+  mode: stdin
+
+backup:
+  # The world and the settings live in the app directory; the runtime and the
+  # depot's own files come back with app_update.
+  include:
+    - 4763510/config.json
+    - 4763510/worlds
+    - 4763510/Saves

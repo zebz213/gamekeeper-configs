@@ -1,0 +1,671 @@
+schema: 1
+id: half-life
+name: "Half-Life"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/70/HalfLife/
+description: >-
+  Half-Life dedicated server, the GoldSrc engine's hlds, installed from Steam
+  app 90 — the free Half-Life Dedicated Server tool. No selector is needed here:
+  a plain app_update 90 stages the engine, the Half-Life content the server runs
+  from valve/ (depot 1 of app 70, 529.8 MB) and the Counter-Strike mod in
+  cstrike/ (depot 11 of app 10, which the tool installs either way) for a
+  970 MB anonymous install. The server runs the valve/ tree itself with
+  -game valve, which is Half-Life's own deathmatch content: 125 maps, the mp_*
+  rule cvars and the game DLL at valve/dlls/hl.so, beside the single-player
+  campaign the same depot ships. The engine is a 32-bit x86 program, so an
+  amd64 host needs the i386 C and C++ runtime and an arm64 host is not offered.
+  The server takes one UDP port: the game protocol, Steam's A2S queries and
+  GoldSrc rcon all arrive on it, and the panel's console does not use rcon at
+  all because the engine reads commands from standard input. Operator settings
+  live in valve/server.cfg, the console script the engine executes when the
+  server starts; the panel edits that file in place, changing only the commands
+  it declares, so a command it does not declare, a comment and the file's own
+  order survive a save. The game has no Workshop and no mod list of its own:
+  Metamod and AMX Mod X are added by hand under valve/addons and keep their own
+  plugin files.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The Linux depot carries a 32-bit x86 ELF (hlds_linux is i386 and needs
+    /lib/ld-linux.so.2 beside lib32gcc-s1 and lib32stdc++6). An amd64 host runs
+    it through the i386 loader, which is the measured path; an arm64 host would
+    need an x86 emulation layer this module does not declare, and no arm64 host
+    was tried.
+
+steam:
+  app_id: 90
+  install_dir: .
+
+# No steam.mod: this is the one GoldSrc title app 90 installs on its own. Its
+# manifest stages depot 4 (the Linux engine, 36,583,373 bytes) and depot 1006
+# (111,284,048) and records two shared depots of other apps — depot 1 of app 70
+# (Half-Life, 529,827,940, the valve/ folder the server runs from) and depot 11
+# of app 10 (Counter-Strike, 292,340,389) — so BytesToStage is 970,035,750
+# bytes, the figure the catalogue carries for both Half-Life and Counter-Strike
+# 1.6. Measured on CT201 on 2026-11-18: those deposits sum to an install the
+# same tool wrote, and a plain app_update 90 wrote appmanifest_70.acf and
+# appmanifest_10.acf beside appmanifest_90.acf. A mod selector is what the other
+# GoldSrc titles need; here it would ask SteamCMD for a depot called "valve"
+# that no app declares.
+install:
+  - { type: steamcmd, app_id: 90 }
+update:
+  - { type: steamcmd, app_id: 90, validate: true }
+
+runtime:
+  # hlds_linux directly, not the depot's hlds_run wrapper: hlds_run is a shell
+  # script that restarts the engine in a loop, so a stop signal aimed at the
+  # wrapper would land on the script and leave the server running. hlds.exe is
+  # the Windows build of the same engine.
+  executable: hlds_linux
+  windows_executable: hlds.exe
+  # The engine resolves -game valve, the content beside it and its own logs
+  # against the directory it starts in, which is where SteamCMD wrote the
+  # install.
+  working_dir: .
+  # The engine dlopen()s libsteam_api.so, libtier0.so and the rest from files
+  # beside it, and a Linux loader does not search the working directory: started
+  # without this, the engine cannot load libsteam_api.so and dies (measured on
+  # this family). Windows finds the same DLLs beside hlds.exe on its own, so the
+  # variable is inert there.
+  env:
+    LD_LIBRARY_PATH: "{{ .install_dir }}"
+  args:
+    # The engine's console flag, on both builds; the Linux program already
+    # reads its console from standard input, which is how the panel talks to it.
+    - "-console"
+    # The mod folder, never a setting: -game names the directory the engine
+    # loads (valve/, the Half-Life content itself), so it cannot live inside the
+    # file that folder holds. valve/liblist.gam calls the game
+    # "singleplayer_only", which is how a client sorts its server browser; this
+    # engine still serves deathmatch from it — measured: -game valve with
+    # +map crossfire published a joinable A2S reply for app 70, folder valve.
+    - "-game"
+    - "valve"
+    # The one port the server opens: game protocol and Steam queries on UDP,
+    # and GoldSrc rcon on UDP under the same number.
+    - "-port"
+    - "{{ .game_port }}"
+    # The engine's frame rate. Measured on this family: the -sys_ticrate
+    # spelling leaves the cvar at its own value while +sys_ticrate sets it —
+    # +sys_ticrate 66 read back as "sys_ticrate" is "66" on this title too.
+    - "+sys_ticrate"
+    - "{{ .tickrate }}"
+    # Do not install the breakpad crash handler; the panel collects the exit
+    # status and the console.
+    - "-nobreakpad"
+    # maxplayers is a console command in this engine's own command list rather
+    # than a cvar, and it is read once at start, so it is passed as
+    # +maxplayers. Measured: +maxplayers 12 read back as 12 and status reported
+    # "players :  0 active (12 max)".
+    - "+maxplayers"
+    - "{{ .max_players }}"
+    # The map to load first. Without one the server starts with nothing loaded
+    # and accepts no connection.
+    - "+map"
+    - "{{ .start_map }}"
+    # Engine logging to valve/logs/, one file per map unless sv_log_onefile is
+    # set. The engine has no way to make the logging command optional here, so
+    # it is part of the launch line and documented as such.
+    - "+log"
+    - "on"
+  stop:
+    # SIGTERM ends the engine in milliseconds and is the only signal that does:
+    # GoldSrc ignores SIGINT (measured on the other titles in this family), and
+    # this title exited in 9 ms with its port free. There is no shutdown handler
+    # to save anything — a round is the round, and bans are written by the
+    # commands that add them — so the timeout only bounds a slow disk.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, one protocol. The engine bound a single UDP socket on it, and
+  # answered A2S there as a Source-format 0x49 reply (protocol 48, name
+  # "Half-Life", folder valve, app id 70). GoldSrc rcon shares the number as
+  # UDP behind a challenge, and there was no TCP listener at all, which is why
+  # the console is stdin rather than rcon.
+  - key: game
+    label: Game, Steam query and rcon (UDP)
+    default: 27015
+    protocol: udp
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Logging
+  - name: Launch
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the game's own server browser and in Steam's
+      server list. Written to valve/server.cfg as hostname, which the engine
+      executes when the server starts. The shipped file keeps that command
+      commented out, so a stock server publishes the game's own name; the panel
+      appends the line the first time this is set. Measured: a hostname written
+      into the file was the name the running server published over A2S.
+    type: string
+    required: true
+    default: Half-Life Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 120
+    file: { path: valve/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect. An empty value leaves the server
+      open. Written to valve/server.cfg as sv_password, which the engine's own
+      cvar list carries with a default of 0 (no password). This is not the rcon
+      password, which controls the remote console.
+    type: password
+    group: Server
+    file: { path: valve/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password for the server's rcon, which this engine serves over UDP on the
+      game port behind a challenge. An empty value turns rcon off. The panel's
+      own console does not use it — the engine reads commands from standard
+      input — so this is for an operator's external rcon client.
+    type: password
+    group: Server
+    file: { path: valve/server.cfg, format: source, key: rcon_password }
+
+  - key: contact
+    label: Contact address
+    description: >-
+      Address the server publishes as its contact, for a player who needs to
+      reach an admin rather than report a bug. Empty is the engine's own value
+      and publishes nothing. Written to valve/server.cfg as sv_contact.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: valve/server.cfg, format: source, key: sv_contact }
+
+  - key: lan_only
+    label: LAN server
+    description: >-
+      Runs the server as a LAN server: clients connect without Steam
+      authentication and it does not register with Steam's master server. Off is
+      the engine's own value. Written to valve/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: valve/server.cfg, format: source, key: sv_lan }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Whether a player may join and watch instead of taking a slot. Off is what
+      this build reported on a stock Half-Life server. Written to
+      valve/server.cfg as allow_spectators.
+    type: bool
+    default: false
+    group: Server
+    file: { path: valve/server.cfg, format: source, key: allow_spectators }
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  # ---------------------------------------------------------------------------
+  - key: time_limit
+    label: Time limit per map
+    description: >-
+      Minutes a map is played before the server moves to the next map in
+      valve/mapcycle.txt. 0, this build's own value, plays a map until the frag
+      limit or a map change ends it — set a number if the rotation should run on
+      its own. Written to valve/server.cfg as mp_timelimit, whose unit is minutes
+      in this engine.
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+      max: 1440
+    file: { path: valve/server.cfg, format: source, key: mp_timelimit }
+
+  - key: frag_limit
+    label: Frag limit
+    description: >-
+      Kills one player must reach to end the map; 0, this build's own value,
+      turns the check off. Written to valve/server.cfg as mp_fraglimit, the
+      command the game's own GameServerConfig.vdf names as "Frag limit".
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+      max: 9999
+    file: { path: valve/server.cfg, format: source, key: mp_fraglimit }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether players can damage their own team in team play. Off is the
+      engine's own value. Written to valve/server.cfg as mp_friendlyfire.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: valve/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: flashlight
+    label: Flashlight
+    description: >-
+      Whether players may use the flashlight. Off is the engine's own value,
+      which this build's cvar list carries. Written to valve/server.cfg as
+      mp_flashlight.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: valve/server.cfg, format: source, key: mp_flashlight }
+
+  - key: footsteps
+    label: Footstep sounds
+    description: >-
+      Whether players hear each other's footsteps, which is what makes a
+      crouching player worth playing. On is the engine's own value. Written to
+      valve/server.cfg as mp_footsteps.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: valve/server.cfg, format: source, key: mp_footsteps }
+
+  - key: fall_damage
+    label: Fall damage
+    description: >-
+      Whether a fall hurts. Off is this build's own value, which is the classic
+      deathmatch setting. Written to valve/server.cfg as mp_falldamage.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: valve/server.cfg, format: source, key: mp_falldamage }
+
+  - key: weapon_stay
+    label: Weapons stay on the ground
+    description: >-
+      Leaves a dropped weapon in the world after the player who had it dies,
+      instead of removing it. Off is the engine's own value. Written to
+      valve/server.cfg as mp_weaponstay.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: valve/server.cfg, format: source, key: mp_weaponstay }
+
+  - key: force_respawn
+    label: Force respawn
+    description: >-
+      Respawns a dead player after the death animation instead of waiting for
+      them to press fire. On is the engine's own value. Written to
+      valve/server.cfg as mp_forcerespawn.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: valve/server.cfg, format: source, key: mp_forcerespawn }
+
+  - key: auto_crosshair
+    label: Automatic crosshair
+    description: >-
+      Draws a crosshair in front of every player, in the engine's own words the
+      "auto crosshair". On is this build's value. Written to valve/server.cfg as
+      mp_autocrosshair.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: valve/server.cfg, format: source, key: mp_autocrosshair }
+
+  - key: allow_monsters
+    label: Spawn monsters
+    description: >-
+      Lets the map's own monsters spawn on a server started for deathmatch. Off
+      is this build's value, which is the usual deathmatch setting. Written to
+      valve/server.cfg as mp_allowmonsters.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: valve/server.cfg, format: source, key: mp_allowmonsters }
+
+  - key: team_play
+    label: Team play
+    description: >-
+      Splits the server into teams instead of a free-for-all. Off is the
+      engine's own value. Written to valve/server.cfg as mp_teamplay; the teams
+      themselves are the game's own list, which the page leaves in the file.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: valve/server.cfg, format: source, key: mp_teamplay }
+
+  - key: chat_time
+    label: End-of-map chat time
+    description: >-
+      Seconds a finished map stays up so players can read the scoreboard before
+      the next map loads; 10 is this build's own value. Written to
+      valve/server.cfg as mp_chattime.
+    type: int
+    default: 10
+    unit: seconds
+    group: Gameplay
+    validation:
+      min: 1
+      max: 120
+    file: { path: valve/server.cfg, format: source, key: mp_chattime }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice and text from every player to every player instead of team
+      only. Off is the engine's own value. Written to valve/server.cfg as
+      sv_alltalk, one of the cvars this build's own cvar list carries.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: valve/server.cfg, format: source, key: sv_alltalk }
+
+  - key: voice_enable
+    label: Voice chat
+    description: >-
+      Whether the server carries voice at all; on is the engine's own value and
+      the game's own GameServerConfig.vdf lists it as "Voice communication".
+      Written to valve/server.cfg as sv_voiceenable.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: valve/server.cfg, format: source, key: sv_voiceenable }
+
+  - key: cheats
+    label: Allow cheats
+    description: >-
+      Enables the engine's cheat commands (god, noclip and the rest) for
+      everyone on the server. Leave it off on a public server: the engine also
+      stops marking the server secure while it is on. Off is the engine's own
+      value. Written to valve/server.cfg as sv_cheats.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: valve/server.cfg, format: source, key: sv_cheats }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: min_rate
+    label: Minimum rate
+    description: >-
+      Smallest bandwidth in bytes per second a client may ask for; 0, the
+      engine's own value, applies no floor. Written to valve/server.cfg as
+      sv_minrate.
+    type: int
+    default: 0
+    group: Network
+    validation:
+      min: 0
+      max: 100000
+    file: { path: valve/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_rate
+    label: Maximum rate
+    description: >-
+      Largest bandwidth in bytes per second a client may ask for; 0 applies no
+      ceiling and is the engine's own value. Written to valve/server.cfg as
+      sv_maxrate.
+    type: int
+    default: 0
+    group: Network
+    validation:
+      min: 0
+      max: 100000
+    file: { path: valve/server.cfg, format: source, key: sv_maxrate }
+
+  - key: min_update_rate
+    label: Minimum update rate
+    description: >-
+      Fewest state updates per second the server sends a client; the engine's
+      own value is 10. Written to valve/server.cfg as sv_minupdaterate.
+    type: int
+    default: 10
+    group: Network
+    validation:
+      min: 1
+      max: 200
+    file: { path: valve/server.cfg, format: source, key: sv_minupdaterate }
+
+  - key: max_update_rate
+    label: Maximum update rate
+    description: >-
+      Most state updates per second the server sends a client; the engine's own
+      value is 30. Written to valve/server.cfg as sv_maxupdaterate.
+    type: int
+    default: 30
+    group: Network
+    validation:
+      min: 1
+      max: 200
+    file: { path: valve/server.cfg, format: source, key: sv_maxupdaterate }
+
+  - key: client_timeout
+    label: Client timeout
+    description: >-
+      Seconds a client may be silent before the server drops the connection; the
+      engine's own value is 60. Written to valve/server.cfg as sv_timeout.
+    type: int
+    default: 60
+    unit: seconds
+    group: Network
+    validation:
+      min: 5
+      max: 600
+    file: { path: valve/server.cfg, format: source, key: sv_timeout }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Lets clients fetch custom maps, sounds and models from the server itself
+      when they join without them. On is the engine's own value. Written to
+      valve/server.cfg as sv_allowdownload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: valve/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: allow_upload
+    label: Allow custom file uploads
+    description: >-
+      Lets clients send their own files, sprays among them, to the server. On is
+      the engine's own value and the game's own GameServerConfig.vdf lists it as
+      "Allow upload". Written to valve/server.cfg as sv_allowupload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: valve/server.cfg, format: source, key: sv_allowupload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address a client downloads custom content from instead of the game
+      server, the usual FastDL web host. Empty serves custom content from the
+      server itself. Written to valve/server.cfg as sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 400
+      pattern: '^(|https?://[^\s]+)$'
+    file: { path: valve/server.cfg, format: source, key: sv_downloadurl }
+
+  - key: unlagged
+    label: Unlagged hit detection
+    description: >-
+      Compensates for a player's latency when their shots are judged, so a hit
+      that looked like a hit on their screen counts. On is this build's own
+      value. Written to valve/server.cfg as sv_unlag.
+    type: bool
+    default: true
+    group: Network
+    file: { path: valve/server.cfg, format: source, key: sv_unlag }
+
+  # ---------------------------------------------------------------------------
+  # Logging
+  # ---------------------------------------------------------------------------
+  - key: log_to_file
+    label: Write the game log to a file
+    description: >-
+      Writes the game's log into valve/logs/ as well as to the console; on is
+      the engine's own value. Written to valve/server.cfg as mp_logfile.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: valve/server.cfg, format: source, key: mp_logfile }
+
+  - key: log_bans
+    label: Log bans
+    description: >-
+      Records each ban in the log. Off is this build's own value; the ban file
+      valve/banned.cfg is written either way by the command that adds a ban.
+      Written to valve/server.cfg as sv_logbans.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: valve/server.cfg, format: source, key: sv_logbans }
+
+  - key: single_log_file
+    label: One log file for the whole run
+    description: >-
+      Appends every map to one growing file instead of starting a new log at
+      each map. Off is this build's own value. Written to valve/server.cfg as
+      sv_log_onefile.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: valve/server.cfg, format: source, key: sv_log_onefile }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  # The three below are argv values, not file commands, so they carry no file
+  # binding and no flag: this schema's flag field accepts only a -name shape,
+  # and every one of these is a GoldSrc +command the engine parses as a console
+  # command with its argument. The launch line in runtime.args is the authority.
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as +maxplayers. The engine reads it once
+      when the server is created and offers no way to raise it at runtime; 32 is
+      the most the GoldSrc protocol carries. 16 is this module's default; started
+      with no +maxplayers at all, the same build reported 6 on a valve tree
+      (measured on crossfire on 2026-11-18), so the flag is what sets the cap.
+    type: int
+    default: 16
+    group: Launch
+    validation:
+      min: 1
+      max: 32
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map; the rotation in
+      valve/mapcycle.txt takes over from there. The depot ships 125 maps, the
+      single-player campaign among them, and valve/mapcycle.txt names eight
+      deathmatch ones: frenzy, contamination, gasworks, disposal, subtransit,
+      pool_party, crossfire and rocket_frenzy. A custom map is named the same
+      way, by its file name without the extension, once its .bsp is in
+      valve/maps.
+    type: string
+    required: true
+    default: crossfire
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+  - key: tickrate
+    label: Tick rate
+    description: >-
+      Frames per second the engine simulates, passed as +sys_ticrate. The
+      engine's own value is 100; raising it costs CPU on every connected slot.
+      The -sys_ticrate spelling is ignored by this build, which is why the
+      launch line uses the + form.
+    type: int
+    default: 100
+    group: Launch
+    validation:
+      min: 1
+      max: 1000
+
+# valve/server.cfg is the game's own console script, so nothing renders it:
+# every setting above is bound to the command it sets and the panel edits that
+# one value in place. Hand-written commands, comments and the file's order
+# therefore survive a save by construction. The file the depot installs is the
+# settings store because the engine executes it when the server starts —
+# measured: a hostname and mp_timelimit written into it were the values the
+# running server had, and mp_timelimit read back "25" through the console.
+# The file is LF here, not the CRLF the other GoldSrc titles ship, and its 582
+# bytes are the fixture the round-trip test parses.
+
+# GoldSrc answers A2S on the game port as a Source-format 'I' reply — measured
+# on this title: 85 bytes, protocol 48, name "Half-Life", folder valve, game
+# "Half-Life", app id 70, 12 max players when the launch line said 12, type d,
+# environment l, VAC 1, version 1.1.2.2/Stdio — so the panel's own query client
+# parses it. The engine prints its Steam connection line once it has registered
+# with Steam, so the start waits for both.
+health:
+  type: a2s
+  port_key: game
+  log_pattern: '^Connection to Steam servers successful\.$'
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 3m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # The engine reads commands from standard input and answers on stdout:
+  # measured, mp_timelimit, sys_ticrate and maxplayers each read back their
+  # launch or file values through that pipe, and status printed the server's own
+  # report. RCON is not usable here — GoldSrc serves it over UDP on the game
+  # port behind a challenge, not the Source TCP protocol — so the panel's
+  # console is the stdin pipe.
+  mode: stdin
+
+backup:
+  # The install is re-downloadable, so the content trees are not in this set:
+  # valve/ is 530 MB of Half-Life content, most of it the single-player campaign
+  # and the models and sounds the engine loads. What an operator cannot get back
+  # is the configuration the panel wrote, the rotation, the message of the day
+  # the engine reads if it exists, the ban lists the game appends to and any
+  # custom map dropped into valve/maps. The depot's own maps ride along with
+  # that last entry (125 maps, 227 MB), which is the cost of never losing a
+  # custom one.
+  include:
+    - valve/server.cfg
+    - valve/mapcycle.txt
+    - valve/motd.txt
+    - valve/listip.cfg
+    - valve/banned.cfg
+    - valve/addons
+    - valve/maps
+
+mods:
+  # This game has no Workshop and no ordered mod list the module can own.
+  # Metamod (valve/addons/metamod, with a plugins.ini of per-platform binary
+  # paths) and AMX Mod X (valve/addons/amxmodx, one plugin name per line) are
+  # installed by hand and neither file is a key/value list this schema binds. So
+  # the module declares the manual source only, and the Mods view shows what is
+  # installed without an order. See docs/games/half-life.md.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a plugin archive

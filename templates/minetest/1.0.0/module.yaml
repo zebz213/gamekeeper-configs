@@ -1,0 +1,394 @@
+schema: 1
+id: minetest
+name: Minetest
+version: 1.0.0
+homepage: https://www.luanti.org/
+description: >-
+  Minetest — the project is Luanti now — is not on Steam and its releases carry
+  no Linux build, so the two lanes come from different places: the Windows lane
+  is the project's own portable zip, and the Linux lane is the server-only
+  build published beside every release by rollerozxa/luantiserver, which is
+  compiled from the same tag and is what the community template installs too.
+  Neither archive carries a game, and a Luanti server refuses to start without
+  one, so the install also fetches Minetest Game from the project's own content
+  site. The server keeps everything it knows in one flat `key = value` file,
+  `minetest.conf`, beside `bin/`, and reads worlds from `worlds/` — the world
+  it needs is created on the first start from the generator settings in that
+  file, which is why those settings only matter before a world exists. The
+  launch line differs by platform: only the client binary that ships in the
+  Windows zip needs `--server`.
+platforms: [linux-amd64, windows-amd64]
+
+# No arm64 claim. rollerozxa/luantiserver does publish an aarch64 tarball for
+# 5.18.0 (2,632,815 bytes), but the Windows lane has no arm64 archive at all,
+# and no card has run this server on an arm64 host, so the module claims the one
+# architecture both lanes share.
+arm64:
+  status: unsupported
+  notes: >-
+    The Linux lane's server build exists for aarch64, the project's Windows zip
+    does not, and an arm64 host has never run this module. A module whose two
+    lanes disagree on architecture would offer a Windows install it cannot
+    serve, so both are x86-64 and an arm64 host is refused rather than given a
+    lane nobody tested.
+
+# The three artifacts were fetched once on 2026-11-18 and hashed here. The two
+# Luanti archives carry the digest the release page publishes; the game zip from
+# the content site has no published digest, and this module's is of the bytes
+# that release serves today:
+#   luantiserver-5.18.0-x86_64.tar.gz      2,697,648 bytes
+#   luanti-5.18.0-win64.zip               17,634,089 bytes
+#   minetest_game release 38214 (v2026-08-17, 5b364f6b…)
+#                                          3,164,830 bytes
+# A Linux install measures 17,563,916 bytes: 11,701,438 unpacked (5,314,772 bin,
+# 974,137 builtin, 5,299,026 games, 113,503 minetest.conf.example) plus the two
+# archives left in .dist/, since a module has no step that deletes a download.
+# The Windows install is larger — 43,228,972 bytes unpacked, because the portable
+# zip carries the client it shares the binary with — and the catalogue row
+# carries the Linux figure.
+install:
+  # The project publishes no Linux binary at all: 5.18.0's assets are two
+  # Windows zips, a Windows installer, four Android apks and two macOS zips.
+  # This is the server-only build of the same tag.
+  - type: download
+    url: "https://github.com/rollerozxa/luantiserver/releases/download/5.18.0/luantiserver-5.18.0-x86_64.tar.gz"
+    path: .dist/luantiserver-5.18.0-x86_64.tar.gz
+    sha256: 4ef7232b6b20303e595820b8fa33f3e71c74e0952fc6defeb7bdd45ae449114c
+    platforms: [linux-amd64]
+  # The tarball wraps the game tree in luanti/, and the binary finds builtin/
+  # and the content directories beside itself, so the strip puts bin/, builtin/
+  # and games/ at the instance root. It also carries a minetestserver symlink for
+  # the old name; the module names the real binary, so the link is skipped
+  # rather than materialised.
+  - type: extract
+    archive: .dist/luantiserver-5.18.0-x86_64.tar.gz
+    path: .
+    strip_components: 1
+    links: skip
+    platforms: [linux-amd64]
+  # The portable build is a client zip whose bin/luanti.exe also runs a server
+  # with --server. Only what a server reads is used; the client's textures and
+  # locale stay where the zip put them.
+  - type: download
+    url: "https://github.com/luanti-org/luanti/releases/download/5.18.0/luanti-5.18.0-win64.zip"
+    path: .dist/luanti-5.18.0-win64.zip
+    sha256: bebce52b58555d8208bf16767d0717788479fef23c35ec8d7bf287774d641835
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/luanti-5.18.0-win64.zip
+    path: .
+    strip_components: 1
+    platforms: [windows-amd64]
+  # Measured: without a game the server exits at once with "you need to select a
+  # game using the '--gameid' argument", and the engine ships no games since 5.6.
+  # Minetest Game is the default game the project publishes for this content
+  # site; its zip wraps the tree in minetest_game/, which is the directory name
+  # the engine expects, so it is extracted without a strip.
+  - type: download
+    url: "https://cdn.content.luanti.org/uploads/c1c185d0c4.zip"
+    path: .dist/minetest_game-38214.zip
+    sha256: 5b364f6b0cf31ec336319492e14106d932eb86b65a91ded99f4b25f4876519dc
+  - type: extract
+    archive: .dist/minetest_game-38214.zip
+    path: games
+
+update:
+  # A pinned build: an update re-fetches the same three archives, which is what
+  # a runner that already has them costs. Moving the pin is a module change with
+  # a fresh digest, not an operator setting. Worlds, mods and the config file are
+  # outside every step here and survive.
+  - type: download
+    url: "https://github.com/rollerozxa/luantiserver/releases/download/5.18.0/luantiserver-5.18.0-x86_64.tar.gz"
+    path: .dist/luantiserver-5.18.0-x86_64.tar.gz
+    sha256: 4ef7232b6b20303e595820b8fa33f3e71c74e0952fc6defeb7bdd45ae449114c
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/luantiserver-5.18.0-x86_64.tar.gz
+    path: .
+    strip_components: 1
+    links: skip
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/luanti-org/luanti/releases/download/5.18.0/luanti-5.18.0-win64.zip"
+    path: .dist/luanti-5.18.0-win64.zip
+    sha256: bebce52b58555d8208bf16767d0717788479fef23c35ec8d7bf287774d641835
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/luanti-5.18.0-win64.zip
+    path: .
+    strip_components: 1
+    platforms: [windows-amd64]
+  - type: download
+    url: "https://cdn.content.luanti.org/uploads/c1c185d0c4.zip"
+    path: .dist/minetest_game-38214.zip
+    sha256: 5b364f6b0cf31ec336319492e14106d932eb86b65a91ded99f4b25f4876519dc
+  - type: extract
+    archive: .dist/minetest_game-38214.zip
+    path: games
+
+runtime:
+  # Two builds, two names, and one argument that only one of them takes: the
+  # server-only binary rejects --server ("Unknown command-line parameter"),
+  # while the client binary runs headless only with it. That is why the launch
+  # line is split instead of shared.
+  executable: bin/luantiserver
+  windows_executable: bin/luanti.exe
+  args:
+    - --config
+    - minetest.conf
+    - --world
+    - worlds/world
+    - --gameid
+    - minetest
+    # The panel's allocation. Measured: a --port on the command line wins over
+    # a port key in the file, so the same key is never bound there.
+    - --port
+    - "{{ .game_port }}"
+  windows_args:
+    - --server
+    - --config
+    - minetest.conf
+    - --world
+    - worlds/world
+    - --gameid
+    - minetest
+    - --port
+    - "{{ .game_port }}"
+  stop:
+    # Measured on 5.18.0: SIGTERM and SIGINT both print the signal handler's
+    # note and "Server: Shutting down" within the same second, so the default
+    # signal is right and the timeout only bounds a process that stopped
+    # answering.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The game socket is UDP and is the only one: there is no query port, no RCON
+  # and no TCP listener.
+  - { key: game, label: Game traffic, protocol: udp, default: 30000 }
+
+health:
+  # There is nothing to probe: the only listener speaks the proprietary UDP
+  # protocol behind a handshake. Readiness is the line the server prints once
+  # its network stack is up, which precedes the first chunk of a new world.
+  type: none
+  log_pattern: 'Server for gameid="[^"]*" listening on'
+  interval: 2s
+  ready_timeout: 2m
+
+console:
+  # Measured on 5.18.0: the server prints no answer to "status" and does not exit
+  # on "shutdown", whether the lines arrive on a pipe or on a pty. The only
+  # console it has is the ncurses UI behind --terminal, which a panel cannot
+  # drive, so an input box would be decoration.
+  mode: none
+
+backup:
+  # The build and the game come back from the pinned archives. What an operator
+  # cannot get back is the world (map, auth list, per-world mod storage), the
+  # mods installed beside it and the settings file itself.
+  include: [minetest.conf, worlds, mods]
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Gameplay
+  - name: New worlds
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Everything below reaches the game through minetest.conf: a flat
+  # `key = value` file the engine parses at start-up, read and written key by
+  # key, so comments and every key this module does not declare survive a save.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server list and the join screen show. The engine's own default is
+      a generic one, so the panel always writes a name an operator chose.
+    type: string
+    required: true
+    default: Gamekeeper Minetest server
+    group: Server
+    file: { path: minetest.conf, format: kvp, key: server_name }
+    validation:
+      min_length: 1
+      max_length: 120
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: server_description
+    label: Description
+    description: >-
+      One line describing the server beside its name in the server list.
+    type: string
+    default: A Minetest server managed by Gamekeeper.
+    group: Server
+    file: { path: minetest.conf, format: kvp, key: server_description }
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      Line shown to a player who has just joined. Empty shows nothing.
+    type: string
+    default: ""
+    group: Server
+    file: { path: minetest.conf, format: kvp, key: motd }
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: max_users
+    label: Player slots
+    description: >-
+      Players connected at the same time. The engine's own default is 15; the
+      number is also what the server list advertises.
+    type: int
+    default: 15
+    group: Server
+    file: { path: minetest.conf, format: kvp, key: max_users }
+    validation:
+      min: 1
+      max: 65535
+
+  - key: server_announce
+    label: Announce to the public server list
+    description: >-
+      Report the server to servers.luanti.org so players can find it. Off by
+      default: a server behind a home connection is listed without asking.
+    type: bool
+    default: false
+    group: Server
+    file: { path: minetest.conf, format: kvp, key: server_announce }
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: admin_player_name
+    label: Admin player name
+    description: >-
+      The player name that joins with every privilege. The engine grants this to
+      the account that connects with this exact name, so it is the first login an
+      operator makes on a fresh server.
+    type: string
+    default: ""
+    group: Access
+    file: { path: minetest.conf, format: kvp, key: name }
+    validation:
+      max_length: 20
+      pattern: '^[A-Za-z0-9_-]*$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a new player must type to connect. Empty leaves the server open,
+      which is the engine's default. The panel writes it into the file and never
+      reads it back, so it cannot be recovered from the settings page.
+    type: password
+    group: Access
+    file: { path: minetest.conf, format: kvp, key: default_password }
+
+  - key: disallow_empty_password
+    label: Refuse empty player passwords
+    description: >-
+      Require every player to keep a password on their own account, so nobody
+      can join by reusing an unprotected name.
+    type: bool
+    default: false
+    group: Access
+    file: { path: minetest.conf, format: kvp, key: disallow_empty_password }
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  #
+  # The engine copies creative_mode and enable_damage into the world's own
+  # world.mt when it creates the world, and world.mt wins afterwards. These two
+  # are therefore read on the first start only; changing them later changes what
+  # the next world gets, not the one already generated.
+  # ---------------------------------------------------------------------------
+  - key: creative_mode
+    label: Creative mode
+    description: >-
+      Give players unlimited blocks and flight, as a new world is created. The
+      world records the choice it was created with, so this affects a fresh
+      world and not an existing one.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: minetest.conf, format: kvp, key: creative_mode }
+
+  - key: enable_damage
+    label: Enable damage
+    description: >-
+      Players take damage and can die, as a new world is created. Off is the
+      engine's default and matches Minetest Game's own default world. The world
+      records the choice it was created with.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: minetest.conf, format: kvp, key: enable_damage }
+
+  - key: time_speed
+    label: Day length
+    description: >-
+      How fast the day/night cycle runs, in the engine's own units: 72 is the
+      default, 360 is about four minutes, 1 is a 24-hour day and 0 freezes the
+      clock where the world starts. This one the running server reads.
+    type: int
+    default: 72
+    group: Gameplay
+    file: { path: minetest.conf, format: kvp, key: time_speed }
+    validation:
+      min: 0
+
+  # ---------------------------------------------------------------------------
+  # New worlds
+  #
+  # These four are read while a world is generated and never again, so they
+  # describe the next world this instance creates — the first start, or the
+  # start after the world directory is removed.
+  # ---------------------------------------------------------------------------
+  - key: mg_name
+    label: Map generator
+    description: >-
+      Terrain generator for a new world. v7 is the engine's default and the one
+      Minetest Game expects; flat is the empty platform world used for building
+      and testing.
+    type: select
+    default: v7
+    options: [v7, valleys, carpathian, v5, flat, fractal, singlenode, v6]
+    group: New worlds
+    file: { path: minetest.conf, format: kvp, key: mg_name }
+
+  - key: world_seed
+    label: World seed
+    description: >-
+      Seed the new world's terrain is generated from. A number is used as it is;
+      any other text is hashed, so the same word always produces the same map.
+      Empty asks the engine for a random one. Measured on 5.18.0: 42 generated a
+      map with seed = 42, and two worlds from the word abc both recorded the same
+      derived seed.
+    type: string
+    default: ""
+    group: New worlds
+    file: { path: minetest.conf, format: kvp, key: fixed_map_seed }
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: water_level
+    label: Water level
+    description: >-
+      Height the oceans of a new world fill to, in nodes. 1 is the engine's
+      default.
+    type: int
+    default: 1
+    group: New worlds
+    file: { path: minetest.conf, format: kvp, key: water_level }
+    validation:
+      min: -31000
+      max: 31000

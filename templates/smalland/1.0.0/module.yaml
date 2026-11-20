@@ -1,0 +1,360 @@
+schema: 1
+id: smalland
+name: "Smalland: Survive the Wilds"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/768200/
+description: >-
+  Smalland: Survive the Wilds dedicated server, the free Steam Tool app 808040
+  beside game app 768200. SteamCMD writes a native Unreal build into 808040/,
+  and the whole session is the command line: the map travel token
+  `/Game/Maps/WorldGame/WorldGame_Smalland` followed by `?key=value` options for
+  the server name, the world, the join password, seven switches and eleven world
+  modifiers, then `-Port`. The build binds no settings file — the community
+  template declares none, and the game keeps its own `Saved/` tree — so every
+  operator value below is an argument. Both platforms carry a depot, and
+  `-NOSTEAM` runs the server without a Steam client.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Tool 808040 lists two depots, 808042 for windows and 808044 for linux, both
+    x86-64 Unreal shipping builds. It lists no arm64 depot, and no card has
+    tried this build under an emulator, so this module claims no arm64 host.
+steam:
+  app_id: 808040
+  install_dir: "808040"
+
+# Read from api.steamcmd.net/v1/info/808040 on 2026-11-18: type Tool ("Smalland:
+# Survive the Wilds - Dedicated Server"), public build 22695080, depot 808044 for
+# linux (1,772,542,681 bytes) and 808042 for windows (2,316,864,105). The app
+# lists no borrowed Steam library depot 1004/1006, so a Linux install measures
+# 1,772,542,681 bytes and a Windows one 2,316,864,105 — the Linux figure is the
+# one the catalogue row carries. The game itself is app 768200: the server
+# authenticates as it, which is what SteamAppId carries.
+install:
+  - { type: steamcmd, app_id: 808040 }
+update:
+  - { type: steamcmd, app_id: 808040, validate: true }
+
+runtime:
+  executable: 808040/SMALLAND/Binaries/Linux/SMALLANDServer-Linux-Shipping
+  windows_executable: 808040/SMALLAND/Binaries/Win64/SMALLANDServer-Win64-Shipping.exe
+  # The engine resolves SMALLAND/Saved against the directory SteamCMD wrote.
+  working_dir: "808040"
+  env:
+    # The shipping binary loads its bundled .so files from beside itself and
+    # from the tree's linux64/ directory; a Linux loader searches neither on its
+    # own. Windows resolves the same DLLs from the binary's folder.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/808040/SMALLAND/Binaries/Linux:{{ .install_dir }}/808040/linux64"
+    # The Tool is not a game: the process joins Steam's session as the game it
+    # serves, app 768200.
+    SteamAppId: "768200"
+  args:
+    # The project name, then one travel token carrying the map and every
+    # setting. The engine reads `?` between the URL's keys, the shape the vendor
+    # template uses. An unset password or switch contributes nothing, because
+    # each is a conditional inside the token rather than an empty argument.
+    - SMALLAND
+    - '/Game/Maps/WorldGame/WorldGame_Smalland?SERVERNAME="{{ .server_name }}"{{ if .join_password }}?PASSWORD="{{ .join_password }}"{{ end }}{{ if .private_server }}?PRIVATE{{ end }}{{ if .friendly_fire }}?FRIENDLYFIRE{{ end }}{{ if .peaceful_mode }}?PEACEFULMODE{{ end }}{{ if .keep_inventory }}?KEEPINVENTORY{{ end }}{{ if .no_deterioration }}?NODETERIORATION{{ end }}{{ if .tamed_creatures_immortal }}?TAMEDCREATURESIMMORTAL{{ end }}{{ if .crossplay }}?CROSSPLAY{{ end }}?WORLDNAME="{{ .world_name }}"?lengthofdayseconds={{ .day_length }}?lengthofseasonseconds={{ .season_length }}?creaturehealthmodifier={{ .creature_health }}?creaturedamagemodifier={{ .creature_damage }}?creaturerespawnratemodifier={{ .creature_respawn_rate }}?resourcerespawnratemodifier={{ .resource_respawn_rate }}?creaturespawnchancemodifier={{ .creature_spawn_chance }}?craftingtimemodifier={{ .crafting_time }}?craftingfuelmodifier={{ .crafting_fuel }}?stormfrequencymodifier={{ .storm_frequency }}?nourishmentlossmodifier={{ .nourishment_loss }}?falldamagemodifier={{ .fall_damage }}?SESSIONPLATFORM=pc'
+    # The single socket the launch line moves. The build takes no query or RCON
+    # number: with -NOSTEAM there is no Steam query listener to place.
+    - "-Port={{ .game_port }}"
+    # Register with Epic Online Services only when the operator supplies their
+    # own project. The vendor template hardcodes the publisher's shared
+    # deployment id, dedicated-server client id and client secret; a shared
+    # credential does not belong in a module, so the three overrides are built
+    # from operator values and an empty one is left off the line.
+    - '{{ if .eos_deployment_id }}-ini:Engine:[EpicOnlineServices]:DeploymentId={{ .eos_deployment_id }}{{ end }}'
+    - '{{ if .eos_client_id }}-ini:Engine:[EpicOnlineServices]:DedicatedServerClientId={{ .eos_client_id }}{{ end }}'
+    - '{{ if .eos_client_secret }}-ini:Engine:[EpicOnlineServices]:DedicatedServerClientSecret={{ .eos_client_secret }}{{ end }}'
+    # No Steam client on the server, and both flags that put the engine log on
+    # the process's own stdout, which is where the panel reads it.
+    - -NOSTEAM
+    - -stdout
+    - -FullStdOutLogOutput
+  stop:
+    # Unreal ships a SIGTERM handler; the server saves the world on the way out,
+    # so the timeout covers a save rather than a bare exit.
+    signal: SIGTERM
+    timeout: 90s
+
+ports:
+  # One UDP socket. The vendor template declares the game port only, and a
+  # `-NOSTEAM` server opens no Steam query listener of its own.
+  - { key: game, label: "Game traffic (UDP)", protocol: udp, default: 7777 }
+
+variable_groups:
+  - name: Server
+  - name: Session
+  - name: World modifiers
+  - name: Epic Online Services
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server lists under in the game's browser. It is carried in the
+      travel token as `?SERVERNAME="value"`.
+    type: string
+    required: true
+    default: Gamekeeper Smalland Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      # The value sits inside the map URL, so a `?`, an `&` or a quote would
+      # start a new option; none of them belongs in a server name.
+      pattern: '^[^"?&\x00\r\n]+$'
+
+  - key: world_name
+    label: World name
+    description: >-
+      Name of the world the server loads, which is also the save's file name. A
+      server that finds no save under this name starts a new world.
+    type: string
+    required: true
+    default: World
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"?&\\/:\x00\r\n]+$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to join. Empty means no password, and the
+      option is then left out of the travel token entirely rather than sent as
+      an empty value. The value is part of the command line, so the process
+      table shows it; the game has no settings file to keep it in.
+    type: password
+    group: Session
+    validation:
+      pattern: '^[^"\s?&\x00\r\n]*$'
+
+  - key: private_server
+    label: Hide from the server browser
+    description: >-
+      Keep the server off the public list. The build reads a bare `?PRIVATE`
+      option, so the switch is its presence in the travel token.
+    type: bool
+    default: false
+    group: Session
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Allow players to damage each other, which makes the world a PvP server.
+      Carried as the bare `?FRIENDLYFIRE` option.
+    type: bool
+    default: false
+    group: Session
+
+  - key: peaceful_mode
+    label: Peaceful mode
+    description: >-
+      Turn off creature aggression. Carried as the bare `?PEACEFULMODE` option.
+    type: bool
+    default: false
+    group: Session
+
+  - key: keep_inventory
+    label: Keep inventory on death
+    description: >-
+      Let a player keep their inventory when they die. Carried as the bare
+      `?KEEPINVENTORY` option.
+    type: bool
+    default: false
+    group: Session
+
+  - key: no_deterioration
+    label: Stop building weather deterioration
+    description: >-
+      Keep player buildings from decaying in bad weather. Carried as the bare
+      `?NODETERIORATION` option.
+    type: bool
+    default: false
+    group: Session
+
+  - key: tamed_creatures_immortal
+    label: Immortal tamed creatures
+    description: >-
+      Keep tamed creatures from dying. Carried as the bare
+      `?TAMEDCREATURESIMMORTAL` option.
+    type: bool
+    default: false
+    group: Session
+
+  - key: crossplay
+    label: Crossplay
+    description: >-
+      List the server for the other platforms the game ships on. Carried as the
+      bare `?CROSSPLAY` option.
+    type: bool
+    default: false
+    group: Session
+
+  - key: day_length
+    label: Day length (seconds)
+    description: How long one in-game day lasts. The option is `?lengthofdayseconds`.
+    type: int
+    default: 1800
+    unit: seconds
+    group: World modifiers
+    validation: { min: 60, max: 86400 }
+
+  - key: season_length
+    label: Season length (seconds)
+    description: How long one in-game season lasts. The option is `?lengthofseasonseconds`.
+    type: int
+    default: 10800
+    unit: seconds
+    group: World modifiers
+    validation: { min: 60, max: 604800 }
+
+  - key: creature_health
+    label: Creature health (%)
+    description: Percentage applied to every creature's health pool.
+    type: int
+    default: 100
+    group: World modifiers
+    validation: { min: 20, max: 300 }
+
+  - key: creature_damage
+    label: Creature damage (%)
+    description: Percentage applied to the damage every creature deals.
+    type: int
+    default: 100
+    group: World modifiers
+    validation: { min: 20, max: 300 }
+
+  - key: creature_respawn_rate
+    label: Creature respawn rate (%)
+    description: Percentage applied to how often creatures respawn.
+    type: int
+    default: 100
+    group: World modifiers
+    validation: { min: 10, max: 1000 }
+
+  - key: resource_respawn_rate
+    label: Resource respawn rate (%)
+    description: Percentage applied to how often harvestable resources respawn.
+    type: int
+    default: 100
+    group: World modifiers
+    validation: { min: 10, max: 1000 }
+
+  - key: creature_spawn_chance
+    label: Creature spawn chance (%)
+    description: Percentage applied to the chance a creature spawns at all.
+    type: int
+    default: 100
+    group: World modifiers
+    validation: { min: 10, max: 1000 }
+
+  - key: crafting_time
+    label: Crafting time (%)
+    description: >-
+      Percentage applied to crafting duration: below 100 crafts faster, above
+      100 slower.
+    type: int
+    default: 100
+    group: World modifiers
+    validation: { min: 10, max: 1000 }
+
+  - key: crafting_fuel
+    label: Crafting fuel use (%)
+    description: Percentage applied to the fuel a crafting station burns.
+    type: int
+    default: 100
+    group: World modifiers
+    validation: { min: 10, max: 1000 }
+
+  - key: storm_frequency
+    label: Storm frequency (%)
+    description: Percentage applied to how often storms roll through.
+    type: int
+    default: 100
+    group: World modifiers
+    validation: { min: 10, max: 1000 }
+
+  - key: nourishment_loss
+    label: Nourishment loss (%)
+    description: >-
+      Percentage applied to how quickly a player's nourishment drains. A low
+      value stretches a meal further.
+    type: int
+    default: 100
+    group: World modifiers
+    validation: { min: 0, max: 100 }
+
+  - key: fall_damage
+    label: Fall damage (%)
+    description: Percentage applied to damage from a fall.
+    type: int
+    default: 100
+    group: World modifiers
+    validation: { min: 50, max: 100 }
+
+  - key: eos_deployment_id
+    label: EOS deployment id
+    description: >-
+      Epic Online Services deployment the server registers its session under.
+      Empty leaves the override off the launch line and the build uses whatever
+      its own ini carries. The vendor template hardcodes the publisher's shared
+      deployment; this module ships no credential.
+    type: string
+    default: ""
+    group: Epic Online Services
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9]*$'
+
+  - key: eos_client_id
+    label: EOS dedicated-server client id
+    description: >-
+      Client id of the operator's own EOS product for the dedicated server.
+      Empty leaves the override off the launch line.
+    type: string
+    default: ""
+    group: Epic Online Services
+    validation:
+      max_length: 128
+      pattern: '^[A-Za-z0-9]*$'
+
+  - key: eos_client_secret
+    label: EOS dedicated-server client secret
+    description: >-
+      Secret that pairs with the client id. Empty leaves the override off the
+      launch line. The value is an ini override on the command line, so the
+      process table shows it.
+    type: password
+    group: Epic Online Services
+
+health:
+  # Readiness is the engine's own map-load line, which it prints once the world
+  # is up and the game socket is bound. No socket probe: the server answers no
+  # query protocol of its own.
+  type: none
+  log_pattern: 'LogLoad: Took \d+\.\d+ seconds to LoadMap\(/Game/Maps/WorldGame/WorldGame_Smalland\)'
+  interval: 1s
+  ready_timeout: 5m
+
+console:
+  # The Unreal server reads console commands from standard input and answers on
+  # standard output; the runtime sends SIGTERM if the process stops reading it.
+  mode: stdin
+
+backup:
+  # The build comes back with app_update 808040. What an operator cannot get
+  # back is the world itself, which the game keeps under Saved/.
+  include:
+    - 808040/SMALLAND/Saved
+
+mods:
+  # The game has no mod loader in a file this schema binds; content the operator
+  # brings is uploaded into the tree above.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a save or content pack

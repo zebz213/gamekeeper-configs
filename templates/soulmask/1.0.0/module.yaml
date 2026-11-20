@@ -1,0 +1,263 @@
+schema: 1
+id: soulmask
+name: Soulmask
+version: 1.0.0
+homepage: https://store.steampowered.com/app/2646460/
+description: >-
+  Soulmask dedicated server, the free Steam Tool app 3017300 (the Linux build;
+  the Windows build is a separate Tool, 3017310) for game app 2646460. The depot
+  carries the Unreal shipping build under WS/Binaries/Linux/, and the server
+  takes every setting on the command line: there is no settings file. The map
+  and its game-mode query string come first as one positional token, then the
+  four sockets, the three passwords the game reads from argv, the player cap and
+  the database and backup intervals. Readiness is the engine's own line once the
+  world is up.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 3017300 lists one content depot (3017301) beside the borrowed Steam
+    library depots, and the build in it is x86-64 only: the Tool's metadata sets
+    AarchSupport=Emulated, meaning the community template expects an x86-64 host
+    under emulation, not an arm64 server. No arm64 host is claimed.
+# The Windows build is a different Steam application, 3017310, so it cannot ride
+# in this module: one manifest names one app id. A Windows install would be its
+# own module against Tool 3017310.
+
+# Read from api.steamcmd.net/v1/info/3017300 on 2026-11-18: type Tool ("Soulmask
+# Dedicated Server For Linux"), public build 26610252. Depot 3017301 is the
+# content (2,142,951,089 bytes) and 1006 the borrowed Steam library depot of app
+# 1007 (111,284,048, oslist linux), so an anonymous Linux install measures
+# 2,254,235,137 bytes - the figure the catalogue row carries. The Windows Tool
+# 3017310 carries depot 3017311 at 5,689,541,481 bytes. The server authenticates
+# as the game, app 2646460.
+steam:
+  app_id: 3017300
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 3017300 }
+update:
+  - { type: steamcmd, app_id: 3017300, validate: true }
+
+runtime:
+  # The Unreal shipping build the depot writes at its root, inside WS/Binaries.
+  executable: WS/Binaries/Linux/WSServer-Linux-Shipping
+  # The server resolves WS/Saved against the directory holding WS/, which is the
+  # install root.
+  working_dir: .
+  env:
+    # The Unreal build loads its bundled .so files from linux64/ beside the
+    # executable; a Linux loader does not search it on its own.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64"
+    # The server authenticates as the game, not as the Tool it was installed
+    # from. The client matches on the same id.
+    SteamAppId: "2646460"
+  args:
+    # The map name with the game-mode query string appended: the engine takes it
+    # as one positional token before the switches, and without it the scheduler
+    # starts no world.
+    - WS
+    - "{{ .map }}?CustomGameMode=0"
+    # A dedicated server rather than a listen host.
+    - -server
+    - "-SteamServerName={{ .server_name }}"
+    # The four sockets the vendor's template passes; none of them has a file.
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    - "-EchoPort={{ .echo_port }}"
+    - "-RconPort={{ .rcon_port }}"
+    - "-RconAddr=0.0.0.0"
+    # Logs in UTF-8 so the panel reads them, and binds every socket to the
+    # instance's own address rather than to a wildcard the host may not own.
+    - -UTF8Output
+    - "-MultiHome=0.0.0.0"
+    - -forcepassthrough
+    # The player-versus-player switch is a bare flag chosen by the mode.
+    - "{{ .pvp_mode }}"
+    - "-MaxPlayers={{ .max_players }}"
+    # The three passwords the game reads from argv only. They are declared as
+    # secrets in the panel, but they reach this line, which the process table
+    # shows; the page says so.
+    - "-PSW={{ .join_password }}"
+    - "-adminpsw={{ .admin_password }}"
+    - "-RconPSW={{ .rcon_password }}"
+    # The database and backup intervals, in seconds and minutes as the game
+    # counts them.
+    - "-backup={{ .database_write_interval }}"
+    - "-saving={{ .object_write_interval }}"
+    - "-backupinterval={{ .world_backup_interval }}"
+  stop:
+    # The Unreal build saves the world on SIGTERM; the timeout covers the write.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # Four sockets, and the panel allocates each one: the game socket and the
+  # Steam query socket are UDP, the admin console (EchoPort) and the Source RCON
+  # socket are TCP. Nothing in a file carries them.
+  - { key: game, label: Game traffic, protocol: udp, default: 8777 }
+  - { key: query, label: Steam query, protocol: udp, default: 27015 }
+  - { key: echo, label: Admin console (telnet), protocol: tcp, default: 18888 }
+  - { key: rcon, label: RCON, protocol: tcp, default: 19000 }
+
+variable_groups:
+  - name: Server
+  - name: Passwords
+  - name: Persistence
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the in-game browser, passed as -SteamServerName.
+      The game quotes it on its own line, so a space is safe.
+    type: string
+    required: true
+    default: "Gamekeeper Soulmask"
+    group: Server
+    flag: -SteamServerName
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: map
+    label: Map
+    description: >-
+      The world scene to start on. Cloud Mist Forest is the base game's map and
+      Shifting Sands the first DLC's; the game-mode query string
+      (?CustomGameMode=0) is appended by the launch line, not by this value.
+    type: select
+    default: Level01_Main
+    options: ["Level01_Main", "DLC_Level01_Main"]
+    group: Server
+
+  - key: pvp_mode
+    label: Player-versus-player
+    description: >-
+      -pve keeps players from attacking each other, -pvp allows it. The value is
+      itself the flag the engine reads, so the launch line passes it unmodified.
+    type: select
+    default: "-pve"
+    options: ["-pve", "-pvp"]
+    group: Server
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits at once, passed as -MaxPlayers. The vendor
+      template ships fifty.
+    type: int
+    default: 50
+    group: Server
+    flag: -MaxPlayers
+    validation: { min: 1, max: 100 }
+
+  # ---------------------------------------------------------------------------
+  # Passwords
+  #
+  # The game reads all three from the command line and from nowhere else. There
+  # is no settings file for this build, so the values are on the launch line,
+  # where the host's process table shows them to any local user. The panel masks
+  # the fields and keeps them out of previews and logs; it cannot hide them from
+  # the kernel.
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must present to join, passed as -PSW. Required here
+      because the launch line always carries it: the vendor template omits an
+      empty one, which this schema cannot do on an argv list. Empty would render
+      "-PSW=", so set one.
+    type: password
+    required: true
+    group: Passwords
+    flag: -PSW
+    validation: { min_length: 1, max_length: 64 }
+
+  - key: admin_password
+    label: GM panel password
+    description: >-
+      Password for the in-game GM panel, passed as -adminpsw. Required for the
+      same reason as the join password.
+    type: password
+    required: true
+    group: Passwords
+    flag: -adminpsw
+    validation: { min_length: 1, max_length: 64 }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password a Source RCON client presents on the RCON port, passed as
+      -RconPSW. The vendor template treats an unset password as "RCON disabled";
+      on this launch line it is always set, which is the safer default.
+    type: password
+    required: true
+    group: Passwords
+    flag: -RconPSW
+    validation: { min_length: 1, max_length: 64 }
+
+  # ---------------------------------------------------------------------------
+  # Persistence
+  # ---------------------------------------------------------------------------
+  - key: database_write_interval
+    label: Database write interval (seconds)
+    description: >-
+      Seconds between writes of the game database to disk, passed as -backup.
+      The vendor template ships 900.
+    type: int
+    default: 900
+    group: Persistence
+    flag: -backup
+    validation: { min: 60, max: 3600 }
+    unit: seconds
+
+  - key: object_write_interval
+    label: Game object write interval (seconds)
+    description: >-
+      Seconds between writes of the world's game objects, passed as -saving. The
+      vendor template ships 600.
+    type: int
+    default: 600
+    group: Persistence
+    flag: -saving
+    validation: { min: 60, max: 3600 }
+    unit: seconds
+
+  - key: world_backup_interval
+    label: World backup interval (minutes)
+    description: >-
+      Minutes between automatic world-save backups, passed as -backupinterval.
+      The vendor template ships 10.
+    type: int
+    default: 10
+    group: Persistence
+    flag: -backupinterval
+    validation: { min: 0, max: 1440 }
+
+health:
+  # The build prints no documented readiness line and the panel cannot dial a
+  # query socket it only passes on the launch line, so the panel reports the
+  # process up rather than claiming a gate it cannot prove.
+  type: none
+
+console:
+  # No console command surface is documented for this build; the RCON socket is
+  # the game's own admin path and the panel does not drive it.
+  mode: none
+
+mods:
+  # Workshop mods are named on the command line with -mod=, a list this module
+  # does not declare; the panel's extra-argument field adds it.
+  loader: none
+
+backup:
+  # The world, the database and the configuration the server writes live under
+  # WS/Saved, inside the install root.
+  include:
+    - WS/Saved

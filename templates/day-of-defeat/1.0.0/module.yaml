@@ -1,0 +1,960 @@
+schema: 1
+id: day-of-defeat
+name: "Day of Defeat"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/30/
+description: >-
+  Day of Defeat dedicated server: the 2003 World War II shooter on the GoldSrc
+  engine, with American, British and German armies fighting over a set of
+  objective maps. It is hosted by the same free Half-Life Dedicated Server tool
+  (Steam app 90) as every other GoldSrc game, and like Condition Zero its
+  content sits in a depot that names its mod, so the install is app_update 90
+  plus +app_set_config 90 mod dod — what steam.mod declares. SteamCMD writes
+  390 MB of dod/ beside the Half-Life base content, 22 maps included, for a
+  1.26 GiB install. The server takes one UDP port for the game protocol, Steam's
+  queries and rcon together, the panel's console is the standard-input pipe, and
+  every operator setting is a command in dod/server.cfg, a console script the
+  engine executes at each map start and the panel edits in place.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The engine is a 32-bit x86 program (hlds_linux is i386 and needs the i386 C
+    and C++ runtime through /lib/ld-linux.so.2). An amd64 host runs it, which is
+    the measured path on CT201; an arm64 host would need an x86 emulation layer
+    this module does not declare, and no arm64 host was tried.
+
+steam:
+  # App 90 is the free "Half-Life Dedicated Server" tool, installed by an
+  # anonymous SteamCMD login. One install can host several GoldSrc games because
+  # each game's content is a depot of its own.
+  app_id: 90
+  install_dir: .
+  # The depot that carries this game's content (depot 31 of app 30) names its
+  # mod, so app_update 90 alone never fetches it. Measured on CT201 on
+  # 2026-11-18: with +app_set_config 90 mod dod, SteamCMD wrote dod/
+  # (391,387,184 bytes) beside valve/ (529,827,940) and cstrike/ (292,365,937),
+  # 1,353,607,959 bytes in total. The depot's own manifest reports the same
+  # 391,387,184 bytes and 233,925,568 to download; api.steamcmd.net/v1/info/90
+  # lists depot 31 as depotfromapp 30 with config.mod dod, and /info/30 carries
+  # that depot's public manifest.
+  mod: dod
+install:
+  - { type: steamcmd, app_id: 90 }
+update:
+  - { type: steamcmd, app_id: 90, validate: true }
+
+runtime:
+  # The engine itself, not the depot's hlds_run wrapper: hlds_run is a shell
+  # script that restarts the engine in a loop, so a stop signal aimed at it
+  # would land on the script and leave the server running.
+  executable: hlds_linux
+  windows_executable: hlds.exe
+  # -game dod, dod/liblist.gam and dod/server.cfg all resolve against the
+  # directory the engine starts in, which is where SteamCMD wrote the install.
+  working_dir: .
+  # The engine dlopen()s libsteam_api.so, libtier0.so and the rest from files
+  # beside it, and a Linux loader does not search the working directory: started
+  # without this the engine prints "Error:libsteam_api.so: cannot open shared
+  # object file" and dies. Windows finds the same DLLs beside hlds.exe by
+  # itself, so the variable is inert there.
+  env:
+    LD_LIBRARY_PATH: "{{ .install_dir }}"
+  args:
+    # Keep the console attached: the engine reads commands from standard input,
+    # which is how the panel talks to it.
+    - "-console"
+    # The game folder, never a setting: -game names the directory the engine
+    # loads (dod/) and runs the mod from, so it cannot live inside that
+    # directory's own config.
+    - "-game"
+    - "dod"
+    # The one port the server opens: the game protocol and Steam queries on
+    # UDP, and GoldSrc rcon on UDP under the same number.
+    - "-port"
+    - "{{ .game_port }}"
+    # The engine's frame rate. Measured on this title: +sys_ticrate 66 read back
+    # as "sys_ticrate" is "66", and the -sys_ticrate spelling is ignored by this
+    # build (the cvar keeps its own value).
+    - "+sys_ticrate"
+    - "{{ .tickrate }}"
+    # Do not install the breakpad crash handler; the panel collects the exit
+    # status and the console. A Windows build ignores the unknown flag.
+    - "-nobreakpad"
+    # maxplayers is read once when the server is created rather than being a
+    # cvar the panel could set later, so it is passed as +maxplayers. Measured:
+    # +maxplayers 20 read back as 20 and the A2S reply reported max 20.
+    - "+maxplayers"
+    - "{{ .max_players }}"
+    # The map to load first. Without one the server starts with nothing loaded
+    # and accepts no connection.
+    - "+map"
+    - "{{ .start_map }}"
+    # Engine logging to dod/logs/, one file per map unless sv_log_onefile is set.
+    # It also echoes the log lines to the console, which is the panel's log.
+    - "+log"
+    - "on"
+  stop:
+    # Measured on CT201: SIGTERM ends the engine and frees the port in well
+    # under a second (60 ms on the first run, 256 ms on the third). GoldSrc
+    # ignores SIGINT, so that is not the signal this module sends. There is
+    # nothing to flush: a round is the round, and bans are written by the
+    # commands that add them, so the timeout only bounds a slow disk.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, one protocol. The game protocol and Steam's A2S queries arrive
+  # on UDP under this port, and GoldSrc rcon shares the number as UDP, asking
+  # for a challenge first. Moving the port moves the game, the query and rcon
+  # together, which is why the module declares a single port.
+  - key: game
+    label: Game, Steam query and rcon (UDP)
+    default: 27015
+    protocol: udp
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Allied class limits
+  - name: British class limits
+  - name: Axis class limits
+  - name: Network
+  - name: Logging
+  - name: Launch
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the game's own server browser and in Steam's
+      server list. Written to dod/server.cfg as hostname, which the engine
+      executes when the server starts; the shipped value is "DoD v1.2". The
+      file wins over a +hostname on the command line, which is why this is the
+      only place the name is set.
+    type: string
+    required: true
+    default: Day of Defeat
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 120
+    file: { path: dod/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect; empty leaves the server open.
+      Written to dod/server.cfg as sv_password. The shipped file keeps the line
+      commented out, so the panel appends it the first time an operator sets
+      one. It is not the rcon password, which controls the remote console.
+    type: password
+    group: Server
+    file: { path: dod/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password for the server's rcon, which this engine serves over UDP on the
+      game port. Empty turns rcon off, which is how the game ships it. The
+      panel's own console does not use it — the engine reads commands from
+      standard input — so this is for an operator's external rcon client.
+    type: password
+    group: Server
+    file: { path: dod/server.cfg, format: source, key: rcon_password }
+
+  - key: contact
+    label: Contact address
+    description: >-
+      Address the server publishes as its contact, for a player who needs to
+      reach an admin rather than report a bug. Empty publishes nothing, which is
+      how the game ships it. Written to dod/server.cfg as sv_contact.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: dod/server.cfg, format: source, key: sv_contact }
+
+  - key: lan_only
+    label: LAN server
+    description: >-
+      Runs the server as a LAN server: clients connect without Steam
+      authentication and it does not register with Steam's master server. Off is
+      the engine's own value. Written to dod/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: dod/server.cfg, format: source, key: sv_lan }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Whether a player may join and watch instead of taking a slot. On is both
+      the engine's value and the shipped file's own line, which carries the
+      comment "Turn on\off Spectating Team". Written to dod/server.cfg as
+      mp_allowspectators.
+    type: bool
+    default: true
+    group: Server
+    file: { path: dod/server.cfg, format: source, key: mp_allowspectators }
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  # ---------------------------------------------------------------------------
+  - key: time_limit
+    label: Time limit per map
+    description: >-
+      Minutes a map is played before the server moves to the next map in
+      dod/mapcycle.txt; 0 plays a map until the round or objective ends it. The
+      game's own server-config specification calls this "Time limit"; the
+      shipped server.cfg sets 30 and the engine's own value is 0. Written to
+      dod/server.cfg as mp_timelimit.
+    type: int
+    default: 30
+    group: Gameplay
+    validation:
+      min: 0
+      max: 1440
+    file: { path: dod/server.cfg, format: source, key: mp_timelimit }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether players can damage their own team. Off is the shipped value and
+      the game's own specification lists it as a two-value setting. Written to
+      dod/server.cfg as mp_friendlyfire.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: dod/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: footstep_sounds
+    label: Footstep sounds
+    description: >-
+      Whether players hear footsteps, which is how a soldier hears someone
+      coming. On is the shipped value; the game's own server-config
+      specification lists it as a two-value setting. Written to dod/server.cfg
+      as mp_footsteps.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: dod/server.cfg, format: source, key: mp_footsteps }
+
+  - key: flashlight
+    label: Flashlight
+    description: >-
+      Whether the world allows the flashlight at all. Off is the shipped value;
+      the game's own server-config specification lists it as a two-value
+      setting. Written to dod/server.cfg as mp_flashlight.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: dod/server.cfg, format: source, key: mp_flashlight }
+
+  - key: fall_damage
+    label: Falling damage
+    description: >-
+      Whether a soldier takes damage from a fall. On is the shipped value.
+      Written to dod/server.cfg as mp_falldamage.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: dod/server.cfg, format: source, key: mp_falldamage }
+
+  - key: fade_to_black
+    label: Fade to black when dead
+    description: >-
+      Replaces the death camera with a black screen, which is the setting a
+      competitive match uses. Off is the engine's own value. Written to
+      dod/server.cfg as mp_fadetoblack.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: dod/server.cfg, format: source, key: mp_fadetoblack }
+
+  - key: weapon_stay
+    label: Weapons stay on the ground
+    description: >-
+      Leaves a dropped weapon on the map for the next soldier to pick up instead
+      of removing it with its owner. Off is the engine's own value. Written to
+      dod/server.cfg as mp_weaponstay.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: dod/server.cfg, format: source, key: mp_weaponstay }
+
+  - key: chat_time
+    label: End-of-map chat time
+    description: >-
+      Seconds a finished map stays up so players can read the scoreboard before
+      the next map loads. The engine's own value is 10. Written to
+      dod/server.cfg as mp_chattime.
+    type: int
+    default: 10
+    unit: seconds
+    group: Gameplay
+    validation:
+      min: 1
+      max: 120
+    file: { path: dod/server.cfg, format: source, key: mp_chattime }
+
+  - key: death_messages
+    label: Death messages
+    description: >-
+      Whether the kill feed is shown in the corner of the screen; the shipped
+      file carries the comment "Turn on/off death messages" above its line. On
+      is the shipped value. Written to dod/server.cfg as mp_deathmsg.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: dod/server.cfg, format: source, key: mp_deathmsg }
+
+  - key: teamkill_limit
+    label: Consecutive team kills before a kick
+    description: >-
+      How many team kills in a row the server tolerates before it removes the
+      player. The game's own server-config specification names it "Consecutive
+      Teamkills Limit" and the engine's own value is 6. Written to
+      dod/server.cfg as mp_tkpenalty.
+    type: int
+    default: 6
+    group: Gameplay
+    validation:
+      min: 0
+      max: 99
+    file: { path: dod/server.cfg, format: source, key: mp_tkpenalty }
+
+  - key: combine_mg_limits
+    label: Combine the Axis machine gun limits
+    description: >-
+      Counts the MG34-Schütze and MG42-Schütze classes as one machine-gunner
+      class, so the two limits add together (negative values included). The
+      game's own readme documents the behaviour. Off is the server's value.
+      Written to dod/server.cfg as mp_combinemglimits.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: dod/server.cfg, format: source, key: mp_combinemglimits }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice and text from every player to every player instead of team
+      only. Off is the engine's own value. Written to dod/server.cfg as
+      sv_alltalk.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: dod/server.cfg, format: source, key: sv_alltalk }
+
+  - key: voice_enable
+    label: Voice chat
+    description: >-
+      Whether the server carries voice at all; on is the engine's own value.
+      Written to dod/server.cfg as sv_voiceenable.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: dod/server.cfg, format: source, key: sv_voiceenable }
+
+  # ---------------------------------------------------------------------------
+  # Allied class limits
+  #
+  # Every one of the 26 class-limit commands below takes the same shape: a
+  # count of players on that team who may take the class, or -1 for no cap.
+  # -1 is what all 26 hold on a stock server (measured through the console) and
+  # what the game's own per-map cfg files write for an unrestricted map.
+  # ---------------------------------------------------------------------------
+  - key: limit_allies_rifleman
+    label: Rifleman (M1 Garand)
+    description: >-
+      How many Allied players may take the Garand rifleman class; -1, the
+      server's own value, leaves it open. Written to dod/server.cfg as
+      mp_limitalliesgarand.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitalliesgarand }
+
+  - key: limit_allies_carbine
+    label: Staff Sergeant (M1 Carbine)
+    description: >-
+      How many Allied players may take the M1 Carbine class; -1, the server's
+      own value, leaves it open. Written to dod/server.cfg as
+      mp_limitalliescarbine.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitalliescarbine }
+
+  - key: limit_allies_thompson
+    label: Master Sergeant (Thompson)
+    description: >-
+      How many Allied players may take the Thompson submachine gun class; -1,
+      the server's own value, leaves it open. Written to dod/server.cfg as
+      mp_limitalliesthompson.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitalliesthompson }
+
+  - key: limit_allies_greasegun
+    label: Sergeant (Grease Gun)
+    description: >-
+      How many Allied players may take the M3 Grease Gun class; -1, the
+      server's own value, leaves it open. Written to dod/server.cfg as
+      mp_limitalliesgreasegun.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitalliesgreasegun }
+
+  - key: limit_allies_sniper
+    label: Sniper (Springfield)
+    description: >-
+      How many Allied players may take the scoped Springfield sniper class; -1,
+      the server's own value, leaves it open. Written to dod/server.cfg as
+      mp_limitalliesspring.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitalliesspring }
+
+  - key: limit_allies_support
+    label: Support Infantry (BAR)
+    description: >-
+      How many Allied players may take the BAR support class; -1, the server's
+      own value, leaves it open. Written to dod/server.cfg as
+      mp_limitalliesbar.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitalliesbar }
+
+  - key: limit_allies_machinegun
+    label: Machine gunner (M1919)
+    description: >-
+      How many Allied players may take the Browning M1919 machine gun class;
+      -1, the server's own value, leaves it open. Written to dod/server.cfg as
+      mp_limitallies30cal.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitallies30cal }
+
+  - key: limit_allies_bazooka
+    label: Bazooka
+    description: >-
+      How many Allied players may take the M1A1 Bazooka class; -1, the server's
+      own value, leaves it open. Written to dod/server.cfg as
+      mp_limitalliesbazooka.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitalliesbazooka }
+
+  - key: limit_allies_mortar
+    label: Mortar
+    description: >-
+      How many Allied players may take the mortar class; -1, the server's own
+      value, leaves it open. Written to dod/server.cfg as
+      mp_limitalliesmortar.
+    type: int
+    default: -1
+    group: Allied class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitalliesmortar }
+
+  # ---------------------------------------------------------------------------
+  # British class limits
+  # ---------------------------------------------------------------------------
+  - key: limit_brit_light
+    label: Rifleman (light class)
+    description: >-
+      How many British players may take the Rifleman class, which carries the
+      Lee-Enfield; -1, the server's own value, leaves it open. The class menu
+      names this soldier Rifleman while the cvar keeps the engine's light name.
+      Written to dod/server.cfg as mp_limitbritlight.
+    type: int
+    default: -1
+    group: British class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitbritlight }
+
+  - key: limit_brit_assault
+    label: Sergeant Major (assault class)
+    description: >-
+      How many British players may take the Sergeant Major class, the
+      submachine-gun class with the Sten; -1, the server's own value, leaves it
+      open. The class menu names this soldier Sergeant Major while the cvar
+      keeps the engine's assault name. Written to dod/server.cfg as
+      mp_limitbritassault.
+    type: int
+    default: -1
+    group: British class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitbritassault }
+
+  - key: limit_brit_sniper
+    label: Marksman (sniper class)
+    description: >-
+      How many British players may take the Marksman class, which carries the
+      scoped Lee-Enfield; -1, the server's own value, leaves it open. The class
+      menu names this soldier Marksman while the cvar keeps the engine's sniper
+      name. Written to dod/server.cfg as mp_limitbritsniper.
+    type: int
+    default: -1
+    group: British class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitbritsniper }
+
+  - key: limit_brit_machinegun
+    label: Gunner (mg class)
+    description: >-
+      How many British players may take the Gunner class, which carries the
+      Bren; -1, the server's own value, leaves it open. The class menu names
+      this soldier Gunner while the cvar keeps the engine's mg name. Written to
+      dod/server.cfg as mp_limitbritmg.
+    type: int
+    default: -1
+    group: British class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitbritmg }
+
+  - key: limit_brit_piat
+    label: PIAT
+    description: >-
+      How many British players may take the PIAT anti-tank class; -1, the
+      server's own value, leaves it open. Written to dod/server.cfg as
+      mp_limitbritpiat.
+    type: int
+    default: -1
+    group: British class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitbritpiat }
+
+  - key: limit_brit_mortar
+    label: Mortar
+    description: >-
+      How many British players may take the mortar class; -1, the server's own
+      value, leaves it open. Written to dod/server.cfg as mp_limitbritmortar.
+    type: int
+    default: -1
+    group: British class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitbritmortar }
+
+  # ---------------------------------------------------------------------------
+  # Axis class limits
+  # ---------------------------------------------------------------------------
+  - key: limit_axis_rifleman
+    label: Grenadier (K98)
+    description: >-
+      How many Axis players may take the Grenadier class, which carries the
+      K98; -1, the server's own value, leaves it open. Written to dod/server.cfg
+      as mp_limitaxiskar.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitaxiskar }
+
+  - key: limit_axis_stosstruppe
+    label: Stosstruppe (K43)
+    description: >-
+      How many Axis players may take the K43 Stosstruppe class; -1, the
+      server's own value, leaves it open. Written to dod/server.cfg as
+      mp_limitaxisk43.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitaxisk43 }
+
+  - key: limit_axis_unteroffizier
+    label: Unteroffizier (MP40)
+    description: >-
+      How many Axis players may take the MP40 Unteroffizier class; -1, the
+      server's own value, leaves it open. Written to dod/server.cfg as
+      mp_limitaxismp40.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitaxismp40 }
+
+  - key: limit_axis_sturmtruppe
+    label: Sturmtruppe (StG 44)
+    description: >-
+      How many Axis players may take the StG 44 Sturmtruppe class; -1, the
+      server's own value, leaves it open. Written to dod/server.cfg as
+      mp_limitaxismp44.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitaxismp44 }
+
+  - key: limit_axis_sniper
+    label: Scharfschütze (scoped K98)
+    description: >-
+      How many Axis players may take the Scharfschütze class, which carries the
+      scoped K98; -1, the server's own value, leaves it open. Written to
+      dod/server.cfg as mp_limitaxisscopedkar.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitaxisscopedkar }
+
+  - key: limit_axis_fg42
+    label: FG42 with bipod
+    description: >-
+      How many Axis players may take the bipod FG42 class; -1, the server's own
+      value, leaves it open. Written to dod/server.cfg as mp_limitaxisfg42.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitaxisfg42 }
+
+  - key: limit_axis_fg42_scoped
+    label: FG42 with scope
+    description: >-
+      How many Axis players may take the scoped FG42 class; -1, the server's
+      own value, leaves it open. Written to dod/server.cfg as
+      mp_limitaxisfg42s.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitaxisfg42s }
+
+  - key: limit_axis_mg34
+    label: MG34-Schütze
+    description: >-
+      How many Axis players may take the MG34-Schütze class; -1, the server's
+      own value, leaves it open. Written to dod/server.cfg as mp_limitaxismg34.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitaxismg34 }
+
+  - key: limit_axis_mg42
+    label: MG42-Schütze
+    description: >-
+      How many Axis players may take the MG42-Schütze class; -1, the server's
+      own value, leaves it open. Written to dod/server.cfg as mp_limitaxismg42.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitaxismg42 }
+
+  - key: limit_axis_panzerschreck
+    label: Panzerjäger (Panzerschreck)
+    description: >-
+      How many Axis players may take the Panzerjäger class, which carries the
+      Panzerschreck; -1, the server's own value, leaves it open. Written to
+      dod/server.cfg as mp_limitaxispschreck.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitaxispschreck }
+
+  - key: limit_axis_mortar
+    label: Mörserschütze (mortar)
+    description: >-
+      How many Axis players may take the Mörserschütze class; -1, the server's
+      own value, leaves it open. Written to dod/server.cfg as
+      mp_limitaxismortar.
+    type: int
+    default: -1
+    group: Axis class limits
+    validation: { min: -1, max: 32 }
+    file: { path: dod/server.cfg, format: source, key: mp_limitaxismortar }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: max_rate
+    label: Maximum rate
+    description: >-
+      Largest bandwidth in bytes per second a client may ask for; 0 applies no
+      ceiling. The shipped file sets 6000. Written to dod/server.cfg as
+      sv_maxrate.
+    type: int
+    default: 6000
+    group: Network
+    validation:
+      min: 0
+      max: 100000
+    file: { path: dod/server.cfg, format: source, key: sv_maxrate }
+
+  - key: min_rate
+    label: Minimum rate
+    description: >-
+      Smallest bandwidth in bytes per second a client may ask for; 0, the
+      shipped and engine value, applies no floor. Written to dod/server.cfg as
+      sv_minrate.
+    type: int
+    default: 0
+    group: Network
+    validation:
+      min: 0
+      max: 100000
+    file: { path: dod/server.cfg, format: source, key: sv_minrate }
+
+  - key: min_update_rate
+    label: Minimum update rate
+    description: >-
+      Fewest state updates per second the server sends a client; the engine's
+      own value is 10. Written to dod/server.cfg as sv_minupdaterate.
+    type: int
+    default: 10
+    group: Network
+    validation:
+      min: 1
+      max: 200
+    file: { path: dod/server.cfg, format: source, key: sv_minupdaterate }
+
+  - key: max_update_rate
+    label: Maximum update rate
+    description: >-
+      Most state updates per second the server sends a client; the engine's own
+      value is 30. Written to dod/server.cfg as sv_maxupdaterate.
+    type: int
+    default: 30
+    group: Network
+    validation:
+      min: 1
+      max: 200
+    file: { path: dod/server.cfg, format: source, key: sv_maxupdaterate }
+
+  - key: client_timeout
+    label: Client timeout
+    description: >-
+      Seconds a client may be silent before the server drops the connection;
+      the engine's own value is 60. Written to dod/server.cfg as sv_timeout.
+    type: int
+    default: 60
+    unit: seconds
+    group: Network
+    validation:
+      min: 5
+      max: 600
+    file: { path: dod/server.cfg, format: source, key: sv_timeout }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Lets clients fetch custom maps, sounds and models from the server itself
+      when they join without them. On is both the engine's value and the
+      shipped file's. Written to dod/server.cfg as sv_allowdownload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: dod/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: allow_upload
+    label: Allow custom file uploads
+    description: >-
+      Lets clients send their own files, sprays among them, to the server. On
+      is the shipped value. Written to dod/server.cfg as sv_allowupload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: dod/server.cfg, format: source, key: sv_allowupload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address a client downloads custom content from instead of the game
+      server, the usual FastDL web host. Empty serves custom content from the
+      server itself, which is how the engine ships. Written to dod/server.cfg
+      as sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 200
+      pattern: '^(|https?://[^\s]+)$'
+    file: { path: dod/server.cfg, format: source, key: sv_downloadurl }
+
+  - key: unlagged
+    label: Lag compensation
+    description: >-
+      Compensates for a shooter's latency when the server decides where a shot
+      landed, which is the setting the shipped file introduces with the comment
+      "This Enables DoD's Netcoding". On is the shipped and engine value.
+      Written to dod/server.cfg as sv_unlag.
+    type: bool
+    default: true
+    group: Network
+    file: { path: dod/server.cfg, format: source, key: sv_unlag }
+
+  # ---------------------------------------------------------------------------
+  # Logging
+  # ---------------------------------------------------------------------------
+  - key: log_to_file
+    label: Write the game log to a file
+    description: >-
+      Writes the game log into dod/logs/ as well as to the console; on is the
+      engine's own value, and a start prints the file it opened. Written to
+      dod/server.cfg as mp_logfile.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: dod/server.cfg, format: source, key: mp_logfile }
+
+  - key: single_log_file
+    label: One log file for the whole run
+    description: >-
+      Appends every map to one growing file instead of starting a new log at
+      each map. Off is the engine's own value, and the measured run wrote one
+      L<n>.log per map start. Written to dod/server.cfg as sv_log_onefile.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: dod/server.cfg, format: source, key: sv_log_onefile }
+
+  - key: log_bans
+    label: Log bans
+    description: >-
+      Records each ban in the log. Off is the engine's own value; the ban files
+      the shipped server.cfg execs, listip.cfg and banned.cfg, do not exist
+      until an operator bans someone. Written to dod/server.cfg as sv_logbans.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: dod/server.cfg, format: source, key: sv_logbans }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as +maxplayers. The engine reads it once
+      when the server is created and offers no way to raise it at runtime; 32 is
+      the most the GoldSrc protocol carries. 16 is the engine's own default.
+      Measured: +maxplayers 20 read back as 20 and the A2S reply reported max 20.
+    type: int
+    default: 16
+    group: Launch
+    validation:
+      min: 1
+      max: 32
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map; the rotation in
+      dod/mapcycle.txt takes over from there. The depot installs 22 maps, and
+      the 18 the shipped mapcycle lists are dod_anzio, dod_avalanche, dod_caen,
+      dod_charlie, dod_chemille, dod_donner, dod_escape, dod_flash,
+      dod_flugplatz, dod_forest, dod_glider, dod_jagd, dod_kalt, dod_kraftstoff,
+      dod_merderet, dod_switch, dod_vicenza and dod_zalec; dod_falaise,
+      dod_northbound, dod_saints and dod_sturm are installed but not in it. A
+      custom map is named the same way, by its file name without the extension,
+      once its .bsp is in dod/maps.
+    type: string
+    required: true
+    default: dod_anzio
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+  - key: tickrate
+    label: Tick rate
+    description: >-
+      Frames per second the engine simulates, passed as +sys_ticrate. The
+      engine's own value is 100; raising it costs CPU on every connected slot.
+      Measured on this title: +sys_ticrate 66 read back as "sys_ticrate" is
+      "66", while the -sys_ticrate spelling is ignored by this build.
+    type: int
+    default: 100
+    group: Launch
+    validation:
+      min: 1
+      max: 1000
+
+# dod/server.cfg is the game's own console script, so nothing renders it: every
+# setting above is bound to the command it sets and the panel edits that one
+# value in place. Hand-written commands, comments and the file's order therefore
+# survive a save by construction. The file the depot installs is the settings
+# store because the engine executes it at every map start — measured: its
+# hostname, mp_timelimit 30, mp_friendlyfire 0, sv_maxrate 6000, pausable 0,
+# sv_clienttrace 3.5 and mp_falldamage 1 were the values the server ran with,
+# over the engine's own defaults (mp_timelimit 0, pausable 1, sv_maxrate 0).
+
+# GoldSrc answers A2S on the game port as a Source-format 'I' reply — measured:
+# 86 bytes, protocol 48, name "DoD v1.2", map dod_anzio, folder dod, game "Day
+# of Defeat", app id 30, version "1.1.2.6/Stdio" — so the panel's own query
+# client parses it. The engine prints its Steam connection line only once it has
+# registered with Steam, so the start waits for both.
+health:
+  type: a2s
+  port_key: game
+  log_pattern: '^Connection to Steam servers successful\.$'
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 3m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # The engine reads commands from standard input and answers on stdout:
+  # measured, mp_timelimit read back as "30", a write of 25 read back as "25",
+  # status printed the server's report and quit ended the process. RCON is not
+  # usable here — GoldSrc serves it over UDP on the game port behind a
+  # challenge, not the Source TCP protocol — so the panel's console is the stdin
+  # pipe.
+  mode: stdin
+
+backup:
+  # The install is re-downloadable, so the two content trees are not in this set:
+  # valve/ is 530 MB of Half-Life base content and dod/models, sound, sprites and
+  # the 22 stock maps ship with the depot. What an operator cannot get back is
+  # the configuration the panel wrote, the rotation, the message of the day, the
+  # ban lists the game appends to, the plugins under dod/addons and any custom map
+  # dropped into dod/maps.
+  include:
+    - dod/server.cfg
+    - dod/mapcycle.txt
+    - dod/motd.txt
+    - dod/listip.cfg
+    - dod/banned.cfg
+    - dod/addons
+    - dod/maps
+
+mods:
+  # This game has no Workshop and no ordered mod list the module can own. DoD's
+  # plugin surface is Metamod (dod/addons/metamod, with a plugins.ini of
+  # per-platform binary paths) and AMX Mod X (dod/addons/amxmodx, with
+  # configs/plugins.ini, one plugin name per line), and neither file ships with
+  # the game — they appear only once an operator installs the tool. So the module
+  # declares the manual source only and the Mods view shows what is installed
+  # without an order. See docs/games/day-of-defeat.md.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a plugin archive

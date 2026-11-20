@@ -1,0 +1,699 @@
+schema: 1
+id: e-y-e-divine-cybermancy
+name: "E.Y.E: Divine Cybermancy"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/91700/
+description: >-
+  E.Y.E: Divine Cybermancy dedicated server: the Source-engine srcds Streum On
+  Studio built for the 2011 game (app 91700) and ship as a separate free Steam
+  Tool, app 91720. The tool's only content depot is a 32-bit Windows payload —
+  srcds.exe at the install root, the game and its maps under EYE/ — so the
+  module claims windows-amd64 and nothing else. Linux would run the same
+  srcds.exe under Wine, but that build wants an X display there and the display
+  wrapper owns the stop signal, so the Wine lane is not claimed. The operator
+  surface is EYE/cfg/server.cfg, the console script the engine executes on every
+  map load: the panel edits the commands it declares in place and leaves every
+  other line alone. Game mode, starting map, rotation, player cap and bind
+  address travel on the launch line. Steam refuses an anonymous download of the
+  tool, so the install needs a Steam account that owns the game.
+platforms: [windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The one content depot carries a 32-bit x86 Windows PE and Steam publishes no
+    other platform for either the game or the tool. A Windows-on-ARM host would
+    have to run that PE through the operating system's x86 emulation, which no
+    card has attempted here, and an arm64 Linux host would need Wine plus an x86
+    emulation layer under a display. No arm64 platform is claimed.
+
+# App 91720 is "E.Y.E - Dedicated Server", type Tool, freeondemand 1, and its
+# only content depot is 91702. api.steamcmd.net/v1/info/91720 read 2026-11-18
+# (change 27209232): depot 91702 public manifest gid 6583079002623682731,
+# 4,865,203,765 bytes, public build 70036 built 2013-05-21 ("timebuildupdated"
+# 1369127538). That is the size a host has to hold, so the 1.5x rule asks about
+# 7.3 GB free. 91720's own launch entry is `srcds.exe -game EYE`, and its
+# installdir is EYE; SteamCMD installs the depot's contents at the top of the
+# install directory, so srcds.exe lands at the instance root and the game tree
+# in EYE/ beside it.
+#
+# The download is not anonymous, whatever "freeondemand" suggests. Measured on
+# CT104 on 2026-11-18 with steamcmd 1794537082:
+#
+#   steamcmd +force_install_dir … +@sSteamCmdForcePlatformType windows \
+#     +login anonymous +app_update 91720 validate +quit
+#   ERROR! Failed to install app '91720' (No subscription)
+#
+# so the panel's Steam account has to own E.Y.E (app 91700); a host with no
+# credentials configured answers the same error. That is why the catalogue row
+# is blocked-steam rather than rendered-with-an-install.
+steam:
+  app_id: 91720
+  install_dir: .
+
+# One application, no second fetch, and the depot is the Windows payload: the
+# forced platform is what a Linux host needs, and on Windows it is the native
+# one, so the same plan is correct on both and only one is claimed.
+install:
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+runtime:
+  # The engine, not a launcher. SteamCMD writes srcds.exe at the instance root;
+  # the game tree it loads is -game EYE, resolved against the working directory,
+  # which is the instance root.
+  windows_executable: srcds.exe
+  # The instance root: -game EYE, EYE/cfg/server.cfg and EYE/maps all resolve
+  # against the directory the process starts in, which is where SteamCMD wrote
+  # the depot.
+  working_dir: .
+  args:
+    # The game folder. It names the directory whose cfg/ the engine executes and
+    # whose maps it loads, so it cannot live inside that directory's config.
+    - "-game"
+    - "EYE"
+    # Keep the engine's console: the panel captures the process's standard
+    # output as the instance console, and this is what makes srcds write to it.
+    - "-console"
+    # Let an RCON client talk to the engine over the game port's TCP side. The
+    # panel's console uses this, and without it only a command typed into the
+    # local console is accepted.
+    - "-usercon"
+    # The game's own batch files pass this. It turns off VAC and the crash
+    # reporter; a server without a Steam client session cannot be VAC-secure in
+    # the first place, and a crash dumper inside an instance is noise.
+    - "-insecure"
+    - "-nobreakpad"
+    # The UDP game port, which is also the TCP port Source RCON answers on, so
+    # one allocation carries both (see the ports block).
+    - "-port"
+    - "{{ .game_port }}"
+    # The engine's own client port, bound at start. Two instances on one host
+    # that both kept the default would fight over it.
+    - "-clientport"
+    - "{{ .client_port }}"
+    # SourceTV's port, bound at start whether or not a broadcast is enabled.
+    - "+tv_port"
+    - "{{ .source_tv_port }}"
+    # The address the server binds. 0.0.0.0 is every interface.
+    - "-ip"
+    - "{{ .bind_address }}"
+    # Slots and the first map are startup parameters, not cvars: the engine
+    # reads them before any config file runs, and the game's own batch files set
+    # both here.
+    - "+maxplayers"
+    - "{{ .max_players }}"
+    - "+map"
+    - "{{ .start_map }}"
+    # The game's own game-mode selector, and the reason a map and a mode have to
+    # agree: 0 is the co-op campaign, 1 Team Artifact, 2 Battle Royale. The
+    # shipped batch files pass it on the launch line rather than in a config, and
+    # this module follows them.
+    - "+EYE_GameStyleCh"
+    - "{{ .game_style }}"
+  stop:
+    # The engine installs no shutdown handler: on Windows the panel delivers the
+    # stop as a console break to the process group, which is the shape the
+    # community template asks for (its exit method is the console command
+    # `quit`, sent down the same pipe). Nothing is persisted on the way out —
+    # bans are written by the commands that add them — so the timeout only
+    # bounds a process that has stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, two protocols. Game traffic and Steam's A2S queries arrive on
+  # UDP; Source RCON listens on the same number over TCP once -usercon is
+  # passed. Moving one moves both.
+  - { key: game, label: Game and Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON on the game port, protocol: tcp, default: 27015 }
+  # The engine's own client port, bound at start.
+  - { key: client, label: Client port, protocol: udp, default: 27005 }
+  # SourceTV's port, UDP, bound at start even while the broadcast is off.
+  - { key: source_tv, label: SourceTV, protocol: udp, default: 27020 }
+
+# Readiness is the game's own Steam-registration line, the one the community
+# template's ready regex matches. No probe is declared: the A2S query below is
+# the engine's standard answer, but nobody here has watched this build reply to
+# it (the depot could not be downloaded — see the page), and a probe that never
+# answers would hold a healthy server in starting forever. The timeout is
+# generous because a first start loads the map before the line appears.
+health:
+  type: none
+  log_pattern: 'Connection to Steam servers successful\.'
+  ready_timeout: 10m
+
+queries:
+  # The engine's own A2S on the game port: the number the server browser uses.
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # RCON, not stdin. The engine does read standard input with -console, but the
+  # panel's RCON client is the transport that does not depend on how the console
+  # handle behaves in a service, and it is the one the community template uses
+  # for this title. The password is the rcon_password command in server.cfg, so
+  # the console is off until an operator sets it: an empty password is refused
+  # with a sentence rather than a silent failure.
+  mode: rcon
+  rcon:
+    port_key: rcon
+    password_variable: rcon_password
+
+backup:
+  # The install is re-downloadable and the maps come with it. What an operator
+  # cannot get back is the configuration: server.cfg, the two rotation files, the
+  # ban lists and any hand-written cfg, all under EYE/cfg. EYE/save is the
+  # engine's own save directory, where a co-op campaign keeps its progress; it
+  # does not exist until the first campaign save, and a missing include is a
+  # skipped path rather than a failed backup.
+  include:
+    - EYE/cfg
+    - EYE/save
+
+# No mods block. Steam's app metadata for both apps carries no workshop depot,
+# so there is no Workshop store to offer; the game has no mod loader and no
+# ordered activation list — Source mods are folders under EYE/ that a map or a
+# cvar names — so there is nothing for the Mods editor to reorder. Files an
+# operator adds (custom maps, a cfg) are visible in the Files tab.
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Difficulty
+  - name: Network
+  - name: SourceTV
+  - name: Launch
+
+variables:
+  # Everything in Server, Gameplay, Difficulty, Network and SourceTV is a
+  # console command in EYE/cfg/server.cfg. The engine executes that file at every
+  # map load, so a save applies at the next map rather than only at the next
+  # restart, and the panel writes only the commands declared here: a hand edit, a
+  # comment and any command this module does not declare survive a save byte for
+  # byte. The Launch group is the other way round — those values are argv
+  # entries, rendered into the launch line above.
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in E.Y.E's server browser and in Steam's server
+      list. Written to EYE/cfg/server.cfg as hostname, which the engine executes
+      at every map load.
+    type: string
+    required: true
+    default: "E.Y.E: Divine Cybermancy Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: EYE/cfg/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect. An empty value leaves the server
+      open. Written to EYE/cfg/server.cfg as sv_password; the engine keeps it in
+      clear text on the host, so the panel masks the field and never reads it
+      back. It is not the RCON password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the panel's console, and any external RCON client, sends to the
+      game port's TCP side. Empty turns remote console access off and the
+      panel's console then refuses with a sentence instead of a failed login.
+      Written to EYE/cfg/server.cfg as rcon_password and masked in the form.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: EYE/cfg/server.cfg, format: source, key: rcon_password }
+
+  - key: server_tags
+    label: Server tags
+    description: >-
+      Comma-separated tags the server advertises in the server browser. Written
+      to EYE/cfg/server.cfg as sv_tags; empty is no tags.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 255
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_tags }
+
+  - key: lan_only
+    label: LAN server
+    description: >-
+      Runs the server as a LAN server: no heartbeat to Steam, no Steam
+      authentication and no connection from outside the local network. Written
+      to EYE/cfg/server.cfg as sv_lan. A server that is meant to be joined by
+      internet address must leave this off.
+    type: bool
+    default: false
+    group: Server
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server advertises in Steam's queries. The game's own value
+      is -1, which claims nothing; 0 is US East, 1 US West, 2 South America,
+      3 Europe, 4 Asia, 5 Australia, 6 the Middle East and 7 Africa. Written to
+      EYE/cfg/server.cfg as sv_region.
+    type: select
+    default: "-1"
+    options: ["-1", "0", "1", "2", "3", "4", "5", "6", "7"]
+    group: Server
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_region }
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  # ---------------------------------------------------------------------------
+  - key: time_limit
+    label: Time limit per map
+    description: >-
+      Minutes a map is played before the server moves to the next entry in its
+      rotation; 0 leaves a map running until something else ends it. The game's
+      own batch files use 15 for Battle Royale and 20 for Team Artifact. Written
+      to EYE/cfg/server.cfg as mp_timelimit, which counts minutes in this game,
+      as it does across the Source family.
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+      max: 1440
+    file: { path: EYE/cfg/server.cfg, format: source, key: mp_timelimit }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether players can damage their own team. Off is the game's own value.
+      Written to EYE/cfg/server.cfg as mp_friendlyfire.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: EYE/cfg/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Lets players join as spectators instead of taking a slot on a team. On is
+      the game's own value. Written to EYE/cfg/server.cfg as mp_allowspectators.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: EYE/cfg/server.cfg, format: source, key: mp_allowspectators }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice and text from every player to every player instead of their
+      team only. Off is the game's own value. Written to EYE/cfg/server.cfg as
+      sv_alltalk.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_alltalk }
+
+  - key: pausable
+    label: Allow pausing
+    description: >-
+      Lets a player pause the game; off is the game's own value for a server
+      others can join. Written to EYE/cfg/server.cfg as sv_pausable.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_pausable }
+
+  - key: fade_to_black
+    label: Fade to black when dead
+    description: >-
+      Replaces the death camera with a black screen. Off is the game's own
+      value. Written to EYE/cfg/server.cfg as mp_fadetoblack.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: EYE/cfg/server.cfg, format: source, key: mp_fadetoblack }
+
+  - key: cheats
+    label: Cheats
+    description: >-
+      Enables the engine's cheat commands on the server: in a multiplayer game
+      that also unlocks the developer commands a player could ask for. Off is
+      the game's own value and is what a public server wants. Written to
+      EYE/cfg/server.cfg as sv_cheats.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_cheats }
+
+  # ---------------------------------------------------------------------------
+  # Difficulty
+  #
+  # E.Y.E keeps two sets of difficulty variables: single-player ones (EYE_Diff,
+  # EYE_AIView and friends) that a server never reads, and the six multiplayer
+  # ones below, which is the set the game's own multi-server guide names and the
+  # set the community configuration writes. The game documents no scale for any
+  # of them: 1 is what the shipped configuration ships, higher values make the
+  # AI correspondingly harder, and the field's bound is a sanity guard rather
+  # than a number the engine states.
+  # ---------------------------------------------------------------------------
+  - key: difficulty
+    label: AI difficulty
+    description: >-
+      How hard the AI hits and how well it fights, on the game's multiplayer
+      scale. 1 is the shipped value; raise it for a harder server. Written to
+      EYE/cfg/server.cfg as sv_eye_difficulty_mp.
+    type: int
+    default: 1
+    group: Difficulty
+    validation:
+      min: 0
+      max: 100
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_eye_difficulty_mp }
+
+  - key: ai_reaction
+    label: AI reaction
+    description: >-
+      How quickly the AI reacts to a player it has seen. 1 is the shipped
+      value. Written to EYE/cfg/server.cfg as sv_eye_reaction_mp.
+    type: int
+    default: 1
+    group: Difficulty
+    validation:
+      min: 0
+      max: 100
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_eye_reaction_mp }
+
+  - key: ai_makeratio
+    label: AI spawn ratio
+    description: >-
+      How many AI the game spawns against the player count. 1 is the shipped
+      value. Written to EYE/cfg/server.cfg as sv_eye_makeratio_mp.
+    type: int
+    default: 1
+    group: Difficulty
+    validation:
+      min: 0
+      max: 100
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_eye_makeratio_mp }
+
+  - key: ai_listen
+    label: AI hearing
+    description: >-
+      How far the AI hears a player: movement, gunfire and a body hitting the
+      floor. 1 is the shipped value. Written to EYE/cfg/server.cfg as
+      sv_eye_listen_mp.
+    type: int
+    default: 1
+    group: Difficulty
+    validation:
+      min: 0
+      max: 100
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_eye_listen_mp }
+
+  - key: ai_accuracy
+    label: AI accuracy
+    description: >-
+      How well the AI shoots. 1 is the shipped value. Written to
+      EYE/cfg/server.cfg as sv_eye_accuracy_mp.
+    type: int
+    default: 1
+    group: Difficulty
+    validation:
+      min: 0
+      max: 100
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_eye_accuracy_mp }
+
+  - key: ai_viewlevel
+    label: AI sight range
+    description: >-
+      How far the AI sees. 1 is the shipped value. Written to
+      EYE/cfg/server.cfg as sv_eye_viewlevel_mp.
+    type: int
+    default: 1
+    group: Difficulty
+    validation:
+      min: 0
+      max: 100
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_eye_viewlevel_mp }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: min_rate
+    label: Minimum client rate
+    description: >-
+      Lowest bytes-per-second rate the server accepts from a client; a client
+      that asks for less is raised to this. The game's own value is 3500.
+      Written to EYE/cfg/server.cfg as sv_minrate.
+    type: int
+    default: 3500
+    group: Network
+    validation:
+      min: 0
+      max: 1000000
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_rate
+    label: Maximum client rate
+    description: >-
+      Highest bytes-per-second rate the server will send a client; 0 is the
+      game's own value and means no cap. Written to EYE/cfg/server.cfg as
+      sv_maxrate.
+    type: int
+    default: 0
+    group: Network
+    validation:
+      min: 0
+      max: 1000000
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_maxrate }
+
+  - key: min_updaterate
+    label: Minimum snapshots per second
+    description: >-
+      Lowest snapshot rate the server accepts from a client. The game's own
+      value is 10. Written to EYE/cfg/server.cfg as sv_minupdaterate.
+    type: int
+    default: 10
+    group: Network
+    validation:
+      min: 1
+      max: 128
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_minupdaterate }
+
+  - key: max_updaterate
+    label: Maximum snapshots per second
+    description: >-
+      Highest snapshot rate the server sends. The game's own value is 66.
+      Written to EYE/cfg/server.cfg as sv_maxupdaterate.
+    type: int
+    default: 66
+    group: Network
+    validation:
+      min: 1
+      max: 128
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_maxupdaterate }
+
+  - key: max_filesize
+    label: Largest downloadable file
+    description: >-
+      Biggest file, in megabytes, a client may download from the server; the
+      engine's own ceiling is 64 and the game's value is 16. Written to
+      EYE/cfg/server.cfg as net_maxfilesize.
+    type: int
+    default: 16
+    group: Network
+    validation:
+      min: 0
+      max: 64
+    file: { path: EYE/cfg/server.cfg, format: source, key: net_maxfilesize }
+
+  - key: allow_download
+    label: Serve files to clients
+    description: >-
+      Lets a client download a missing map or custom file from the server. On is
+      the game's own value. Written to EYE/cfg/server.cfg as sv_allowdownload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: allow_upload
+    label: Accept uploads from clients
+    description: >-
+      Lets a client upload custom content to the server. On is the game's own
+      value; turn it off on a server you do not want strangers writing to.
+      Written to EYE/cfg/server.cfg as sv_allowupload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_allowupload }
+
+  - key: download_url
+    label: Fast-download URL
+    description: >-
+      HTTP address a client fetches missing content from instead of the game
+      port. Empty is the game's own value and serves anything missing from the
+      server itself. Written to EYE/cfg/server.cfg as sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 255
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: EYE/cfg/server.cfg, format: source, key: sv_downloadurl }
+
+  # ---------------------------------------------------------------------------
+  # SourceTV
+  # ---------------------------------------------------------------------------
+  - key: tv_autorecord
+    label: Record every game
+    description: >-
+      Records every game to a demo file on the server. Off is the game's own
+      value, and a server that turns it on needs the disk for the demos. Written
+      to EYE/cfg/server.cfg as tv_autorecord.
+    type: bool
+    default: false
+    group: SourceTV
+    file: { path: EYE/cfg/server.cfg, format: source, key: tv_autorecord }
+
+  - key: tv_maxclients
+    label: SourceTV spectators
+    description: >-
+      How many spectators may watch through SourceTV at once; the game's own
+      value is 128. Written to EYE/cfg/server.cfg as tv_maxclients.
+    type: int
+    default: 128
+    group: SourceTV
+    validation:
+      min: 0
+      max: 255
+    file: { path: EYE/cfg/server.cfg, format: source, key: tv_maxclients }
+
+  - key: tv_maxrate
+    label: SourceTV bandwidth
+    description: >-
+      Bytes per second SourceTV may send one spectator; the game's own value is
+      8000 and 0 means no cap. Written to EYE/cfg/server.cfg as tv_maxrate.
+    type: int
+    default: 8000
+    group: SourceTV
+    validation:
+      min: 0
+      max: 1000000
+    file: { path: EYE/cfg/server.cfg, format: source, key: tv_maxrate }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  #
+  # Arguments, not file keys: the engine reads these before any config file
+  # runs, which is why the game's own batch files pass them on the command line.
+  # ---------------------------------------------------------------------------
+  - key: game_style
+    label: Game mode
+    description: >-
+      The mode the server starts in, passed to the engine as +EYE_GameStyleCh:
+      0 is the co-op campaign, 1 Team Artifact and 2 Battle Royale. The map
+      below and the rotation have to agree with it — a Team Artifact map under
+      Battle Royale loads nothing playable — which is why the game ships one
+      batch file per mode.
+    type: select
+    default: "2"
+    options: ["0", "1", "2"]
+    group: Launch
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map. The rotation takes over from
+      there. The mode starters are br_street for Battle Royale, tm_street for
+      Team Artifact and divine_cybermancy for the co-op campaign; every other
+      map the depot installs works the same way, by its file name without the
+      extension, and a custom .bsp dropped into EYE/maps is named the same way.
+    type: string
+    required: true
+    default: br_street
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may be connected at once, passed as +maxplayers. The
+      game's own batch files use 8 and the multi-server guide puts the ceiling at
+      32; the engine reads the number at startup, so a change takes a restart.
+    type: int
+    default: 8
+    group: Launch
+    validation:
+      min: 1
+      max: 32
+
+  - key: bind_address
+    label: Bind address
+    description: >-
+      Address the server binds its sockets on, passed as -ip. 0.0.0.0 is every
+      interface, which is what a host with one address wants; a machine with
+      several can name the one its port forwarding points at.
+    type: string
+    default: "0.0.0.0"
+    group: Launch
+    flag: "-ip"
+    validation:
+      max_length: 15
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+
+  - key: mapcycle
+    label: Map rotation
+    description: >-
+      File the server reads its map rotation from when a map ends. The depot
+      ships BRcycle.txt for Battle Royale and TMcycle.txt for Team Artifact, both
+      in EYE/, and a rotation edited in the Files tab is read the next time a map
+      ends. Written to EYE/cfg/server.cfg as mapcyclefile, because a rotation
+      change should not need a restart. To stop rotating, empty the chosen file's
+      map list in the Files tab: the server then keeps its current map.
+    type: select
+    default: "BRcycle.txt"
+    options: ["BRcycle.txt", "TMcycle.txt"]
+    group: Launch
+    file: { path: EYE/cfg/server.cfg, format: source, key: mapcyclefile }
+
+# EYE/cfg/server.cfg is one settings file, in the Source console-script dialect:
+# one command per line, the command first and its arguments after it, `//`
+# starting a comment that runs to the end of the line, and a quoted value that
+# keeps its quotes on disk and reads back without them. The engine executes the
+# file at every map load — and the game's own multi-server guide records that the
+# server looks for server.cfg by name whatever +exec says, which is why this
+# module binds this file rather than rendering a second one beside it.
+#
+# Not exposed, and why:
+#   mp_flashlight, mp_footsteps, mp_autocrosshair, decalfrequency and sv_filterban
+#   are engine cosmetics or default-on courtesies nobody tunes on a server, and
+#   sv_pure is a custom-content switch the A2S query and the map set cannot
+#   check; the file keeps whatever the depot ships for them.
+#
+#   The engine's own ban lists (banned_user.cfg and banned_ip.cfg, which the
+#   stock configuration executes) are one line per SteamID or address. This
+#   schema binds one key per variable and would rewrite a single line, so a list
+#   is the Files tab's job rather than a control that corrupts it.
+#
+#   EYE_GameStyleCh is bound as a launch argument, not as a file command: the
+#   engine reads it before server.cfg runs, and writing it in two places is how
+#   the mode and the launch line drift apart.

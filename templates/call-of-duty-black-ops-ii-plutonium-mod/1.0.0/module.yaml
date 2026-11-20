@@ -1,0 +1,460 @@
+schema: 1
+id: call-of-duty-black-ops-ii-plutonium-mod
+name: "Call of Duty: Black Ops II (Plutonium Mod)"
+version: 1.0.0
+homepage: https://plutonium.pw/docs/server/t6/setting-up-a-server/
+description: >-
+  Black Ops II dedicated server through Plutonium, the community client and
+  server project for Treyarch's Call of Duty games. The retail PC release has no
+  dedicated server program of its own; Plutonium supplies one as a Windows
+  bootstrapper that loads the game's own content — the Multiplayer and Zombies
+  depots of app 202990, which Steam redirects to the full game, app 202970 — and
+  runs a headless server from a console script, `dedicated.cfg` for Multiplayer
+  and `dedicated_zm.cfg` for Zombies. A Plutonium server key, minted on the
+  project's platform site, is what registers the server with the project's
+  browser, and it is a launch argument. Settings live in that cfg as `set`
+  commands, one dvar per line, so the panel edits the keys it declares and
+  leaves every other command the file carries exactly where it was.
+platforms: [windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Every program in this deployment is a 32-bit Windows binary: the Plutonium
+    bootstrapper, and the game content it loads. Nothing was attempted under
+    box64 or Windows-on-arm64, so the module claims no arm64 host.
+
+# Steam is the install path for the game content only. App 202990 is an
+# appid redirect to 202970 — SteamCMD's own `app_info_print 202990` ends with
+# `"appidredirect" "202970"` — so the depot set that installs is the full game's
+# 30 public depots, 24,312,803,260 bytes uncompressed (change number 40300985,
+# build 24784288, measured 2026-11-18). App 212910 is the Zombies content the
+# same tree lacks. Both land in T6/ because the bootstrapper is given that
+# directory as its game path on the launch line.
+#
+# The install is three parts: the two content apps, and Plutonium's own
+# binaries, which the vendor's launcher fetches. The vendor's own server guide
+# has the operator run that launcher once beside the game; the plan below now
+# does it, with `-update-only` and no shell, so the bootstrapper and storage/t6
+# exist when the runtime line is first launched. The digest of the launcher is
+# not pinned because cdn.plutonium.pw replaces the file in place with every
+# launcher release, so a pinned digest would break a fresh install the day the
+# vendor ships.
+steam:
+  app_id: 202990
+  install_dir: T6
+
+install:
+  - type: steamcmd
+    app_id: 202990
+  - type: steamcmd
+    app_id: 212910
+  - type: mkdir
+    path: Plutonium
+  - type: download
+    url: "https://cdn.plutonium.pw/updater/plutonium.exe"
+    path: Plutonium/plutonium.exe
+  - type: run
+    path: Plutonium/plutonium.exe
+    args: [-update-only]
+    working_dir: Plutonium
+    timeout: 15m
+
+# The update plan re-validates the two content apps, then re-runs the vendor
+# launcher: for Plutonium the launcher is also the update path, so an update
+# that skipped it would leave the bootstrapper and storage/t6 behind. The
+# launcher file itself is not re-downloaded; it updates itself in place.
+update:
+  - type: steamcmd
+    validate: true
+  - type: steamcmd
+    app_id: 212910
+    validate: true
+  - type: run
+    path: Plutonium/plutonium.exe
+    args: [-update-only]
+    working_dir: Plutonium
+    timeout: 15m
+
+runtime:
+  # The vendor's launch line, from Plutonium's own T6 server guide: the
+  # bootstrapper takes the game mode token, then the directory the Steam content
+  # is installed in, then `-dedicated`, then the dvars the panel owns.
+  windows_executable: Plutonium/bin/plutonium-bootstrapper-win32.exe
+  working_dir: Plutonium
+  args:
+    - "{{ .game_mode }}"
+    - "{{ .install_dir }}/T6"
+    - -dedicated
+    - +set
+    - key
+    - "{{ .server_key }}"
+    - +set
+    - net_port
+    - "{{ .game_port }}"
+    # The mode selects the script the engine executes. Both names are the
+    # vendor's, and the file each one names is the one this module binds.
+    - +exec
+    - >-
+      {{ if eq .game_mode "t6zm" }}dedicated_zm.cfg{{ else }}dedicated.cfg{{ end }}
+  stop:
+    # A console program that reads its commands on standard input; the panel
+    # signals the process it started rather than writing `quit` to it, because
+    # the console mode below is `none`. Not measured: no host with an owned
+    # copy of the game was available, so this is the vendor's `quit` path
+    # replaced by the signal every other Windows title in this tree uses.
+    signal: SIGTERM
+    timeout: 30s
+
+# One number for game traffic and remote console: Call of Duty speaks both on
+# the same UDP port. It reaches the engine as `+set net_port`, so the panel's
+# allocation is the only authority for it and the module binds no second one.
+ports:
+  - { key: game, label: Game and RCON, default: 4976, protocol: udp }
+
+# No query probe and no health block: this build answers no A2S query, its
+# browser is Plutonium's own master server, and no readiness line has been
+# captured from a real run, so readiness falls back to the supervisor's delay.
+# Both are recorded in docs/games/call-of-duty-black-ops-ii-plutonium-mod.md.
+
+console:
+  # The bootstrapper is a console program whose own exit path is the `quit`
+  # command, so the panel's console writes to the process's standard input. The
+  # server's remote console is a separate thing (Quake RCON on the game port,
+  # with `rcon_password` in the script) and no transport for it is implemented,
+  # which is why the module declares no rcon console block.
+  mode: stdin
+
+backup:
+  # The game content is 24.3 GB of Steam depots that a reinstall rebuilds. What
+  # an operator cannot re-download is the Plutonium tree: the two console
+  # scripts, the mods folder, and the statistics and settings Plutonium keeps
+  # under storage/.
+  include:
+    - Plutonium/storage
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Zombies
+  - name: Logging
+
+variables:
+  - key: server_key
+    label: Server key
+    description: >-
+      The key Plutonium's platform site issues for this server. It both
+      authorises the server and names it in the project's browser, so a server
+      without one does not appear. Create it at
+      https://platform.plutonium.pw/serverkeys with an account that has verified
+      ownership of the game; the vendor requires the account to be at least a
+      week old. The value travels on the launch line as `+set key`, which is the
+      vendor's own form.
+    type: password
+    required: true
+    group: Server
+    # No `flag`: the value travels as a `+set key <value>` pair, and a flag is
+    # a dash argument. The form shows nothing for it rather than guessing.
+
+  - key: game_mode
+    label: Game mode
+    description: >-
+      Which half of the game the server runs: `t6mp` is Multiplayer and `t6zm`
+      is Zombies. The token is the bootstrapper's first argument, and it also
+      decides which console script the server executes — `dedicated.cfg` for
+      Multiplayer, `dedicated_zm.cfg` for Zombies. The two modes read different
+      files and have different player ceilings, so this is a deliberate choice
+      at create time rather than a setting to flip on a running server.
+    type: select
+    options: [t6mp, t6zm]
+    default: t6mp
+    group: Server
+
+  - key: hostname
+    label: Server name
+    description: >-
+      The dvar `sv_hostname`, which is what the server reports to a status
+      request and what a client sees in its own server list. The name shown in
+      Plutonium's browser is the one registered with the server key, so the two
+      can differ; keep them the same unless there is a reason not to.
+    type: string
+    default: Gamekeeper Black Ops II server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: sv_hostname }
+
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must enter to join, stored as `g_password`. Empty means
+      an open server; the game reads an empty value as "no password", so the
+      field being blank is the unset state rather than a password of nothing.
+      The panel keeps the value out of logs and previews.
+    type: password
+    group: Server
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: g_password }
+
+  - key: max_clients
+    label: Player slots
+    description: >-
+      The dvar `sv_maxclients`. Multiplayer accepts at most 18 and Zombies at
+      most 8 — the game's own ceilings, not the panel's — so a Zombies server
+      set above 8 will not fill the extra slots. The default is the Multiplayer
+      ceiling; lower it for a public server.
+    type: int
+    default: 18
+    group: Server
+    validation:
+      min: 1
+      max: 18
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: sv_maxclients }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password for the server's remote console, stored as `rcon_password`. It is
+      the only thing that lets an RCON client in: the bootstrapper's own warning
+      says a server with no `rcon_password` refuses every rcon attempt. The
+      console shares the game's UDP port, so there is no second port to open.
+      The panel's console for this module is the process stream, so this
+      password is for an external tool such as a moderation bot.
+    type: password
+    group: Server
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: rcon_password }
+
+  - key: map_rotation
+    label: Map rotation
+    description: >-
+      The dvar `sv_maprotation`: the list of maps the server cycles through,
+      written as the engine's own tokens — `gametype <type> map <map>` per
+      entry, space separated. An `exec <file>.cfg` token in front of a map loads
+      that game-mode settings file first, which is how the vendor's guides mix
+      modes with their own rules. Map names are the `mp_`/`zm_` zone names in
+      the game content; leave a map out of the list and it is never played. One
+      entry is a rotation of one map.
+    type: string
+    default: gametype war map mp_dockside map mp_la map mp_carrier
+    group: Server
+    validation:
+      max_length: 4096
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: sv_maprotation }
+
+  - key: voice
+    label: Voice chat
+    description: >-
+      Whether the server carries voice chat, stored as `sv_voice`. Off is the
+      usual choice for a public server: the channel's bandwidth comes out of the
+      same game port.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: sv_voice }
+
+  - key: voice_quality
+    label: Voice quality
+    description: >-
+      Voice compression level, stored as `sv_voicequality` on a 0 to 9 scale
+      where a higher number is better quality and more bandwidth. The vendor
+      ships 3, which is the middle of the range and what a mixed public server
+      should use.
+    type: int
+    default: 3
+    group: Gameplay
+    validation:
+      min: 0
+      max: 9
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: sv_voicequality }
+
+  - key: allow_aim_assist
+    label: Allow aim assist
+    description: >-
+      Lets clients using a gamepad keep their aim assist, stored as
+      `sv_allowAimAssist`. Off makes a controller player compete without the
+      assist the game normally gives them; it does not affect mouse input.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: sv_allowAimAssist }
+
+  - key: demo_recording
+    label: Record demos
+    description: >-
+      Stores each match as a demo file, stored as `demo_enabled`. Demos are
+      written inside the game content tree and grow with every round; a server
+      that keeps no evidence of matches can turn them off.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: demo_enabled }
+
+  - key: say_name
+    label: Message sender name
+    description: >-
+      The name a server-side `say` shows as the sender, stored as `sv_sayname`.
+      The vendor ships `Console`; a community server usually wants its own name
+      there.
+    type: string
+    default: Console
+    group: Gameplay
+    validation:
+      max_length: 32
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: sv_sayname }
+
+  - key: replace_bots
+    label: Kick a bot for a joining player
+    description: >-
+      When the server is full of bots and a player connects, one bot is removed
+      to make room, stored as `sv_replaceBots`. Off means a full server stays
+      full of bots until one dies.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: sv_replaceBots }
+
+  - key: player_collision
+    label: Player collision
+    description: >-
+      Who a player's body collides with, stored as `g_playerCollision`: 0 for
+      everybody, 1 for enemies only, 2 for nobody. The values are the game's
+      own; `1` is the setting that lets teammates stand inside each other.
+    type: select
+    options: ["0", "1", "2"]
+    default: "0"
+    group: Gameplay
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: g_playerCollision }
+
+  - key: fix_bullet_damage_dupe
+    label: Fix duplicated bullet damage
+    description: >-
+      Applies Plutonium's fix for a player taking the same bullet's damage twice
+      when two bodies are clipped into each other, stored as
+      `g_fixBulletDamageDupe`. Off keeps the retail behaviour.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: g_fixBulletDamageDupe }
+
+  - key: max_rank
+    label: Maximum rank
+    description: >-
+      Blocks players whose level is above this number, stored as `scr_max_rank`.
+      Zero means no ceiling, which is the vendor's default; a value is a way to
+      run a low-rank server without a mod.
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+      max: 1000
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: scr_max_rank }
+
+  - key: min_prestige
+    label: Minimum prestige
+    description: >-
+      Blocks players whose prestige is below this number, stored as
+      `scr_min_prestige`. Zero lets every player in; the ceiling is the game's
+      own highest prestige.
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+      max: 15
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: scr_min_prestige }
+
+  - key: team_names
+    label: Custom team names
+    description: >-
+      Renames the two teams on the scoreboard, stored as `g_customteamnames`.
+      The format is the game's own: `<team>,<name>` pairs separated by a pipe,
+      with `allies` and `axis` naming the teams. Each name is shown as typed, so
+      a comma inside a name ends the pair and is not part of it.
+    type: string
+    default: "allies,Team 1|axis,Team 2"
+    group: Gameplay
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: g_customteamnames }
+
+  - key: disable_custom_classes
+    label: Disable custom classes
+    description: >-
+      Forces every player to use the game's default classes, stored as
+      `scr_disable_cac`. This is the switch a server wants for a set loadout
+      rule; off gives each player their own created class.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: scr_disable_cac }
+
+  - key: zombies_min_players
+    label: Minimum players to start (Zombies)
+    description: >-
+      How many players must be present before a Zombies game begins, stored as
+      `zombies_minplayers`. It is read from `dedicated_zm.cfg`, so it only
+      affects a server started in Zombies mode; the value may not exceed the
+      player slots, and a number above the ceiling leaves the lobby waiting.
+    type: int
+    default: 1
+    group: Zombies
+    validation:
+      min: 1
+      max: 8
+    file: { path: Plutonium/storage/t6/dedicated_zm.cfg, format: cod, key: zombies_minplayers }
+
+  - key: zm_damage_overflow_fix
+    label: Fix unkillable zombies (Zombies)
+    description: >-
+      Applies Plutonium's fix for zombies that cannot be killed in a trap,
+      stored as `g_zm_fix_damage_overflow` and read from `dedicated_zm.cfg`. Off
+      keeps the retail behaviour, where a trapped zombie can survive a lethal
+      amount of damage.
+    type: bool
+    default: true
+    group: Zombies
+    file: { path: Plutonium/storage/t6/dedicated_zm.cfg, format: cod, key: g_zm_fix_damage_overflow }
+
+  - key: log_file
+    label: Log file
+    description: >-
+      Name of the file the server writes its game log to, stored as `g_log`.
+      A relative name is resolved inside the game directory; the vendor's guides
+      use `games_mp.log` for Multiplayer and `games_zm.log` for Zombies, and
+      moderation tools tail it, so two servers' logs must not share a name.
+    type: string
+    default: games_mp.log
+    group: Logging
+    validation:
+      max_length: 128
+      pattern: '^[A-Za-z0-9 ._/-]+$'
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: g_log }
+
+  - key: log_sync
+    label: Log flush mode
+    description: >-
+      How often the game flushes its log to disk, stored as `g_logSync`: 0 for a
+      buffered log, 1 for a line-buffered one, 2 to flush on every write. The
+      vendor's guides use 2 for a server whose log an external tool reads, and
+      that is the default here because a buffered log loses the last seconds
+      before a crash.
+    type: select
+    options: ["0", "1", "2"]
+    default: "2"
+    group: Logging
+    file: { path: Plutonium/storage/t6/dedicated.cfg, format: cod, key: g_logSync }
+
+# Plutonium mods are a folder of assets and scripts the server loads as one
+# unit, chosen by `fs_game` on the launch line — there is no ordered list to
+# edit, so the module declares a loader of `none` and a manual source: the panel
+# offers the Mods view as a place to put the files, and the page says that
+# activating one is a launch argument. Declaring an order here would invent a
+# mechanism the game does not have.
+mods:
+  loader: none
+  sources:
+    - provider: manual

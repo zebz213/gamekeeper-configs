@@ -1,0 +1,231 @@
+schema: 1
+id: squad
+name: Squad
+version: 1.0.0
+homepage: https://joinsquad.com/
+description: >-
+  Squad dedicated server from the free Steam dedicated-server app 403240, which
+  carries a native Linux build beside the Windows one. The four sockets are named
+  on the launch line - Port, QueryPort, RCONPORT and -beaconport - and everything
+  else an operator changes lives in SquadGame/ServerConfig/Server.cfg, a UE4-style
+  file of quoted Key="value" lines with no sections. The module binds that file
+  and gives the launch line the panel's port allocation, so the sockets have one
+  authority. Server.cfg also carries list-valued keys (MapRotation, Admins, Bans)
+  that a single-value binding cannot express; those stay with the file manager.
+platforms: [linux-amd64, windows-amd64]
+
+# Both depots are x86-64 and the app publishes no arm64 build, so the module
+# claims no arm64 host.
+arm64:
+  status: unsupported
+  notes: >-
+    Depot 403242 (Linux) and 403241 (Windows) are x86-64 only and the app
+    publishes no arm64 depot. No arm64 host has rendered or run this module.
+
+# Read from api.steamcmd.net on 2026-11-18. Each platform is its own depot plus
+# the depot the app borrows from the Steam Linux/Windows runtime:
+#   403242 Linux   14,494,371,501 + 1006   111,284,048 = 14,605,655,549
+#   403241 Windows 14,861,855,749 + 1004    67,863,136 = 14,929,718,885
+# A 13.6 GiB Linux install needs about 20 GiB free, which is why this card
+# rendered the module rather than installing it; the catalogue row carries the
+# Linux figure and the status stays `rendered`, not `runtime-verified`.
+steam:
+  app_id: 403240
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 403240 }
+update:
+  - { type: steamcmd, app_id: 403240, validate: true }
+
+runtime:
+  executable: SquadGame/Binaries/Linux/SquadGameServer
+  windows_executable: SquadGame/Binaries/Win64/SquadGameServer.exe
+  working_dir: .
+  env:
+    # The depot's bundled libraries sit in linux64/ at the install root and the
+    # loader does not search there on its own; the vendor template sets the same
+    # directory. The variable prepends, so the host's own paths stay reachable.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64"
+    # The server identifies as the game, 393380, not as the Tool it came from.
+    SteamAppId: "393380"
+  args:
+    # UE4 URL-style options: the port names are part of the launch line, not of
+    # Server.cfg. Giving them here is what makes the panel's allocation - and the
+    # firewall rule an operator derives from the instance page - the only
+    # authority for the four sockets.
+    - "Port={{ .game_port }}"
+    - "QueryPort={{ .query_port }}"
+    - "RCONPORT={{ .rcon_port }}"
+    - "RCONPASSWORD={{ .rcon_password }}"
+    - "FIXEDMAXTICKRATE={{ .max_tick_rate }}"
+    - "-beaconport={{ .beacon_port }}"
+    - "-log"
+    - "-fullcrashdump"
+  stop:
+    # The server has no console stop command the schema can send, so the panel
+    # signals it. SIGTERM gives the game's own shutdown path the chance to write
+    # the round state before the timeout ends the process.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # The game's own numbers. The game socket, the Steam query the browser uses and
+  # the EOS beacon are all UDP and must stay distinct; RCON is the one TCP
+  # listener, and it is passed to the server as RCONPORT on the launch line.
+  - { key: game, label: Game traffic, protocol: udp, default: 7787 }
+  - { key: query, label: Steam query, protocol: udp, default: 27165 }
+  - { key: beacon, label: EOS beacon and server browser, protocol: udp, default: 15000 }
+  - { key: rcon, label: Remote console (RCON), protocol: tcp, default: 21114 }
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Ticks
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every setting here is a key in SquadGame/ServerConfig/Server.cfg. The game
+  # writes that file itself on first start; the panel edits the keys it declares
+  # and returns every other line - comments, list values and keys it does not
+  # know - exactly as it found them.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server browser shows, written to Server.cfg as ServerName.
+    type: string
+    required: true
+    default: "Squad Server"
+    group: Server
+    file: { path: SquadGame/ServerConfig/Server.cfg, format: ini, key: ServerName }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players one round admits, written to Server.cfg as MaxPlayers. The game's
+      own ceiling is 100; a lower figure is what an operator sizes to the CPU.
+    type: int
+    default: 100
+    group: Server
+    file: { path: SquadGame/ServerConfig/Server.cfg, format: ini, key: MaxPlayers }
+    validation: { min: 1, max: 100 }
+
+  - key: reserved_slots
+    label: Reserved slots
+    description: >-
+      Slots kept for admins and reserved players, written to Server.cfg as
+      NumReservedSlots. They count against the player limit, not on top of it.
+    type: int
+    default: 0
+    group: Server
+    file: { path: SquadGame/ServerConfig/Server.cfg, format: ini, key: NumReservedSlots }
+    validation: { min: 0, max: 100 }
+
+  - key: public_queue_limit
+    label: Public queue limit
+    description: >-
+      How many players may wait in the join queue, written to Server.cfg as
+      PublicQueueLimit. 0 turns the queue off.
+    type: int
+    default: 25
+    group: Server
+    file: { path: SquadGame/ServerConfig/Server.cfg, format: ini, key: PublicQueueLimit }
+    validation: { min: 0, max: 100 }
+
+  - key: message_interval
+    label: Server message interval
+    description: >-
+      Seconds between the broadcast messages the server repeats to everyone in
+      the round, written to Server.cfg as ServerMessageInterval.
+    type: int
+    default: 300
+    group: Server
+    file: { path: SquadGame/ServerConfig/Server.cfg, format: ini, key: ServerMessageInterval }
+    validation: { min: 0, max: 3600 }
+
+  - key: rejoin_delay
+    label: Rejoin delay after a kick
+    description: >-
+      Seconds a kicked player waits before rejoining, written to Server.cfg as
+      RejoinSquadDelayAfterKick. 0 lets them back immediately.
+    type: int
+    default: 180
+    group: Server
+    file: { path: SquadGame/ServerConfig/Server.cfg, format: ini, key: RejoinSquadDelayAfterKick }
+    validation: { min: 0, max: 3600 }
+
+  - key: team_change_difference
+    label: Team-change imbalance tolerance
+    description: >-
+      How many more players one team may hold before team changes are refused,
+      written to Server.cfg as NumPlayersDiffForTeamChanges. It only takes effect
+      beside PreventTeamChangeIfUnbalanced.
+    type: int
+    default: 3
+    group: Server
+    file: { path: SquadGame/ServerConfig/Server.cfg, format: ini, key: NumPlayersDiffForTeamChanges }
+    validation: { min: 0, max: 20 }
+
+  # ---------------------------------------------------------------------------
+  # Access
+  #
+  # The RCON password is not a file key: Squad takes it as RCONPASSWORD on the
+  # launch line, which is why this variable is argument-backed and secret.
+  # ---------------------------------------------------------------------------
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the remote console asks for, passed to the server as RCONPASSWORD
+      on the launch line rather than written into Server.cfg. Set it whenever the
+      RCON port is reachable from outside the host.
+    type: password
+    required: true
+    secret: true
+    group: Access
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^\x00\r\n\s]*$'
+
+  # ---------------------------------------------------------------------------
+  # Ticks
+  # ---------------------------------------------------------------------------
+  - key: max_tick_rate
+    label: Tick rate ceiling
+    description: >-
+      Highest simulation rate the server may run, passed as FIXEDMAXTICKRATE on
+      the launch line. The game's own default is 40; a figure above the server's
+      CPU budget costs frames for every connected player.
+    type: int
+    default: 40
+    group: Ticks
+    validation: { min: 10, max: 120 }
+
+health:
+  # No probe is declared: the Steam query on the query port is the same one the
+  # server browser uses and is what a probe would ask, but no host has run this
+  # module yet, so the readiness of a real instance is unrecorded. The first
+  # install should capture the server's own ready line and move this to a
+  # log_pattern rather than leaving the process-up rule in place.
+  type: none
+
+console:
+  # The server reads console commands from standard input and echoes the round
+  # log to standard output, which is what the panel's console box attaches to.
+  mode: stdin
+
+backup:
+  # The build comes back from a SteamCMD install. What an operator cannot get
+  # back is the server configuration and the game's own saved state.
+  include:
+    - SquadGame/ServerConfig
+    - SquadGame/Saved
+  exclude:
+    - SquadGame/Saved/Logs

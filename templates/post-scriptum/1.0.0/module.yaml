@@ -1,0 +1,344 @@
+schema: 1
+id: post-scriptum
+name: Post Scriptum
+version: 1.0.0
+homepage: https://store.steampowered.com/app/736220/Post_Scriptum/
+description: >-
+  Post Scriptum dedicated server, published as the Squad 44 Dedicated Server
+  Tool app 746200 for the game app 736220. SteamCMD writes the Unreal build
+  under PostScriptum/Binaries/ into the install root, and the server is started
+  with the game, query and RCON sockets, the RCON password and the tick-rate and
+  map switches on the command line. The operator surface is
+  PostScriptum/ServerConfig/Server.cfg, a flat key=value file the server reads at
+  start: the module binds the keys an operator changes and leaves the rest of
+  the file, its comments included, to the file manager. Readiness is the engine's
+  line once the online subsystem reaches Playing.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 746200 lists a Windows depot (746201), a Linux depot (746202) and the
+    borrowed Steam library depots 1004 (Windows) and 1006 (Linux) from app 1007,
+    all x86-64 Unreal builds, and no arm64 depot. No card has attempted this
+    Unreal build under an emulator, so this module claims no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/746200 on 2026-11-18: type Tool ("Squad 44
+# Dedicated Server"), freetodownload 1, public build 21989442, with a
+# cinematic-branch and a v0.1.0.227771 modding branch. Depot 746202 is the Linux
+# build (34,780,390,139 bytes) and 746201 the Windows one; 1006 is the borrowed
+# Linux Steam library depot (111,284,048 bytes) and 1004 the Windows one. A Linux
+# install therefore measures 34,891,674,187 bytes - the figure the catalogue row
+# carries. The game itself is app 736220: the server authenticates as it and the
+# client asks for it. This module installs the public branch; a modding-branch
+# server is a module change, not a setting.
+steam:
+  app_id: 746200
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 746200 }
+  # The binding writes Server.cfg before the server has ever run, so the
+  # directory the engine reads it from is made here.
+  - { type: mkdir, path: PostScriptum/ServerConfig }
+update:
+  - { type: steamcmd, app_id: 746200, validate: true }
+
+runtime:
+  # The depot's own binary names under each platform's tree.
+  executable: PostScriptum/Binaries/Linux/PostScriptumServer
+  windows_executable: PostScriptum/Binaries/Win64/PostScriptumServer.exe
+  # The engine resolves PostScriptum/ServerConfig against the directory the
+  # process starts in, which is the install root the depot wrote.
+  working_dir: .
+  env:
+    # The Unreal build loads its bundled .so files from linux64/ beside the
+    # executable; a Linux loader does not search it on its own.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64:{{ .install_dir }}"
+    # The server authenticates as the game, not as the Tool it was installed
+    # from. That id is also what a client matches on.
+    SteamAppId: "736220"
+  args:
+    # The sockets and the RCON password. The spellings are the vendor's own:
+    # capitalised names without a leading dash, which the Unreal server parses
+    # as key=value pairs on its command line.
+    - "Port={{ .game_port }}"
+    - "QueryPort={{ .query_port }}"
+    - "RCONPORT={{ .rcon_port }}"
+    - "RCONPASSWORD={{ .rcon_password }}"
+    # The server's fixed tick rate, the vendor's FIXEDMAXTICKRATE switch.
+    - "FIXEDMAXTICKRATE={{ .max_tick_rate }}"
+    # The map-randomisation seed the vendor's template passes; None is its own
+    # default and leaves the map list in the file's order.
+    - "RANDOM={{ .map_random }}"
+    # Copies the engine log to standard output, which is where the panel reads it
+    # and where the readiness line appears, and asks the engine for a full crash
+    # dump so a failure leaves evidence on the host.
+    - "-log"
+    - "-fullcrashdump"
+  stop:
+    # The Unreal build has no handler for a signal; the timeout covers a process
+    # that stopped answering.
+    signal: SIGTERM
+    timeout: 45s
+
+ports:
+  # One number, one protocol: the game and query sockets are UDP on their own
+  # numbers and the RCON listener is TCP. The vendor's template also passes
+  # MULTIHOME, which binds a named interface; this module lets the server bind
+  # every interface, which is what a panel-managed host wants.
+  - { key: game, label: Game traffic, protocol: udp, default: 7777 }
+  - { key: query, label: Steam query, protocol: udp, default: 27025 }
+  - { key: rcon, label: RCON, protocol: tcp, default: 25575 }
+
+variable_groups:
+  - name: Server
+  - name: Rules
+  - name: RCON
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group and the next is one line in
+  # PostScriptum/ServerConfig/Server.cfg. The file is a flat key=value list with
+  # no sections; the module binds the keys an operator changes and a save edits
+  # one value in place.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server browser shows, written to Server.cfg as ServerName.
+    type: string
+    required: true
+    default: "Post Scriptum Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: PostScriptum/ServerConfig/Server.cfg
+      format: kvp
+      key: ServerName
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, written to Server.cfg as MaxPlayers. The launch
+      line carries no player count.
+    type: int
+    default: 80
+    group: Server
+    validation: { min: 1, max: 100 }
+    file:
+      path: PostScriptum/ServerConfig/Server.cfg
+      format: kvp
+      key: MaxPlayers
+
+  - key: num_reserved_slots
+    label: Reserved slots
+    description: >-
+      Slots kept free for the server's reserved list, written to Server.cfg as
+      NumReservedSlots.
+    type: int
+    default: 0
+    group: Server
+    validation: { min: 0, max: 20 }
+    file:
+      path: PostScriptum/ServerConfig/Server.cfg
+      format: kvp
+      key: NumReservedSlots
+
+  - key: should_advertise
+    label: Advertise on Steam
+    description: >-
+      Lists the server in the Steam browser, written to Server.cfg as
+      ShouldAdvertise. The file spells the value True or False, which is why
+      those are the two choices rather than a switch.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Server
+    file:
+      path: PostScriptum/ServerConfig/Server.cfg
+      format: kvp
+      key: ShouldAdvertise
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: enforce_team_balance
+    label: Enforce team balance
+    description: >-
+      Keeps the two sides even, written to Server.cfg as EnforceTeamBalance.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Rules
+    file:
+      path: PostScriptum/ServerConfig/Server.cfg
+      format: kvp
+      key: EnforceTeamBalance
+
+  - key: allow_team_changes
+    label: Allow team changes
+    description: >-
+      Lets a player switch sides, written to Server.cfg as AllowTeamChanges.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Rules
+    file:
+      path: PostScriptum/ServerConfig/Server.cfg
+      format: kvp
+      key: AllowTeamChanges
+
+  - key: map_voting
+    label: Map voting
+    description: >-
+      Lets players vote for the next map, written to Server.cfg as MapVoting.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Rules
+    file:
+      path: PostScriptum/ServerConfig/Server.cfg
+      format: kvp
+      key: MapVoting
+
+  - key: server_message_interval
+    label: Server message interval
+    description: >-
+      Seconds between two broadcasts of the server's rotating messages, written
+      to Server.cfg as ServerMessageInterval.
+    type: int
+    default: 300
+    group: Rules
+    validation: { min: 30, max: 3600 }
+    file:
+      path: PostScriptum/ServerConfig/Server.cfg
+      format: kvp
+      key: ServerMessageInterval
+
+  - key: tk_auto_kick
+    label: Team-kill auto kick
+    description: >-
+      Kicks a player whose team kills pass the server's threshold, written to
+      Server.cfg as TKAutoKickEnabled.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Rules
+    file:
+      path: PostScriptum/ServerConfig/Server.cfg
+      format: kvp
+      key: TKAutoKickEnabled
+
+  - key: vehicle_claiming_disabled
+    label: Disable vehicle claiming
+    description: >-
+      Stops a squad claiming a vehicle for itself, written to Server.cfg as
+      VehicleClaimingDisabled.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: Rules
+    file:
+      path: PostScriptum/ServerConfig/Server.cfg
+      format: kvp
+      key: VehicleClaimingDisabled
+
+  - key: allow_community_admin_access
+    label: Allow community admins
+    description: >-
+      Admits admins the community's own list grants access to, written to
+      Server.cfg as AllowCommunityAdminAccess.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Rules
+    file:
+      path: PostScriptum/ServerConfig/Server.cfg
+      format: kvp
+      key: AllowCommunityAdminAccess
+
+  - key: rejoin_squad_delay
+    label: Rejoin delay after kick
+    description: >-
+      Seconds a kicked player waits before rejoining the squad, written to
+      Server.cfg as RejoinSquadDelayAfterKick.
+    type: int
+    default: 180
+    group: Rules
+    validation: { min: 0, max: 3600 }
+    file:
+      path: PostScriptum/ServerConfig/Server.cfg
+      format: kvp
+      key: RejoinSquadDelayAfterKick
+
+  # ---------------------------------------------------------------------------
+  # RCON
+  # ---------------------------------------------------------------------------
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an RCON client must present, passed as RCONPASSWORD on the launch
+      line. It has no file: the server keeps it in memory, so the process table
+      on the host shows it while the server runs.
+    type: password
+    required: true
+    group: RCON
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_tick_rate
+    label: Fixed tick rate
+    description: >-
+      Tick rate the server runs at, passed as FIXEDMAXTICKRATE. The vendor's
+      template defaults to 40.
+    type: int
+    default: 40
+    group: Launch
+    validation: { min: 10, max: 120 }
+
+  - key: map_random
+    label: Map randomisation seed
+    description: >-
+      Value of the vendor's RANDOM switch. None is its own default and leaves the
+      map list in file order; any other value is the seed the game randomises the
+      map order with.
+    type: string
+    default: "None"
+    group: Launch
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9_]+$'
+
+health:
+  # Readiness is the engine's own line once the online subsystem reaches
+  # Playing. The Unreal log prefixes it with a timestamp and a category, so the
+  # pattern is matched anywhere in the line.
+  type: none
+  log_pattern: 'LogOnline: GotoState: NewState: Playing'
+  interval: 2s
+  ready_timeout: 10m
+
+console:
+  # The Unreal server reads console commands from standard input and answers on
+  # standard output.
+  mode: stdin
+
+backup:
+  # The build and the shipped content come back with app_update 746200. What an
+  # operator cannot get back is the server configuration and any map a mod
+  # package adds to the server's own tree.
+  include:
+    - PostScriptum/ServerConfig
+    - PostScriptum/Saved

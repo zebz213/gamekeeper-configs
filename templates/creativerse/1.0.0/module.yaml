@@ -1,0 +1,543 @@
+schema: 1
+id: creativerse
+name: Creativerse
+version: 1.0.0
+homepage: https://creativersegame.com/help/index.html
+description: >-
+  Creativerse dedicated server (Steam app 1098260, the free "Creativerse
+  Dedicated Server" tool whose parent game is 280790, so an anonymous SteamCMD
+  login installs it). It is a self-contained .NET 6 program that runs exactly
+  one world per process: the world is named by -worldId, its settings are the
+  config_world.json inside that world's folder, and the process opens three
+  consecutive ports from the one number in that file — the game port, the Steam
+  query port one above it, and an HTTP WebAdmin two above it. The game writes
+  that file itself (5305 bytes with every key at its default on a fresh world)
+  and reads it back at every launch, so this module binds the keys it exposes
+  instead of rendering the file: a value set on the page reaches the file the
+  game reads, and every key the page does not declare survives.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports app 1098260 as osarch 64 with three content depots — 1098264
+    for Linux, 1098262 for Windows, 1098263 for macOS — and the Linux one holds
+    a self-contained .NET 6 build whose libcoreclr.so is x86-64 only. No arm64
+    server exists and no emulation layer is provisioned here, so an arm64 host
+    is not claimed.
+
+# The dedicated server is its own Steam application, free to download and
+# anonymous: Steam reports app 1098260 as type Tool with parent 280790, so no
+# Steam account is needed. Installing it at the instance root keeps the
+# program files (and the Admin/ tree of WebAdmin assets it ships) together with
+# the world data below.
+steam:
+  app_id: 1098260
+  install_dir: .
+
+install:
+  - { type: steamcmd }
+  # The server resolves its data root through the shell API — .NET's
+  # LocalApplicationData — which no environment variable can redirect on
+  # Windows. The junction puts the whole tree inside the instance so the world
+  # and the game's own backups are in the backup plan and are deleted with the
+  # instance.
+  - type: redirect
+    path: PlayfulCorp/CreativerseServer
+    known_folder: local_app_data
+    subpath: PlayfulCorp/CreativerseServer
+    platforms: [windows-amd64]
+  # A world folder has to exist before -worldId can name it, and the folder's
+  # name is the world key.
+  - { type: mkdir, path: PlayfulCorp/CreativerseServer/worlddata/worlds/world }
+update:
+  - { type: steamcmd, validate: true }
+
+runtime:
+  executable: CreativerseServer
+  windows_executable: CreativerseServer.exe
+  # The launch line is one argument. The world key is part of the module rather
+  # than a setting because the settings file path is built from it, and a
+  # renamed key would point the server at a folder that has no settings.
+  args:
+    - -worldId=world
+  env:
+    # Facepunch.Steamworks loads SteamAPI from linux64/steamclient.so; without
+    # this the server logs "Sys_LoadModule failed to load" and refuses the start
+    # with "InitGameServer returned false".
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64"
+    # The Steam game-server API is initialised for the game (280790), not for
+    # the tool's own app id.
+    SteamAppId: "280790"
+    # On Linux the data root is $XDG_DATA_HOME/PlayfulCorp/CreativerseServer.
+    # With the instance root as the base it is the same relative path the
+    # Windows junction produces, so one settings path covers both platforms.
+    XDG_DATA_HOME: "{{ .install_dir }}"
+  stop:
+    # The process is a .NET console application that installs a ProcessExit
+    # handler; SIGTERM is the signal that reaches it. A stop is not a save: the
+    # game writes the world as it runs and keeps its own interval backups, and
+    # the guide documents no shutdown save, so give it time to close its
+    # database rather than expecting a flush.
+    signal: SIGTERM
+    timeout: 90s
+  # A fresh world compiles its template and starts the terrain cache before it
+  # accepts anyone; the measured start on the test host was about 38 seconds.
+  ready_delay: 5s
+
+ports:
+  # The game reads one number — GamePort in config_world.json — and derives the
+  # other two by adding 1 and 2. They are declared so the panel opens the range
+  # a host must forward, and this module says on the page that they are not
+  # independent choices. The game's own listing needs all three reachable:
+  # without the WebAdmin port the world is missing from the browser too.
+  - { key: game, label: Game traffic (config_world GamePort), default: 26900, protocol: udp }
+  - { key: query, label: Steam query (game port + 1), default: 26901, protocol: udp }
+  - { key: webadmin, label: WebAdmin HTTP (game port + 2), default: 26902, protocol: tcp }
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: World rules
+  - name: Spawning
+  - name: Items and death
+  - name: Sessions and events
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: world_name
+    label: World name
+    description: >-
+      Name the world is listed under in the in-game server browser and on the
+      loading screen. The game keeps it verbatim, so leading and trailing spaces
+      show up as typed here.
+    type: string
+    required: true
+    default: Gamekeeper world
+    group: Server
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: WorldName }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+  - key: world_description
+    label: Description
+    description: >-
+      One line of text shown beside the world in the browser. Empty is the
+      game's own default.
+    type: string
+    default: ""
+    group: Server
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: WorldDescription }
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may be connected at once. The game's own default is 20
+      and its settings form allows up to 100; the same ceiling is used here.
+    type: int
+    default: 20
+    group: Server
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: MaxPlayers }
+    validation:
+      min: 1
+      max: 100
+  - key: world_owner_steam_id
+    label: Owner SteamID64
+    description: >-
+      The account that is always the world's Owner, whatever the in-world
+      permissions say, and the one identity the server cannot start without
+      (its own check is "WorldOwnerSteamId is not set"). Use the 17-digit
+      SteamID64 from the account profile, for example
+      76561198000000000 — not the account name and not the older SteamID.
+    type: int
+    required: true
+    group: Server
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: WorldOwnerSteamId }
+    validation:
+      # The individual-account range of SteamID64; anything below it is a
+      # group, a game or a malformed number.
+      min: 76561197960265728
+      max: 76561202255233023
+  - key: private_server
+    label: Hide from the public list
+    description: >-
+      On, the world is not announced through Steam's server browser and has to
+      be joined through a direct connection. The game's own default is off, so
+      a fresh world is listed publicly.
+    type: bool
+    default: false
+    group: Server
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: PrivateServer }
+  - key: port
+    label: Game port
+    description: >-
+      Base port the world listens on, read-only here because the panel allocates
+      it. The game opens this number, the Steam query port one above it and the
+      WebAdmin HTTP port two above it, so all three declared ports have to stay
+      free together.
+    type: int
+    port: game
+    group: Server
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: GamePort }
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: player_whitelist
+    label: Require whitelisting
+    description: >-
+      On, players have to be accepted before they can join: requests collect in
+      PlayerAccess.json in the world folder and are answered from the WebAdmin,
+      from the in-game Players list or from the file itself. Off, anyone with
+      the address joins.
+    type: bool
+    default: false
+    group: Access
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: UsePlayerAccessFile }
+  - key: visitor_default
+    label: New players are visitors
+    description: >-
+      On, a newly joined player starts with the Visitor role, which cannot edit
+      blocks, instead of the default role. The game's own default is off.
+    type: bool
+    default: false
+    group: Access
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: VisitorDefault }
+
+  # ---------------------------------------------------------------------------
+  # World rules
+  # ---------------------------------------------------------------------------
+  - key: disable_pvp
+    label: Disable player damage
+    description: >-
+      On, players cannot hurt each other. The file stores the negative, so this
+      field is the game's own DisablePvp flag.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisablePvp }
+  - key: disable_explosions
+    label: Disable explosions
+    description: >-
+      On, explosives do no damage to blocks or players. Off is the game's
+      default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableExplosions }
+  - key: disable_fire_spread
+    label: Disable fire spread
+    description: >-
+      On, fire does not spread from block to block. Off is the game's default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableFireSpread }
+  - key: disable_corruption_spread
+    label: Disable corruption spread
+    description: >-
+      On, the corruption biome does not grow into neighbouring blocks. Off is
+      the game's default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableCorruptionSpread }
+  - key: disable_claims
+    label: Disable claims
+    description: >-
+      On, nobody can place a claim, which also turns off the claim-based
+      protection and the teleport pads claims provide. Off is the game's
+      default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableClaims }
+  - key: disable_vaults
+    label: Disable vaults
+    description: >-
+      On, the world's vaults cannot be opened. Off is the game's default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableVaults }
+  - key: low_gravity
+    label: Low gravity
+    description: >-
+      Switches the world to the low-gravity preset, which uses the file's
+      GravityLow and JumpHeightModifierLowGravity values instead of the default
+      pair. Off is the game's default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: LowGravity }
+  - key: passive_mobs
+    label: Passive creatures
+    description: >-
+      On, hostile creatures do not attack. Off is the game's default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: PassiveMobs }
+  - key: disable_glider
+    label: Disable the glider
+    description: >-
+      On, the glider is unavailable in this world. Off is the game's default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableGlider }
+  - key: disable_flashlight
+    label: Disable the flashlight
+    description: >-
+      On, the flashlight is unavailable in this world. Off is the game's
+      default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableFlashlight }
+  - key: disable_map
+    label: Disable the map
+    description: >-
+      On, players have no map. Off is the game's default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableMap }
+  - key: disable_fog_of_war
+    label: Reveal the whole map
+    description: >-
+      On, the map starts fully explored instead of hidden until walked. Off is
+      the game's default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableFogOfWar }
+  - key: disable_crafting
+    label: Disable crafting
+    description: >-
+      On, no recipe can be crafted in this world. Off is the game's default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableCrafting }
+  - key: disable_block_dig
+    label: Disable digging
+    description: >-
+      On, players cannot remove blocks. Off is the game's default; it is the
+      block-edit half of a build-only or event world.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableBlockDig }
+  - key: disable_block_place
+    label: Disable block placement
+    description: >-
+      On, players cannot place blocks. Off is the game's default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableBlockPlace }
+  - key: recipes_locked
+    label: Lock recipes until discovered
+    description: >-
+      On, recipes are learned by discovering them, which is the game's default
+      for a normal world. Off unlocks the whole craft book from the first login.
+    type: bool
+    default: true
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: RecipesLocked }
+  - key: all_crafts_free
+    label: No material cost for crafting
+    description: >-
+      On, crafting consumes nothing. Off is the game's default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: AllCraftsFree }
+  - key: traders_enabled
+    label: Enable traders
+    description: >-
+      On, wandering traders appear and sell for coins. Off is the game's
+      default.
+    type: bool
+    default: false
+    group: World rules
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: TradersEnabled }
+
+  # ---------------------------------------------------------------------------
+  # Spawning
+  # ---------------------------------------------------------------------------
+  - key: disable_mob_spawns
+    label: Disable creature spawns
+    description: >-
+      On, no creatures spawn at all — hostile or passive. Off is the game's
+      default.
+    type: bool
+    default: false
+    group: Spawning
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableMobSpawns }
+  - key: disable_ambient_spawns
+    label: Disable ambient creatures
+    description: >-
+      On, the harmless ambient creatures do not spawn. Off is the game's
+      default; it keeps hostile creatures spawning if they are enabled.
+    type: bool
+    default: false
+    group: Spawning
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableAmbientSpawns }
+  - key: disable_npc_spawns
+    label: Disable NPC spawns
+    description: >-
+      On, no NPCs spawn. Off is the game's default.
+    type: bool
+    default: false
+    group: Spawning
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableNpcSpawns }
+  - key: disable_treasure_spawns
+    label: Disable treasure
+    description: >-
+      On, no treasure chests spawn. Off is the game's default.
+    type: bool
+    default: false
+    group: Spawning
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableTreasureSpawns }
+  - key: disable_day_variations
+    label: Disable day variations
+    description: >-
+      On, every day has the same length and lighting instead of the game's
+      varied day cycle. Off is the game's default.
+    type: bool
+    default: false
+    group: Spawning
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DisableDayVariations }
+
+  # ---------------------------------------------------------------------------
+  # Items and death
+  # ---------------------------------------------------------------------------
+  - key: max_item_stack
+    label: Maximum stack size
+    description: >-
+      How many items one stack holds. The game's default is 999 and its own
+      settings form allows the same 1-999 range.
+    type: int
+    default: 999
+    group: Items and death
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: MaxItemStack }
+    validation:
+      min: 1
+      max: 999
+  - key: drop_inventory_on_death
+    label: Drop the backpack on death
+    description: >-
+      On, a dead player's gathered items stay on the ground. The game's default
+      is on.
+    type: bool
+    default: true
+    group: Items and death
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DropInventoryOnDeath }
+  - key: drop_quickbar_on_death
+    label: Drop the quickbar on death
+    description: >-
+      On, the hotbar's items drop too. Off is the game's default.
+    type: bool
+    default: false
+    group: Items and death
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DropQuickbarOnDeath }
+  - key: drop_equipment_on_death
+    label: Drop worn equipment on death
+    description: >-
+      On, armour and tools drop as well. Off is the game's default.
+    type: bool
+    default: false
+    group: Items and death
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: DropEquipmentOnDeath }
+
+  # ---------------------------------------------------------------------------
+  # Sessions and events
+  # ---------------------------------------------------------------------------
+  - key: afk_warning_minutes
+    label: Warn after (minutes)
+    description: >-
+      Minutes of inactivity before the player is warned that they will be
+      disconnected. The game's default is 10.
+    type: int
+    default: 10
+    group: Sessions and events
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: AFKWarningInMinutes }
+    validation:
+      min: 1
+      max: 1440
+  - key: afk_timeout_minutes
+    label: Disconnect after (minutes)
+    description: >-
+      Minutes of inactivity before the player is dropped. The game's default is
+      10, counted after the warning.
+    type: int
+    default: 10
+    group: Sessions and events
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: AFKTimeoutInMinutes }
+    validation:
+      min: 1
+      max: 1440
+  - key: afk_disconnection_disabled
+    label: Never disconnect idle players
+    description: >-
+      On, an idle player is never dropped, which is how a world keeps a market
+      or a display area populated. Off is the game's default.
+    type: bool
+    default: false
+    group: Sessions and events
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: AFKDisconnectionDisabled }
+  - key: share_player_counts
+    label: Show the player count
+    description: >-
+      On, the world's player count is shown in the browser. Off is the game's
+      default.
+    type: bool
+    default: false
+    group: Sessions and events
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: SharePlayersCounts }
+  - key: event_halloween
+    label: Halloween event
+    description: >-
+      Turns the game's Halloween content on in this world outside the seasonal
+      window. Off is the game's default.
+    type: bool
+    default: false
+    group: Sessions and events
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: EventHalloweenEnabled }
+  - key: event_holiday
+    label: Holiday event
+    description: >-
+      Turns the game's holiday content on in this world outside the seasonal
+      window. Off is the game's default.
+    type: bool
+    default: false
+    group: Sessions and events
+    file: { path: PlayfulCorp/CreativerseServer/worlddata/worlds/world/config_world.json, format: json, key: EventHolidayEnabled }
+
+# The dedicated server reads no commands: it prints its log, and everything an
+# operator can do — kick, ban, whitelist requests, world settings while it runs —
+# is in the WebAdmin on the game port + 2, which the game restricts to the host
+# it runs on. Nothing here reads stdin.
+console:
+  mode: none
+
+backup:
+  # The world folder is the whole save: config_world.json, the sqlite database
+  # with players, claims and chests, and the terrain deltas beside it.
+  # worlddata/backups holds the game's own rotating zips and is left out so the
+  # panel's backup is not a copy of a copy.
+  include: [PlayfulCorp/CreativerseServer/worlddata/worlds]
+
+health:
+  # There is no query protocol for the two UDP ports, and the HTTP port answers
+  # as soon as the WebAdmin listener is up — before a single player can join
+  # (measured: the listener starts during the template compile). The game's own
+  # readiness statement is the line it prints once the world accepts logins.
+  log_pattern: 'Server \[READYFORLOGIN\]$'
+  ready_timeout: 3m

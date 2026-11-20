@@ -1,0 +1,577 @@
+schema: 1
+id: half-life-2-deathmatch
+name: "Half-Life 2: Deathmatch"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/320/
+description: >-
+  Half-Life 2: Deathmatch dedicated server, the free Steam Tool app 232370
+  beside the game app 320. SteamCMD writes the Source engine (srcds_linux and
+  srcds.exe), the shared hl2/ and platform/ content and the hl2mp/ game tree
+  into the install root, and the server is started with -game hl2mp, the four
+  sockets and a starting map on the command line. The operator surface is
+  hl2mp/cfg/server.cfg, the console script the game executes at start and at
+  every map load; the depot ships none, so the panel writes it from the
+  declarations below and changes only the commands it declares. Readiness is the
+  engine's line once it has registered with Steam, and the panel's console is
+  the engine's standard input.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 232370 lists a Linux depot (232376), a Windows depot (232375) and the
+    shared content depot 232370. The Linux depot carries the 32-bit engine in
+    bin/ and hl2mp/bin/server_srv.so beside a 64-bit build of the same libraries
+    in bin/linux64/ and hl2mp/bin/linux64/server_srv.so, all of them x86. The
+    application lists no arm64 depot and no card has attempted an x86 server
+    under an emulator, so this module claims no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/232370 on 2026-11-18: type Tool,
+# freetodownload 1, public build 24600426 (24 August 2026). Depot 232370 is the
+# shared content (811,762,229 bytes), 232375 the Windows binaries (246,755,573)
+# and 232376 the Linux ones (123,216,102), so a Linux install measures
+# 934,978,331 bytes - the figure the catalogue row carries. The app lists no
+# borrowed Steam client depot (1006), so nothing is added for one, and its only
+# branches are public, prerelease and previous_build: there is no separate
+# x86-64 branch. The depot file lists were read from SteamDB's manifests
+# (232376 = 8115777586434987956, 232370 = 745708038113106677) the same day: the
+# Linux depot is srcds_linux and srcds_run at the root, the engine and its
+# libraries under bin/ with a 64-bit copy under bin/linux64/, and the game DLL
+# at hl2mp/bin/server_srv.so with its 64-bit twin under hl2mp/bin/linux64/. The
+# 18 February 2025 manifest added that 64-bit game DLL, which is the game's own
+# 64-bit support reaching the dedicated server. The game itself is app 320, the
+# id the server initialises its Steam session as; the title has no separate paid
+# game app beside this server.
+steam:
+  app_id: 232370
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 232370 }
+  # The depot ships hl2mp/cfg/ with the engine's defaults; server.cfg itself does
+  # not exist until this module's bindings create it on the first save or start.
+update:
+  - { type: steamcmd, app_id: 232370, validate: true }
+
+runtime:
+  # srcds_linux rather than the depot's srcds_run wrapper: the wrapper restarts a
+  # crashed engine itself, which would race the panel's own restart, and its only
+  # other job is exporting the library path, which is one variable below.
+  executable: srcds_linux
+  windows_executable: srcds.exe
+  working_dir: .
+  env:
+    # The engine opens libtier0_srv.so, libsteam_api.so and the rest from the
+    # install root and bin/, which a Linux loader does not search on its own.
+    LD_LIBRARY_PATH: "{{ .install_dir }}:{{ .install_dir }}/bin"
+    # The server authenticates as the game, 320, not as the Tool it was
+    # installed from.
+    SteamAppId: "320"
+  args:
+    # The panel's console is this process's standard input.
+    - "-console"
+    # The game folder: it names both the directory the engine loads and the
+    # client's own game folder, so it is not optional.
+    - "-game"
+    - "hl2mp"
+    - "-port"
+    - "{{ .game_port }}"
+    # The socket a client's own connection is made from; the engine would pick
+    # one itself, and the panel could not open it in the firewall.
+    - "-clientport"
+    - "{{ .client_port }}"
+    - "+tv_port"
+    - "{{ .source_tv_port }}"
+    # Slots. maxplayers is a console command rather than a dash parameter: the
+    # game's own dedicated-server page starts both platforms with
+    # `+maxplayers 24`, and the + form sets the value before the map loads. The
+    # February 2025 build raised the game's default to 24 and its hard ceiling to
+    # 100.
+    - "+maxplayers"
+    - "{{ .max_players }}"
+    - "-tickrate"
+    - "{{ .tickrate }}"
+    # Opens the Source RCON listener on the game port for an operator's client.
+    - "-usercon"
+    # server.cfg is the script the game executes at start and at every map load.
+    - "+exec"
+    - "server.cfg"
+    - "+map"
+    - "{{ .start_map }}"
+    - "+sv_logfile"
+    - "1"
+    - "+log"
+    - "on"
+  stop:
+    # The engine has no handler for either signal and saves nothing on the way
+    # out; the timeout only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, two protocols: game traffic and Steam's A2S queries arrive on
+  # UDP, and the Source RCON listener opened by -usercon is TCP on the same one.
+  - { key: game, label: Game and Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON on the game port, protocol: tcp, default: 27015 }
+  - { key: client, label: Client port, protocol: udp, default: 27005 }
+  - { key: source_tv, label: SourceTV, protocol: udp, default: 27020 }
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group and the next two is one command in
+  # hl2mp/cfg/server.cfg, the console script the game executes at start and at
+  # every map load. The depot ships no server.cfg, so the panel writes the file
+  # from these declarations and edits one command's value in place on a save; a
+  # command this module does not declare, a comment and the file's own order
+  # survive.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the in-game browser and in Steam's server list.
+      Written to hl2mp/cfg/server.cfg as hostname.
+    type: string
+    required: true
+    default: "Half-Life 2: Deathmatch Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect; empty leaves the server open.
+      Written to hl2mp/cfg/server.cfg as sv_password, which the engine keeps in
+      clear text; the panel masks the field. It is not the RCON password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an external RCON client sends to the server's TCP port. The
+      panel's own console does not use it, because that is the engine's standard
+      input; this is for an operator's RCON tool. Empty turns remote console
+      access off. Written to hl2mp/cfg/server.cfg as rcon_password.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: rcon_password }
+
+  - key: server_tags
+    label: Server tags
+    description: >-
+      Comma-separated tags Steam's server browser filters on (for example
+      "dm,fun"). Written to hl2mp/cfg/server.cfg as sv_tags; empty leaves the
+      server untagged.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_tags }
+
+  - key: lan_only
+    label: LAN server
+    description: >-
+      Runs the server as a LAN server: no heartbeat to Steam, no Steam
+      authentication and clients from outside the local network cannot connect.
+      Written to hl2mp/cfg/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server advertises in Steam's queries; -1 claims nothing,
+      0 is US East, 1 US West, 2 South America, 3 Europe, 4 Asia, 5 Australia,
+      6 the Middle East and 7 Africa. Written to hl2mp/cfg/server.cfg as
+      sv_region.
+    type: int
+    default: -1
+    group: Server
+    validation: { min: -1, max: 7 }
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_region }
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  # ---------------------------------------------------------------------------
+  - key: teamplay
+    label: Team deathmatch
+    description: >-
+      Runs Combine against Rebels instead of every player for themselves: on
+      enables the game's team mode, off is the free-for-all deathmatch the game
+      ships. The friendly-fire switch below only does anything while this is on.
+      Written to hl2mp/cfg/server.cfg as mp_teamplay.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: mp_teamplay }
+
+  - key: time_limit
+    label: Time limit per map
+    description: >-
+      Minutes a map is played before the server changes to the next one; 0, the
+      game's own value, never changes it. Written to hl2mp/cfg/server.cfg as
+      mp_timelimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 1440 }
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: mp_timelimit }
+
+  - key: frag_limit
+    label: Frag limit
+    description: >-
+      Kills a player needs to end the map; 0, the game's own value, ends it on
+      the time limit instead. Written to hl2mp/cfg/server.cfg as mp_fraglimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 1000 }
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: mp_fraglimit }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether players can damage their own teammates, which only matters while
+      team deathmatch is on. Off is the game's own value. Written to
+      hl2mp/cfg/server.cfg as mp_friendlyfire.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: footstep_sounds
+    label: Footstep sounds
+    description: >-
+      Whether the server tells clients about other players' footsteps, which is
+      how a player hears someone coming. On is the game's own value. Written to
+      hl2mp/cfg/server.cfg as mp_footsteps.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: mp_footsteps }
+
+  - key: weapon_stay
+    label: Weapons stay on the ground
+    description: >-
+      Leaves a dropped weapon where it fell for the next player instead of
+      removing it when its owner dies. Off is the game's own value. Written to
+      hl2mp/cfg/server.cfg as mp_weaponstay.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: mp_weaponstay }
+
+  - key: force_respawn
+    label: Force respawn
+    description: >-
+      Respawns a dead player without waiting for them to press a key. Off is the
+      game's own value. Written to hl2mp/cfg/server.cfg as mp_forcerespawn.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: mp_forcerespawn }
+
+  - key: physics_pickup
+    label: Pick up physics objects by hand
+    description: >-
+      Lets a player pick up a compatible physics object with the use key instead
+      of the gravity gun. Off is the game's own value: the command itself
+      arrived in the February 2025 update, and before it the gravity gun was the
+      only way. Written to hl2mp/cfg/server.cfg as hl2mp_allow_pickup.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: hl2mp_allow_pickup }
+
+  - key: weapon_respawn_time
+    label: Weapon respawn time
+    description: >-
+      Seconds before a weapon that was picked up appears again. Twenty is the
+      game's own value. Written to hl2mp/cfg/server.cfg as
+      sv_hl2mp_weapon_respawn_time.
+    type: int
+    default: 20
+    group: Gameplay
+    unit: seconds
+    validation: { min: 0, max: 120 }
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_hl2mp_weapon_respawn_time }
+
+  - key: item_respawn_time
+    label: Item respawn time
+    description: >-
+      Seconds before an item (health, ammo, suit chargers) appears again.
+      Thirty is the game's own value. Written to hl2mp/cfg/server.cfg as
+      sv_hl2mp_item_respawn_time.
+    type: int
+    default: 30
+    group: Gameplay
+    unit: seconds
+    validation: { min: 0, max: 120 }
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_hl2mp_item_respawn_time }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Whether a joining player may spectate instead of taking a slot. On is the
+      game's own value. Written to hl2mp/cfg/server.cfg as mp_allowspectators.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: mp_allowspectators }
+
+  - key: gravity
+    label: Gravity
+    description: >-
+      World gravity in units per second squared; 600 is the game's own value.
+      Lower it for a floaty server. Written to hl2mp/cfg/server.cfg as
+      sv_gravity.
+    type: int
+    default: 600
+    group: Gameplay
+    validation: { min: 0, max: 1000 }
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_gravity }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice and text from every player to every player instead of to their
+      team only. Off is the game's own value. Written to hl2mp/cfg/server.cfg as
+      sv_alltalk.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_alltalk }
+
+  - key: voice_enable
+    label: Voice chat
+    description: >-
+      Whether the server relays voice at all. On is the game's own value.
+      Written to hl2mp/cfg/server.cfg as sv_voiceenable.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_voiceenable }
+
+  - key: pausable
+    label: Allow pause
+    description: >-
+      Whether any player may pause the game. Off is the game's own value.
+      Written to hl2mp/cfg/server.cfg as sv_pausable.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_pausable }
+
+  - key: cheats
+    label: Allow cheats
+    description: >-
+      Enables the engine's cheat commands for everyone. Leave it off on a public
+      server: it also keeps the server out of secure mode. Written to
+      hl2mp/cfg/server.cfg as sv_cheats.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_cheats }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: min_rate
+    label: Minimum rate
+    description: >-
+      Smallest bandwidth in bytes per second a client may ask for; 0 means no
+      floor. The engine ships 3500. Written to hl2mp/cfg/server.cfg as
+      sv_minrate.
+    type: int
+    default: 3500
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_rate
+    label: Maximum rate
+    description: >-
+      Largest bandwidth in bytes per second a client may ask for; 0 applies no
+      ceiling, which is the engine's own value. Written to hl2mp/cfg/server.cfg
+      as sv_maxrate.
+    type: int
+    default: 0
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_maxrate }
+
+  - key: min_update_rate
+    label: Minimum update rate
+    description: >-
+      Smallest number of snapshots per second a client may ask for; the engine
+      ships 10. Written to hl2mp/cfg/server.cfg as sv_minupdaterate.
+    type: int
+    default: 10
+    group: Network
+    validation: { min: 1, max: 100 }
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_minupdaterate }
+
+  - key: max_update_rate
+    label: Maximum update rate
+    description: >-
+      Largest number of snapshots per second a client may ask for; the engine
+      ships 66. Written to hl2mp/cfg/server.cfg as sv_maxupdaterate.
+    type: int
+    default: 66
+    group: Network
+    validation: { min: 1, max: 100 }
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_maxupdaterate }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Lets clients fetch custom maps and content from the server itself; on is
+      the game's own value. Written to hl2mp/cfg/server.cfg as sv_allowdownload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address clients download custom content from instead of the game
+      server, the usual FastDL web host. Empty, the game's own value, serves the
+      tree from the server itself. Written to hl2mp/cfg/server.cfg as
+      sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 400
+      pattern: '^(|https?://[^\s"]+)$'
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_downloadurl }
+
+  - key: allow_upload
+    label: Allow custom file uploads
+    description: >-
+      Lets clients send their own files (sprays and the like) to the server; on
+      is the game's own value. Written to hl2mp/cfg/server.cfg as sv_allowupload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: sv_allowupload }
+
+  - key: max_file_size
+    label: Largest custom file
+    description: >-
+      Largest file in megabytes a client may download from the server; 16 is the
+      engine's own value. Written to hl2mp/cfg/server.cfg as net_maxfilesize.
+    type: int
+    default: 16
+    group: Network
+    validation: { min: 1, max: 1024 }
+    file: { path: hl2mp/cfg/server.cfg, format: source, key: net_maxfilesize }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as +maxplayers. The engine reads it once
+      at start and offers no way to raise it at runtime. The February 2025 build
+      raised the game's own default to twenty-four and its hard ceiling to one
+      hundred; a smaller cap is the usual choice for a public server.
+    type: int
+    default: 24
+    group: Launch
+    flag: +maxplayers
+    validation: { min: 1, max: 100 }
+
+  - key: tickrate
+    label: Tick rate
+    description: >-
+      Simulation steps per second, passed as -tickrate. Sixty-six is the game's
+      own value and the one clients expect; Half-Life 2: Deathmatch is one of
+      the Source titles where this parameter still changes the tick rate. Above
+      about one hundred the game's physics starts to glitch, and lowering it
+      lightens the CPU a busy server uses.
+    type: int
+    default: 66
+    group: Launch
+    validation: { min: 10, max: 100 }
+    flag: -tickrate
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map. dm_lockdown is the game's own
+      default; another map is named the same way, by its file name without the
+      extension, once its .bsp is in hl2mp/maps.
+    type: string
+    required: true
+    default: dm_lockdown
+    group: Launch
+    flag: +map
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+health:
+  # Readiness is the console line the engine prints once it has registered with
+  # Steam; the sockets are bound before it, so the line is the gate. On Windows
+  # the runtime keeps pipes rather than the pseudo-terminal a stdin-console
+  # module gets on Linux, and this engine block-buffers its console when stdout
+  # is a pipe, so that gate waits out ready_timeout there.
+  type: none
+  log_pattern: '^Connection to Steam servers successful\.$'
+  interval: 1s
+  ready_timeout: 3m
+
+console:
+  # The engine reads console commands from standard input and answers on
+  # standard output when that standard input is a terminal; the runtime attaches
+  # the standard streams of a stdin-console module to a pseudo-terminal.
+  mode: stdin
+
+backup:
+  # The engine and the shipped content come back with app_update 232370, so they
+  # are not in this set. What an operator cannot get back is the configuration
+  # in hl2mp/cfg, the bans the game appends to, and custom maps and addons.
+  include:
+    - hl2mp/cfg
+    - hl2mp/maps
+    - hl2mp/addons
+    - hl2mp/materials
+    - hl2mp/models
+    - hl2mp/sound
+
+mods:
+  # This game has no ordered mod list the panel can own. Its server-side mods are
+  # SourceMod and MetaMod:Source under hl2mp/addons, which the game itself loads
+  # through its own VDF, so the module declares the manual source only and the
+  # Mods view shows what is installed without an order.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a plugin archive

@@ -1,0 +1,263 @@
+schema: 1
+id: foundry
+name: FOUNDRY
+version: 0.1.0
+homepage: https://store.steampowered.com/app/983870/FOUNDRY/
+description: >-
+  FOUNDRY dedicated server, Steam tool 2915550 (the game is 983870): the free
+  server app Channel 3 Entertainment publishes beside the game, whose depot
+  carries a Windows x86_64 Unity player and nothing else. The module runs it on
+  windows-amd64; Linux would need Wine plus an X display, which this tree does
+  not provision, so that lane is recorded in the catalogue rather than claimed.
+  The server holds no command line to speak of: every operator setting is one
+  `key=value` line in `app.cfg`, a file the game reads on each start and does
+  not write itself, so the panel binds each key in that file and only the keys it
+  declares. Two numbers in that file are ports — the game port and the Steam
+  query port — and both are the panel's allocation rather than a typed value,
+  which is what keeps two instances on one host apart.
+platforms: [windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 2915550 declares oslist windows, osarch 64 and one content depot,
+    2915551, which carries a Windows x86_64 PE; Valve publishes no arm64 build
+    of the server and no Linux build at all. An arm64 Windows host would run the
+    x86_64 binary through the operating system's own emulation, and an arm64
+    Linux host would need Wine plus an x86_64 emulation layer beneath it.
+    Neither was attempted and neither is claimed.
+
+# Where the facts come from.
+#
+# Seed: the community template set `foundry` (MIT) at commit
+# 93c2d1da8aeb7e482b41f6d66f67ecaadbf38cd0 (2026-11-17), read with
+# `go run ./tools/amp-seed -slug foundry`. It names app 2915550, the executable
+# 2915550/FoundryDedicatedServer.exe under its own working directory, ports 3724
+# (both protocols) and 27015/udp, the config file app.cfg, and a Linux launch
+# line of /usr/bin/xvfb-run -a wine "./FoundryDedicatedServer.exe".
+#
+# The game's own documents are the source of truth for everything below:
+# https://dedicated.foundry-game.com/ (the dedicated-server page, which lists
+# the app.cfg keys and their examples) and the same site's example file at
+# https://dedicated.foundry-game.com/App.cfg (seven tight `key=value` lines,
+# CRLF). Steam's own metadata for app 2915550 was read from
+# api.steamcmd.net/v1/info/2915550 on 2026-11-18.
+#
+# Cross-checks, for facts only: the Pterodactyl egg for this title starts the
+# same binary under xvfb with `-log` and treats a console line as "started", and
+# the AlphaGSM module wiki states that app 2915550 has no native Linux depot and
+# is launched with Wine and xvfb-run on Linux.
+
+# App 2915550 is "FOUNDRY: Dedicated Server", type Tool, freetodownload=1,
+# parent 983870, oslist windows, osarch 64, installdir "FOUNDRY Dedicated
+# Server". Depot 2915551 is the content: the public manifest is 1,326,688,016
+# bytes compressed and 2,436,587,934 bytes installed, which is what the
+# catalogue records. Depots 1004, 1005 and 1006 are Steam's shared client
+# libraries borrowed from app 1007, and 228989 is a sharedinstall depot borrowed
+# from app 228980. The app's own launch entry names
+# FoundryDedicatedServerLauncher.bat, which is the .bat wrapper around the same
+# exe this module runs directly.
+steam:
+  app_id: 2915550
+  install_dir: .
+
+install:
+  # The app is windows-only, so SteamCMD picks the host's own platform unless it
+  # is told otherwise: on a Linux host it would install Steam's Linux client
+  # libraries and no game content at all. AMP's template carries the same
+  # instruction as ForceDownloadPlatform=Windows on its download stage.
+  - { type: steamcmd, force_platform: windows }
+
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+runtime:
+  # The shipping server. The app also ships FoundryDedicatedServerLauncher.bat,
+  # which Steam's own launch entry names and which the developer's page tells an
+  # operator to double-click; it is a wrapper that runs this exe, so a supervisor
+  # would be signalling a shell rather than the server.
+  windows_executable: FoundryDedicatedServer.exe
+  args:
+    # The server takes its settings from app.cfg, not from argv; -log is the one
+    # switch the recipes for this title pass. It is what makes a Unity player
+    # write its log where a panel can read it: the Pterodactyl egg runs the same
+    # binary with -log and decides the server has started from a console line,
+    # and AMP's readiness for this title is a console line alone. Without it a
+    # console can stay empty while the server is fine.
+    - -log
+  stop:
+    # The game's own page says to stop it with Ctrl+C, and its autosave is the
+    # only thing between a stop and lost progress: the panel's signal is the
+    # closest thing it has to that. Autosave is exposed below so an operator can
+    # shorten the window.
+    signal: SIGTERM
+    timeout: 30s
+  ready_delay: 3s
+
+ports:
+  # The developer's page gives both numbers and says the query port is used only
+  # while the server is public. AMP declares 3724 on both protocols; the recipes
+  # that publish a port list for this title publish it as UDP, which is what the
+  # game's own transport is, so this module declares UDP and the page says so.
+  - { key: game, label: Game, default: 3724, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Network
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server lists in the Steam server browser. It is only shown
+      when the server is public; a server joined by IP and port still carries it
+      in its listing once someone finds it.
+    type: string
+    required: true
+    default: FOUNDRY Server
+    group: Server
+    file: { path: app.cfg, format: properties, key: server_name }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player must type to join. Leave it blank for a server
+      anyone can enter; the key is then absent from app.cfg, which is how the
+      file says "no password". The real value is never shown again after it is
+      saved.
+    type: password
+    group: Server
+    file: { path: app.cfg, format: properties, key: server_password }
+  - key: server_max_players
+    label: Player slots
+    description: >-
+      How many players the server admits. The game's own example sets 32 and its
+      published material says there is no hard cap, only that the game is
+      designed around small groups; the panel keeps a ceiling so a mistyped
+      number cannot be handed to the server.
+    type: int
+    default: 32
+    group: Server
+    file: { path: app.cfg, format: properties, key: server_max_players }
+    validation:
+      min: 1
+      max: 64
+  - key: server_is_public
+    label: Public server
+    description: >-
+      Whether the server is listed in the Steam server browser. A public server
+      also answers the Steam query on the query port; a private one is reached
+      by IP and port and answers nobody, which is why the readiness check below
+      accepts either the query answer or the console line.
+    type: bool
+    default: false
+    group: Server
+    file: { path: app.cfg, format: properties, key: server_is_public }
+  - key: server_world_name
+    label: World name
+    description: >-
+      The world to load, and the folder its save is kept in. The server creates
+      the world when no folder of that name exists, so changing this name later
+      starts a fresh world rather than renaming the old one; the old folder
+      stays on disk.
+    type: string
+    required: true
+    default: MyFoundry
+    group: World
+    file: { path: app.cfg, format: properties, key: server_world_name }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9][A-Za-z0-9 _-]*$'
+  - key: pause_server_when_empty
+    label: Pause when empty
+    description: >-
+      Pauses the factory while nobody is connected. It is the setting that keeps
+      an idle server cheap; turn it off for a factory that has to keep producing
+      overnight.
+    type: bool
+    default: true
+    group: World
+    file: { path: app.cfg, format: properties, key: pause_server_when_empty }
+  - key: autosave_interval
+    label: Autosave interval
+    description: >-
+      Seconds between autosaves. The game's own example uses 300 (five minutes),
+      and its page names the key only to say the value is a number of seconds;
+      the panel refuses a value below 30 so a server cannot be left saving
+      faster than a large factory can finish a save.
+    type: int
+    default: 300
+    group: World
+    file: { path: app.cfg, format: properties, key: autosave_interval }
+    unit: seconds
+    validation:
+      min: 30
+      max: 3600
+  - key: server_port
+    label: Game port
+    description: >-
+      The game port players connect to. The panel allocates it and writes it
+      into app.cfg on create and on every later write, so a hand-edited number
+      is corrected rather than presented as the current value.
+    type: int
+    port: game
+    group: Network
+    file: { path: app.cfg, format: properties, key: server_port }
+  - key: server_query_port
+    label: Steam query port
+    description: >-
+      The port Steam queries for the server browser entry. It is used only while
+      the server is public, and the panel allocates it for the same reason as
+      the game port.
+    type: int
+    port: query
+    group: Network
+    file: { path: app.cfg, format: properties, key: server_query_port }
+
+console:
+  # The server reads app.cfg at start and offers no command input: the panel
+  # would be writing into a stream nothing reads. Starting and stopping is the
+  # whole of its remote surface.
+  mode: none
+
+queries:
+  - { type: a2s, port_key: query, timeout: 3s }
+
+health:
+  type: a2s
+  port_key: query
+  interval: 5s
+  timeout: 3s
+  ready_timeout: 15m
+  # A public server answers A2S; a private one answers nothing at all, and a
+  # console line is then the only signal that the world finished loading. Either
+  # one means players can join.
+  require: any
+  # The line the world load ends with. Both independent recipes for this title
+  # wait for the same sentence; anchored so a later "not running" variant of it
+  # cannot match.
+  log_pattern: 'Dedicated server is now running!$'
+
+mods:
+  # The server ships no loader of its own: it reads a list, not a directory. See
+  # the page for why that list is not declared here.
+  loader: none
+  sources:
+    # The Workshop items are published on the game's own application, 983870;
+    # the server app 2915550 has no Workshop of its own.
+    - provider: workshop
+      app_id: 983870
+      label: Steam Workshop
+    - provider: manual
+
+workshop:
+  enabled: true
+  app_id: 983870
+  # The panel's download deploys each item as Mods/<published file id>/, which is
+  # where the server looks for content.
+  mod_dir: Mods

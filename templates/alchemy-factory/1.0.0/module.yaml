@@ -1,0 +1,230 @@
+schema: 1
+id: alchemy-factory
+name: Alchemy Factory
+version: 1.0.0
+description: >-
+  Alchemy Factory dedicated server (Steam app 4550060, published under the game
+  app 3669570). It is a Windows Unreal Engine 5 headless build whose settings
+  live in one ini file beside the executable; the game writes that file with its
+  own defaults on the first start, and prints a join code once it holds a Steam
+  session. Players join through the code, the server list or, with Steam Relay
+  off, directly by IP and port. The build declares no Linux depot; on Linux the
+  panel runs the same Windows executable under Wine, which the host provides.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The app has one content depot and it carries a Windows x86_64 build; Valve
+    publishes no arm64 server for this title. Emulating the Windows binary on
+    arm64 with Wine and box64 was not attempted and is not claimed.
+
+steam:
+  app_id: 4550060
+  install_dir: .
+
+# Wine on Linux only: the same build runs natively on Windows, so the panel
+# adds no wrapper there. Wine itself is the host's package; the panel probes
+# `wine --version` after install and before every start.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # The same Windows binary on both platforms: on Linux the panel prepends
+  # `wine` and sets WINEPREFIX inside the instance, so the module names the
+  # program and never a wrapper. Measured under Wine 10.0 with no X display.
+  executable: AlchemyFactory/Binaries/Win64/AlchemyFactoryServer-Win64-Shipping.exe
+  windows_executable: AlchemyFactory/Binaries/Win64/AlchemyFactoryServer-Win64-Shipping.exe
+  args:
+    # The shipped start_server.bat runs this executable with -log from the
+    # install root. -stdout and -FullStdOutLogOutput make the engine copy its
+    # whole log to the redirected standard output; without them the process
+    # writes a few start-up lines and then only its own log file, so a panel
+    # console would go quiet and the readiness line below never arrive.
+    - -log
+    - -stdout
+    - -FullStdOutLogOutput
+    # The game takes "name=value" arguments, not a flag followed by a value.
+    # Both ports are passed here because the panel allocates them per instance:
+    # the file's server_port/query_port are what a hand-run server uses, and the
+    # command line wins over them (the game logs the file values, then the
+    # effective ones). A launch line that left them out would bind 9877/9878 on
+    # every instance on the host.
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+  stop:
+    # The game does not write a save on shutdown, so a stop can lose everything
+    # since the last autosave; the timeout only bounds how long the process is
+    # given before it is killed. Autosave mode and pause_when_empty below are
+    # the settings that protect the world.
+    signal: SIGTERM
+    timeout: 30s
+  ready_delay: 2s
+
+ports:
+  - { key: game, label: Game, default: 9877, protocol: udp }
+  - { key: query, label: Steam query, default: 9878, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: Saves
+  - name: Connection
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name players see in the server browser and on the join screen. The game
+      cuts it at 31 characters; anything longer is silently shortened rather
+      than refused, so the field is capped here.
+    type: string
+    required: true
+    default: Alchemy Factory
+    group: Server
+    file: { path: ServerConfig.ini, format: ini, section: ServerSettings, key: server_name }
+    validation:
+      min_length: 1
+      max_length: 31
+      pattern: '^[^\x00\r\n]+$'
+  - key: server_public
+    label: Public server
+    description: >-
+      1 lists the server in the browser and the Steam server list; 0 keeps it
+      out of both, so players reach it with the join code or the address. The
+      file stores the switch as 0 or 1, which is why this is a choice of those
+      two values and not a yes/no field: the game reads the number and treats
+      any other word as off.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Server
+    file: { path: ServerConfig.ini, format: ini, section: ServerSettings, key: server_public }
+  - key: server_relay
+    label: Steam Relay
+    description: >-
+      1 routes game traffic through Steam, so the server needs no public address
+      and no open game port; players join by code or from the server list. 0
+      binds the game port on the host and also lets players join by IP and port.
+      The query port is local either way.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Connection
+    file: { path: ServerConfig.ini, format: ini, section: ServerSettings, key: server_relay }
+  - key: server_lan
+    label: LAN only
+    description: >-
+      1 restricts the server to the local network. It is a separate switch from
+      the public flag: a LAN server is not listed publicly and is not reachable
+      from outside.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Connection
+    file: { path: ServerConfig.ini, format: ini, section: ServerSettings, key: server_lan }
+  - key: max_clients
+    label: Player slots
+    description: >-
+      How many players the server admits and advertises. The host carries the
+      cost: this build runs the whole world in one process.
+    type: int
+    default: 4
+    group: Server
+    file: { path: ServerConfig.ini, format: ini, section: ServerSettings, key: max_clients }
+    validation:
+      min: 1
+      max: 200
+  - key: max_admins
+    label: Admin slots
+    description: >-
+      How many players may hold admin at the same time. Admin is granted in game
+      with "/admin <password>"; the server has no remote console.
+    type: int
+    default: 1
+    group: Server
+    file: { path: ServerConfig.ini, format: ini, section: ServerSettings, key: max_admins }
+    validation:
+      min: 1
+      max: 16
+  - key: autosave_mode
+    label: Autosave
+    description: >-
+      When the world is written to disk. The server does not save when it stops,
+      so this is the setting that decides how much progress a stop or a crash
+      can cost. The values are the game's own: 0 saves while every player
+      sleeps, 1 every five minutes, 2 every ten minutes, 3 never.
+    type: select
+    options: ["0", "1", "2", "3"]
+    default: "1"
+    group: Saves
+    file: { path: ServerConfig.ini, format: ini, section: ServerSettings, key: autosave_mode }
+  - key: pause_when_empty
+    label: Pause when empty
+    description: >-
+      Stops simulating the world while nobody is connected, and saves once the
+      last player leaves. 1 is the game's default and is what makes an idle
+      server cheap to keep running.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Saves
+    file: { path: ServerConfig.ini, format: ini, section: ServerSettings, key: pause_when_empty }
+  - key: session_retry_seconds
+    label: Session retry delay
+    description: >-
+      Seconds between attempts to create the Steam session when one fails. The
+      game retries forever, so a server that cannot reach Steam stays up and
+      keeps announcing nothing until the connection returns. The game clamps
+      this to 1-300.
+    type: int
+    default: 10
+    group: Connection
+    file: { path: ServerConfig.ini, format: ini, section: ServerSettings, key: session_retry_seconds }
+    unit: seconds
+    validation:
+      min: 1
+      max: 300
+
+install:
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  # The game has no command input: administration is the in-game "/admin"
+  # command and the chat commands behind it. Declaring stdin would offer a
+  # console that writes into nothing.
+  mode: none
+
+queries:
+  - { type: a2s, port_key: query, timeout: 3s }
+
+backup:
+  # The world lives under AlchemyFactory/Saved/SaveGames; the ini holds the
+  # passwords and port assignments, so a restore brings its settings back with
+  # the save rather than leaving the two to drift apart.
+  include: [AlchemyFactory/Saved/SaveGames, ServerConfig.ini]
+
+health:
+  type: a2s
+  port_key: query
+  interval: 5s
+  timeout: 3s
+  ready_timeout: 10m
+  require: all
+  # A reply on the query port says the engine is up; this line says the server
+  # holds a Steam session, which is what makes the join code work. It is a
+  # retry loop until then ("retrying CreateSession"), and a start that never
+  # gets here is a start players could not join. Anchored at the end of the line
+  # so the failure text that mentions the same words does not match.
+  log_pattern: '\[ServerConfig\] join address: .*join code: [A-Z0-9]+[[:space:]]*$'
+
+mods:
+  # The server ships no mod loader: there is no plugin directory, no ordered
+  # activation list and no Workshop app for this title. A store here would
+  # offer downloads the panel could not make the game load.
+  loader: none
+
+workshop:
+  enabled: false

@@ -1,0 +1,768 @@
+schema: 1
+id: dune-awakening
+name: "Dune: Awakening"
+version: 0.1.0
+description: >-
+  The self-hosted Dune: Awakening server, Funcom's Steam tool 4754530, which
+  publishes a whole world (a battlegroup) rather than one game process: the
+  download is a set of container images plus the vendor's own battlegroup
+  console, which stands up Kubernetes and runs each map, the battlegroup
+  director, two RabbitMQ brokers, a text router and a PostgreSQL database as
+  pods. The panel installs and configures the payload; the console is the
+  vendor's menu, so cluster lifecycle stays with Funcom's tooling and not with
+  the panel's start/stop, and the host needs about 20 GB of memory and an
+  AVX2 CPU before a single map stays up. Every setting below is a key in one of
+  the four files the battlegroup reads.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Funcom publishes no arm64 depot: app 4754530 carries a windows depot and an
+    x86_64 Linux depot whose images Funcom built for x86_64 only, and the
+    vendor's own requirements name an AVX2-capable x86 CPU. There is nothing to
+    emulate on an arm64 host and no arm64 console to drive the battlegroup, so
+    the module claims no arm64 lane.
+
+# The self-hosted server is its own Steam tool, not the game (app 1172710).
+# Steam reports it as a free Tool with a windows depot and a Linux depot, so an
+# anonymous SteamCMD download installs it; the Windows depot is the console and
+# its VM wrapper, and the Linux depot carries the container images.
+steam:
+  app_id: 4754530
+  install_dir: .
+
+runtime:
+  # Funcom's own battlegroup console. On Linux the payload ships it under
+  # scripts/; on Windows the same product ships battlegroup.bat beside the
+  # depot's initial-setup.bat, and Funcom's setup page documents that file as
+  # the entry point. Neither is the game server: the console is the menu that
+  # creates and drives the battlegroup's Kubernetes workload, which is why the
+  # module passes no arguments and exposes stdin as the console.
+  executable: scripts/battlegroup.sh
+  windows_executable: battlegroup.bat
+  working_dir: .
+  stop:
+    # A stop ends the console, which is the outermost process the panel owns;
+    # the timeout leaves room for it to bring the cluster down before it is
+    # killed.
+    signal: SIGTERM
+    timeout: 120s
+  ready_delay: 10s
+
+ports:
+  # The game servers listen on a pool that starts here. Funcom's setup page
+  # forwards 7777-7810 udp, and the pool is sized by the battlegroup spec, not
+  # by one instance: the panel allocates one number and cannot declare a range.
+  - { key: game, label: Game (first port of the pool), default: 7777, protocol: udp }
+  # The broker clients authenticate against, and the only non-game port Funcom
+  # asks an operator to forward. It has to stay below 32768: Funcom reads its
+  # RabbitMQ ports as Int16.
+  - { key: broker, label: Broker (AMQPS), default: 31982, protocol: tcp }
+
+install:
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  # Funcom's console is an interactive menu; the panel's stdin console is the
+  # only transport that reaches it. It is not an RCON: the game servers have no
+  # remote console of their own.
+  mode: stdin
+
+health:
+  # No probe and no log pattern: readiness here means the console process is
+  # alive, not that a map is serving. What is ready is the cluster's own
+  # business, and a probe aimed at the console would report a healthy menu as a
+  # game server.
+  type: none
+
+backup:
+  # state/ holds the database, the world save and the rendered settings: the
+  # three things a restore needs.
+  include:
+    - state
+  exclude:
+    - state/logs
+
+variable_groups:
+  - name: Battlegroup
+  - name: Identity and access
+  - name: Progression
+  - name: Crafting and harvesting
+  - name: Combat
+  - name: Survival
+  - name: Building and Landsraad
+  - name: Persistence
+  - name: Weather and sandworms
+
+variables:
+  # ondemand.ini: a flat key=value file the battlegroup's on-demand pool reads.
+  - key: max_concurrent_instances
+    label: Concurrent map instances
+    description: >-
+      How many on-demand map servers the battlegroup may run at once. It is the
+      soft cap on the pool: dungeons, sietches, ecolabs and story missions are
+      spawned against it, and every one of them takes a port from the game pool
+      and a share of the host's memory.
+    type: int
+    default: 8
+    group: Battlegroup
+    file: { path: state/ondemand.ini, format: kvp, key: MaxConcurrentInstances }
+    validation:
+      min: 1
+      max: 34
+  - key: automatic_stop_duration
+    label: Idle stop delay
+    description: >-
+      How long an on-demand server may sit with nobody on it before the pool
+      stops it. Funcom's file carries a duration such as 10m; an empty value
+      leaves the pool's own default in force.
+    type: string
+    default: "10m"
+    group: Battlegroup
+    file: { path: state/ondemand.ini, format: kvp, key: AutomaticStopDuration }
+    validation:
+      max_length: 16
+      pattern: '^[0-9]+(s|m|h|d)?$'
+  - key: always_warm_maps
+    label: Always-warm maps
+    description: >-
+      Maps that stay running whether or not anybody is on them, as a
+      comma-separated list of map identifiers. The battlegroup's two default
+      maps are Survival_1 and Overmap; the value is read by name, so a map the
+      operator adds must use the name the battlegroup spec gives it.
+    type: string
+    default: "Survival_1,Overmap"
+    group: Battlegroup
+    file: { path: state/ondemand.ini, format: kvp, key: AlwaysWarmMaps }
+    validation:
+      max_length: 256
+      pattern: '^[A-Za-z0-9_]*(,[A-Za-z0-9_]+)*$'
+
+  # UserEngine.ini, section [ConsoleVariables]: the engine-level console
+  # variables the battlegroup's map servers start with.
+  - key: server_display_name
+    label: Server name
+    description: >-
+      The name Funcom Live Services lists the battlegroup under, and the one a
+      player sees in the server browser. It is a console variable the map
+      servers read at start, so a change reaches players at the next start of
+      the affected map server.
+    type: string
+    default: "Battlegroup"
+    group: Identity and access
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Bgd.ServerDisplayName }
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^\x00\r\n]+$'
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must give to enter. Empty leaves the battlegroup open.
+      The game stores it in this file in plain text, so the panel keeps it as an
+      ordinary value rather than as a secret: a redacted value would be written
+      to the file as the redaction mark.
+    type: string
+    default: ""
+    group: Identity and access
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Bgd.ServerLoginPassword }
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+
+  # UserServerCustomSettings.ini: Funcom's gameplay rules, one section of
+  # class defaults. Each key below is a float the map servers read at start.
+  - key: global_xp_multiplier
+    label: Global experience
+    description: >-
+      Scales every kind of experience at once. The three below override it for
+      their own source, so a world that wants a single knob leaves them at 1.0.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: GlobalXpMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: combat_xp
+    label: Combat experience
+    description: >-
+      Scales experience from killing. It multiplies with the global figure, so
+      leaving this at 1.0 is how an operator changes only the world-wide rate.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: CombatXp }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: gathering_xp
+    label: Gathering experience
+    description: >-
+      Scales experience from harvesting a resource node, which is the experience
+      a builder earns without fighting.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: GatheringXp }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: mission_xp
+    label: Mission experience
+    description: >-
+      Scales the experience a completed contract or story step pays. It does not
+      change the contract's reward items or its Landsraad contribution.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: MissionXp }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: intel_points_gain_multiplier
+    label: Intel points
+    description: >-
+      Scales the intel a player earns, which is the currency spent on the
+      research tree. It does not change what research costs.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: IntelPointsGainMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: item_durability_drain_multiplier
+    label: Item wear
+    description: >-
+      Scales how fast tools, weapons and vehicles lose durability as they are
+      used. Below 1 makes gear last longer; above 1 wears it out sooner.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: ItemDurabilityDrainMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: player_stamina_drain
+    label: Stamina drain
+    description: >-
+      Scales how fast a player spends stamina when sprinting, climbing or
+      swinging. Above 1 forces rest sooner.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: PlayerStaminaDrain }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: npc_respawn_multiplier
+    label: NPC respawn
+    description: >-
+      Scales how long a killed NPC takes to come back. It applies to the world's
+      population, not to a player's own respawn, which the death rules cover.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: NPCRespawnMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+
+  - key: crafting_time_multiplier
+    label: Crafting time
+    description: >-
+      Scales how long a schematic takes to craft. Below 1 shortens the timer,
+      which is the usual lever for making a small private world less of a wait.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: CraftingTimeMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: crafting_cost
+    label: Crafting cost
+    description: >-
+      Scales the materials a schematic consumes. It changes the cost of the
+      recipe, not the amount a node yields, which the harvesting multipliers do.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: CraftingCost }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: building_cost_multiplier
+    label: Building cost
+    description: >-
+      Scales the materials a building piece consumes, separately from the
+      crafting cost of the items built at a station.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: BuildingCostMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: inventory_volume_multiplier
+    label: Inventory volume
+    description: >-
+      Scales the volume a player's inventory holds, and with it how much one trip
+      can carry. Above 1 is the usual quality-of-life change on a small server.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: InventoryVolumeMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: water_extraction_rate
+    label: Water extraction
+    description: >-
+      Scales what a moisture collector draws from the air, which is the water
+      supply of a base away from a well.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: WaterExtractionRate }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: resource_respawn_speed
+    label: Resource respawn
+    description: >-
+      Scales how quickly a harvested resource node comes back. Above 1 slows it,
+      which is how a crowded world is kept from feeling stripped.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: ResourceRespawnSpeed }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: loot_respawn_speed
+    label: Loot respawn
+    description: >-
+      Scales how quickly a looted container or corpse site is restocked. It is
+      separate from the resource nodes, so an operator can make ore plentiful
+      and loot slow.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: LootRespawnSpeed }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: fuel_burn_time_multiplier
+    label: Fuel burn time
+    description: >-
+      Scales how long a unit of fuel lasts in a generator or a vehicle. Above 1
+      stretches the same fuel over more time.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: FuelBurnTimeMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+
+  - key: player_damage_to_player
+    label: Player damage to players
+    description: >-
+      Scales the damage one player deals to another with any weapon. At 0 players
+      still fight NPCs normally and PvP is effectively off.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: PlayerDamageToPlayer }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: player_damage_to_npc
+    label: Player damage to NPCs
+    description: >-
+      Scales the damage a player deals to the world's NPCs, which is the knob
+      that makes a small server's fights shorter or longer.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: PlayerDamageToNPC }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: player_damage_to_vehicle
+    label: Player damage to vehicles
+    description: >-
+      Scales the damage a player deals to vehicles, including another player's.
+      An ornithopter is much harder to bring down at 0.5.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: PlayerDamageToVehicle }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: pvp_damage_structures
+    label: PvP damage to structures
+    description: >-
+      Scales how much damage players may do to another player's base. At 0 bases
+      are safe from other players, which is the PvE-server shape when the forced
+      PvP switch below is also off.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: PVPDamageStructures }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: npc_health
+    label: NPC health
+    description: >-
+      Scales the health of every NPC in the world. It multiplies with the damage
+      figures, so changing both cancels out and only changes fight length.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: NPCHealth }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: npc_damage_to_player
+    label: NPC damage to players
+    description: >-
+      Scales the damage an NPC deals to a player. Below 1 is a gentler world for
+      a small group; it does not change what the NPC's attacks do to a vehicle.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: NPCDamageToPlayer }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: npc_damage_to_npc
+    label: NPC damage to NPCs
+    description: >-
+      Scales the damage an NPC deals to another NPC, which is what keeps the
+      world's own factions fighting each other at the rate the designers set.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: NPCDamageToNPC }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: player_shield_damage_absorption_multiplier
+    label: Player shield absorption
+    description: >-
+      Scales how much of an incoming hit a player's personal shield absorbs
+      before health takes the rest. Above 1 makes shields worth more.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: PlayerShieldDamageAbsorptionMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: npc_shield_damage_absorption_multiplier
+    label: NPC shield absorption
+    description: >-
+      Scales the share of a hit an NPC's shield absorbs. It is the NPC-side
+      counterpart of the player figure above.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: NPCShieldDamageAbsorptionMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: allow_dynamic_building_damage
+    label: Dynamic building damage
+    description: >-
+      Let structures take damage from the world and from players outside a
+      security zone. Off makes a base a static object that only its owner can
+      remove.
+    type: bool
+    default: true
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: bAllowDynamicBuildingDamage }
+  - key: enable_item_max_durability_loss
+    label: Items can break
+    description: >-
+      Let an item at zero durability break and need repair or replacement. Off
+      keeps a worn item usable, which is the usual change on a server that does
+      not want gear to be a running cost.
+    type: bool
+    default: true
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: bEnableItemMaxDurabilityLoss }
+
+  - key: thirst_multiplier
+    label: Thirst rate
+    description: >-
+      Scales how fast a player's water meter empties. Below 1 is easier; it does
+      not change how much water a collector draws, which is the extraction
+      figure under crafting.
+    type: string
+    default: "1.0"
+    group: Survival
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: ThirstMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: heat_buildup_rate
+    label: Heat buildup
+    description: >-
+      Scales how fast a player overheats in the open desert. It is the lever for
+      a world that should feel harsher without changing what shade and water
+      restore.
+    type: string
+    default: "1.0"
+    group: Survival
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: HeatBuildupRate }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: drop_equipment_on_death
+    label: Equipment dropped on death
+    description: >-
+      What a player leaves behind when they die: everything, only the backpack,
+      nothing, or the game's own default. The value is one of the words the game
+      accepts, and Default defers to the death rules below.
+    type: select
+    default: Default
+    options: [Default, All, Backpack, None]
+    group: Survival
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: DropEquipmentOnDeath }
+  - key: player_death_loot_rule
+    label: Player death loot
+    description: >-
+      Whether another player may take the loot of a dead player. Always and
+      Never override the security zone the death happened in; the game's own
+      setting is DependsOnSecurityZone, which allows it only outside a zone.
+    type: select
+    default: DependsOnSecurityZone
+    options: [DependsOnSecurityZone, NeverAllowOtherPlayers, AlwaysAllowOtherPlayers]
+    group: Survival
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: PlayerDeathLootRule }
+  - key: sandworm_consequences
+    label: Sandworm death consequences
+    description: >-
+      What a player loses when a sandworm kills them: everything, the backpack
+      only, nothing, or the game's own default. It applies to worm deaths only,
+      so it can be harsher than death in a fight.
+    type: select
+    default: All
+    options: [Default, All, Backpack, None]
+    group: Survival
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: SandwormConsequences }
+
+  - key: building_piece_limit_multiplier
+    label: Building piece limit
+    description: >-
+      Scales how many pieces one base may hold. Above 1 raises the cap for
+      everyone at once, which costs the server's memory before it costs
+      anything else.
+    type: string
+    default: "1.0"
+    group: Building and Landsraad
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: BuildingPieceLimitMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: landsraad_contribution_multiplier
+    label: Landsraad contribution
+    description: >-
+      Scales the contribution a player earns toward their house's standing. It
+      changes how fast the house ladder moves, not what the rewards are.
+    type: string
+    default: "1.0"
+    group: Building and Landsraad
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: LandsraadContributionMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: landsraad_specialization_xp_multiplier
+    label: Landsraad specialization XP
+    description: >-
+      Scales the experience a house specialization earns, which is the slower of
+      the two Landsraad progressions and the one a small server usually speeds
+      up.
+    type: string
+    default: "1.0"
+    group: Building and Landsraad
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: LandsraadSpecializationXpMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: base_backup_tool_time_restriction
+    label: Base backup tool cooldown
+    description: >-
+      The cooldown in seconds before a player may use the base backup tool
+      again. The game's own value is 16; a longer figure makes a lost base a
+      longer setback.
+    type: string
+    default: "16.0"
+    group: Building and Landsraad
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: BaseBackupToolTimeRestriction }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: building_infinite_stability
+    label: Infinite building stability
+    description: >-
+      Remove the structural rule that makes an unsupported piece fall. On, a
+      base may hang in the air and the game stops checking support on placement.
+    type: bool
+    default: false
+    group: Building and Landsraad
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: bBuildingInfiniteStability }
+  - key: landsraad_disable_decree_reroll_limit
+    label: Unlimited decree rerolls
+    description: >-
+      Remove the cap on how many times a house may reroll its Landsraad decree
+      choices. Off keeps the game's own limit in force.
+    type: bool
+    default: false
+    group: Building and Landsraad
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: bLandsraadDisableDecreeRerollLimit }
+
+  # UserGame.ini: class defaults, the per-class settings a UE server reads from
+  # its game ini rather than from console variables.
+  - key: max_num_landclaim_segments
+    label: Landclaim segments
+    description: >-
+      How many segments a land claim may be built from. A claim shaped from more
+      segments can fence a larger, more awkward plot, and every segment is work
+      for the server.
+    type: int
+    default: 6
+    group: Persistence
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /Script/DuneSandbox.BuildingSettings, key: m_MaxNumLandclaimSegments }
+    validation: { min: 1, max: 64 }
+  - key: building_blueprint_max_extensions
+    label: Blueprint extensions
+    description: >-
+      How many extensions a saved building blueprint may carry. It bounds what one
+      blueprint can rebuild in a single placement.
+    type: int
+    default: 4
+    group: Persistence
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /Script/DuneSandbox.BuildingSettings, key: m_BuildingBlueprintMaxExtensions }
+    validation: { min: 0, max: 64 }
+  - key: base_backup_max_extensions
+    label: Base backup extensions
+    description: >-
+      How many extensions a base backup may carry. A larger base needs more of
+      them, so this is the figure to raise when a well-developed base refuses to
+      be backed up.
+    type: int
+    default: 8
+    group: Persistence
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /Script/DuneSandbox.BuildingSettings, key: m_BaseBackupMaxExtensions }
+    validation: { min: 0, max: 64 }
+  - key: building_restriction_limits_enabled
+    label: Building placement limits
+    description: >-
+      Apply the game's own restrictions on where a piece may be placed, such as
+      the protected ground around a sietch. Off lets players build where the
+      designers did not intend.
+    type: bool
+    default: true
+    group: Persistence
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /Script/DuneSandbox.BuildingSettings, key: m_bBuildingRestrictionLimitsEnabled }
+  - key: item_deterioration_update_rate_in_seconds
+    label: Deterioration tick
+    description: >-
+      How often in seconds the item deterioration system runs. A shorter tick
+      makes decay more precise and costs the server more work; it does not change
+      the rate at which anything decays.
+    type: string
+    default: "1.0"
+    group: Persistence
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /DeteriorationSystem.ItemDeteriorationConstants, key: UpdateRateInSeconds }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: force_pvp_on_all_partitions
+    label: Force PvP everywhere
+    description: >-
+      Make every partition a PvP area, ignoring the security zones the world was
+      built with. It overrides the security-zone switch below, so leaving both at
+      the game's defaults keeps zones in charge.
+    type: bool
+    default: false
+    group: Persistence
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /Script/DuneSandbox.PvpPveSettings, key: m_bShouldForceEnablePvpOnAllPartitions }
+  - key: security_zones_enabled
+    label: Security zones
+    description: >-
+      Keep the world's protected zones, the areas where players cannot fight,
+      with their own rules. Off makes every zone an ordinary piece of desert,
+      which is the usual change for a private server of friends.
+    type: bool
+    default: true
+    group: Persistence
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /Script/DuneSandbox.SecurityZonesSubsystem, key: m_bAreSecurityZonesEnabled }
+  - key: coriolis_auto_spawn_enabled
+    label: Coriolis storms
+    description: >-
+      Let the coriolis storm system spawn on its own schedule. Off leaves storms
+      to whatever the world's own settings start, which is how a server is kept
+      calm without disabling the sandstorm entirely.
+    type: bool
+    default: true
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /Script/DuneSandbox.SandStormConfig, key: m_bCoriolisAutoSpawnEnabled }
+
+  # UserEngine.ini, section [ConsoleVariables]: the weather, sandworm and
+  # vehicle switches, which are engine console variables rather than class
+  # defaults.
+  - key: sandstorm_enabled
+    label: Sandstorms
+    description: >-
+      Turn the sandstorm system on or off for the world. Off stops storms from
+      forming at all, including the treasure the storm normally uncovers.
+    type: bool
+    default: true
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Sandstorm.Enabled }
+  - key: sandstorm_treasure_enabled
+    label: Sandstorm treasure
+    description: >-
+      Let a sandstorm uncover the lootable wrecks players race for. Off keeps the
+      storm as weather with nothing to find in it.
+    type: bool
+    default: true
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Sandstorm.Treasure.Enabled }
+  - key: sandworm_enabled
+    label: Sandworms
+    description: >-
+      Turn the sandworm system on or off. It is the switch the game's own
+      in-game command sets, so a world with worms off has none until the value is
+      changed back and the map server restarts.
+    type: bool
+    default: true
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: sandworm.dune.Enabled }
+  - key: sandworm_danger_zones_enabled
+    label: Sandworm danger zones
+    description: >-
+      Mark the open desert as worm territory, which is what makes travel on foot
+      across open sand a risk rather than a walk.
+    type: bool
+    default: true
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Sandworm.SandwormDangerZonesEnabled }
+  - key: sandworm_collision_interaction
+    label: Sandworm collision
+    description: >-
+      Let a worm physically collide with what it passes, rather than only taking
+      what stands in its path by the game's own rule. It is a physics cost as
+      much as a gameplay one.
+    type: bool
+    default: false
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Vehicle.SandwormCollisionInteraction }
+  - key: sandworm_invulnerability_seconds_on_exit
+    label: Worm invulnerability after exit
+    description: >-
+      Seconds a player is safe from worms after stepping out of a vehicle, which
+      is the game's grace period for a pilot who bails in open desert.
+    type: string
+    default: "900.0"
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Vehicle.SandwormInvulnerabilitySecondsOnExit }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: sandworm_invulnerability_seconds_on_restart
+    label: Worm invulnerability after restart
+    description: >-
+      Seconds a player is safe from worms after the map server starts, so a
+      restart does not drop somebody into a worm with no warning.
+    type: string
+    default: "7200.0"
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Vehicle.SandwormInvulnerabilitySecondsOnServerRestart }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: vehicle_durability_damage_multiplier
+    label: Vehicle wear
+    description: >-
+      Scales the durability a vehicle loses as it is flown or driven. It applies
+      to the vehicle itself, not to the cargo or the player inside.
+    type: string
+    default: "1.0"
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: dw.VehicleDurabilityDamageMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: mining_output_multiplier
+    label: Mining output
+    description: >-
+      Scales what a hand extractor yields from a node. It is the on-foot
+      counterpart of the vehicle figure below, so the two are raised together for
+      a world that should be generous.
+    type: string
+    default: "1.0"
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Dune.GlobalMiningOutputMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: vehicle_mining_output_multiplier
+    label: Vehicle mining output
+    description: >-
+      Scales what a mining vehicle yields from a node. It therefore decides
+      whether a harvester is worth the spice it costs to run.
+    type: string
+    default: "1.0"
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Dune.GlobalVehicleMiningOutputMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: pvp_resource_multiplier
+    label: PvP resource yield
+    description: >-
+      Scales what a node yields inside a PvP area, which is the risk premium the
+      game pays for gathering where other players can take it. The game's own
+      value is 2.5.
+    type: string
+    default: "2.5"
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: SecurityZones.PvpResourceMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }

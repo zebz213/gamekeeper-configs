@@ -1,0 +1,226 @@
+schema: 1
+id: starrupture
+name: "StarRupture"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1631270/StarRupture/
+description: >-
+  StarRupture's dedicated server (Steam Tool 3809400, 21,349,240,119 bytes
+  beside the game, 1631270). The server is a 64-bit Windows Unreal Engine 5
+  shipping build, so the module runs it natively on Windows and through the
+  panel's Wine lane on Linux. SteamCMD stages the server tree at the instance
+  root; the launch line starts
+  StarRupture/Binaries/Win64/StarRuptureServerEOS-Win64-Shipping.exe with the
+  vendor's `StarRupture` URL token, the allocated game port and the flags that
+  turn off the server's web control surfaces. The session name, the auto-save
+  interval and the save a server starts or loads are keys of DSSettings.txt, a
+  JSON file at the instance root that the module binds. One UDP port carries
+  the game traffic.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 3809400's content depot 3809401 carries an x86_64 Windows PE server
+    build and its borrowed Steamworks depot from app 228980 is windows-only.
+    There is no arm64 build of the server. An arm64 Windows host cannot run an
+    x86_64 binary, and an arm64 Linux host would need Wine plus an x86_64
+    emulation layer such as box64, which was neither attempted nor claimed.
+
+# App 3809400 is "StarRupture Dedicated Server", type Tool, parent 1631270, and
+# free to download, so an anonymous SteamCMD login installs it.
+# api.steamcmd.net/v1/info/3809400 read 2026-11-18: content depot 3809401
+# (public) is 21,349,240,119 bytes, and depot 228989 is the Steamworks
+# redistributable borrowed from app 228980. Both are windows-only.
+steam:
+  app_id: 3809400
+  install_dir: .
+install:
+  # The content is a Windows build, so the depot is forced on both hosts:
+  # SteamCMD would otherwise take the host's platform and install nothing.
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# Wine on Linux only: the same Windows build runs natively on Windows, so the
+# panel adds no wrapper there. Wine itself is the host's package, not something
+# the panel downloads; it probes `wine --version` after an install and before
+# every start, and reports `apt install wine` when the host lacks it.
+#
+# The vendor template runs no winescript for this title: no vcrun, no
+# d3dcompiler, no Xvfb, no winetricks. The only extra stage AMP's Linux lane
+# performs is a `wineboot --init` prefix initialisation, which the panel's Wine
+# lane does itself.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # The vendor's App.BaseDirectory is its own per-app directory
+  # (./star-rupture/3809400/) and its Windows executable path repeats that
+  # folder name; this repo installs the app's content at the instance root, so
+  # the path below drops it. The vendor's Linux launch line, which runs from the
+  # same directory, names the same tree.
+  executable: StarRupture/Binaries/Win64/StarRuptureServerEOS-Win64-Shipping.exe
+  windows_executable: StarRupture/Binaries/Win64/StarRuptureServerEOS-Win64-Shipping.exe
+  working_dir: .
+  env:
+    # Steamworks registers the server as the game, not as the dedicated-server
+    # Tool; the Tool app exists only to carry the depot.
+    SteamAppId: "1631270"
+    # The public address the server advertises through Epic Online Services.
+    # Empty is the game's own automatic selection; a host behind NAT or a VPN
+    # can name the address players reach.
+    EOS_OVERRIDE_HOST_IP: "{{ .public_ip }}"
+  args:
+    # The vendor's launch line. The `StarRupture` URL token is the first
+    # non-switch argument Unreal takes. The server's web control interfaces are
+    # disabled on a panel host, as the vendor's own line does.
+    - "StarRupture"
+    - "-port={{ .game_port }}"
+    - "-stdout"
+    - "-FullStdOutLogOutput"
+    - "-RCWebControlDisable"
+    - "-RCWebInterfaceDisable"
+  stop:
+    # Windows has no SIGTERM: the supervisor delivers a stop to a console
+    # process as CTRL_BREAK to its process group. On Linux the signal reaches
+    # the `wine` process, and the panel then runs `wineserver -k` for the
+    # instance prefix, because Wine's server daemonises outside the process
+    # group and would otherwise leave the game holding its port.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, and the game binds it itself from -port. The vendor declares
+  # the same number for game traffic only.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+
+# Readiness is the engine's own load-map line, the one the vendor template uses
+# as its ready regex: the server prints it once the world is loaded and it can
+# accept players.
+health:
+  type: none
+  log_pattern: 'LogGlobalStatus: UEngine::LoadMap Load map complete /Game/.*/Maps/DedicatedServerStart'
+  # A first start creates the world before it opens it.
+  ready_timeout: 15m
+
+console:
+  # No console transport. The vendor disables the server's web control
+  # interfaces and this panel's console speaks stdin or RCON; a stdin pipe the
+  # server does not read would show an operator a prompt that does nothing. The
+  # log line above is what readiness uses.
+  mode: none
+
+backup:
+  # The world saves and the settings they ran under. DSSettings.txt is at the
+  # instance root beside StarRupture/Saved; logs are what a restore does not
+  # need.
+  include:
+    - StarRupture/Saved
+    - DSSettings.txt
+  exclude:
+    - StarRupture/Saved/Logs
+    - StarRupture/Saved/Crashes
+
+# No mods block: the server ships no mod loader and its settings file has no
+# ordered mod list.
+
+variable_groups:
+  - name: Server
+  - name: Save
+  - name: Network
+
+variables:
+  # Everything below is a key of DSSettings.txt at the instance root, a JSON
+  # object the panel builds when the file does not exist and splices when it
+  # does, so a hand edit and a key this module does not expose survive a save.
+
+  - key: session_name
+    label: Session name
+    description: >-
+      The name of the session the server advertises and stores its save under,
+      written to SessionName. The game caps it at 20 characters.
+    type: string
+    required: true
+    default: "MySaveGame"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 20
+    file:
+      path: DSSettings.txt
+      format: json
+      key: SessionName
+
+  - key: save_interval
+    label: Auto-save interval
+    description: >-
+      Seconds between automatic saves, written to SaveGameInterval. The vendor's
+      own default is 300. Saving into a session at all needs that session to
+      have been saved once from in-game.
+    type: int
+    default: 300
+    group: Save
+    validation:
+      min: 0
+      max: 86400
+    file:
+      path: DSSettings.txt
+      format: json
+      key: SaveGameInterval
+
+  - key: start_new_game
+    label: Start a new game
+    description: >-
+      Create a new world when the server starts, written to StartNewGame. Leave
+      it off for a server that should continue the world it already has.
+    type: bool
+    default: false
+    group: Save
+    file:
+      path: DSSettings.txt
+      format: json
+      key: StartNewGame
+
+  - key: load_saved_game
+    label: Load a saved game
+    description: >-
+      Load an existing save when the server starts, written to LoadSavedGame.
+      The session and the save file it names must already exist on the server.
+    type: bool
+    default: false
+    group: Save
+    file:
+      path: DSSettings.txt
+      format: json
+      key: LoadSavedGame
+
+  - key: save_game_name
+    label: Save file
+    description: >-
+      The save file loaded when LoadSavedGame is on, written to SaveGameName.
+      The vendor's own default is the first automatic save.
+    type: string
+    default: "AutoSave0.sav"
+    group: Save
+    validation:
+      max_length: 100
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: DSSettings.txt
+      format: json
+      key: SaveGameName
+
+  - key: public_ip
+    label: Advertised public IP
+    description: >-
+      The address the server advertises through Epic Online Services, set in
+      the EOS_OVERRIDE_HOST_IP environment variable rather than in the settings
+      file. Empty lets the server select its own address, which is right for a
+      host with a direct public address; a host behind NAT or a VPN names the
+      address players reach.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 45
+      pattern: '^[0-9A-Fa-f:.]*$'

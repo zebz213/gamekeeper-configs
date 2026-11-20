@@ -1,0 +1,1042 @@
+schema: 1
+id: multi-theft-auto-san-andreas
+name: "Multi Theft Auto: San Andreas"
+version: 1.0.0
+homepage: https://multitheftauto.com/
+description: >-
+  Multi Theft Auto: San Andreas dedicated server, the multiplayer mod for Grand
+  Theft Auto: San Andreas. It is not on Steam: the vendor publishes three
+  archives - a server build, the base configuration and the default resource
+  pack - and the install plan unpacks all three, because the server build alone
+  starts with no resources at all and the base configuration is the only copy of
+  the settings file. That file, mods/deathmatch/mtaserver.conf, is XML whose
+  values are element text rather than attributes, and every setting here is one
+  of its children; the panel edits one element's text in place, so the comments,
+  the module list and the resource list survive a save. Readiness is the line the
+  server prints once its resources are up, guarded by the HTTP listener, and the
+  panel's console is the server's own standard input, which answers help, say,
+  start, stop and shutdown. Windows is supported from the same module: the
+  vendor publishes no Windows server archive, but the Windows client installer
+  carries the complete server tree in its server/ folder, and the extract step
+  takes that folder out with the panel's provisioned 7-Zip.
+platforms: [linux-amd64, linux-arm64, windows-amd64]
+arm64:
+  status: experimental
+  notes: >-
+    The vendor publishes a native arm64 build beside the x86-64 one
+    (multitheftauto_linux_arm64.tar.gz, measured 9,065,970 bytes on 2026-11-19):
+    the same tree with arm64/ in place of x64/ and a binary named mta-server-arm64
+    rather than mta-server64, which the module's executables map selects. No arm64
+    host is in the estate, so the lane is claimed as experimental: the archives and
+    the plan were read, not run.
+
+# Measured on 2026-11-19 from the three published archives (Linux x86-64):
+# server 12,777,771 + baseconfig 11,372 + resources 6,182,057 bytes downloaded,
+# 59,576,270 bytes on disk after extraction, of which the resource pack is
+# 20,174,489. The URLs name no version and publish no digest: the file at each
+# URL is the current stable build, so the plan cannot pin one and an update
+# re-fetches whatever the vendor serves. The build measured here reports
+# "MTA:SA Server v1.6-release-24159" from mta-server64 -v.
+#
+# Windows is a different shape. The vendor publishes no server archive for it:
+# the Windows server ships only inside the client installer, mtasa-1.6.exe
+# (measured 2026-11-19: 135,749,944 bytes, sha256 05da91b7..., NSIS 3 Unicode,
+# stub 128,512 bytes). 7-Zip lists 850 members; 222 of them are under
+# server/, 27,747,370 bytes uncompressed, and that subtree is the whole Windows
+# server — MTA Server.exe, its DLLs, mods/deathmatch with mtaserver.conf,
+# acl.xml, vehiclecolors.conf and the stock resources. The extract step takes
+# server/ out of the installer with the host's provisioned 7-Zip, so the module
+# needs no second download for the Windows lane.
+install:
+  # Windows: one file, one subtree. remove_archive drops the 130 MiB client
+  # installer after the server tree lands; a failed extraction keeps it.
+  - type: download
+    url: "https://mirror-cdn.multitheftauto.com/mtasa/main/mtasa-1.6.exe"
+    path: mtasa-1.6.exe
+    platforms: [windows-amd64]
+  - type: extract
+    archive: mtasa-1.6.exe
+    path: "."
+    format: nsis
+    paths: [server]
+    strip_components: 1
+    remove_archive: true
+    platforms: [windows-amd64]
+  - type: download
+    url: "https://linux.multitheftauto.com/dl/multitheftauto_linux_x64.tar.gz"
+    path: multitheftauto.tar.gz
+    platforms: [linux-amd64]
+  - type: extract
+    archive: multitheftauto.tar.gz
+    path: "."
+    strip_components: 1
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://linux.multitheftauto.com/dl/multitheftauto_linux_arm64.tar.gz"
+    path: multitheftauto-arm64.tar.gz
+    platforms: [linux-arm64]
+  - type: extract
+    archive: multitheftauto-arm64.tar.gz
+    path: "."
+    strip_components: 1
+    platforms: [linux-arm64]
+  # The base configuration is three files - mtaserver.conf, acl.xml and
+  # vehiclecolors.conf - and the settings bindings address elements of the first,
+  # so it has to be on disk before the first start writes anything. The Windows
+  # tree already carries them, so these two steps are the Linux lane's only.
+  - type: download
+    url: "https://linux.multitheftauto.com/dl/baseconfig.tar.gz"
+    path: baseconfig.tar.gz
+    platforms: [linux-amd64, linux-arm64]
+  - type: extract
+    archive: baseconfig.tar.gz
+    path: mods/deathmatch
+    strip_components: 1
+    platforms: [linux-amd64, linux-arm64]
+  # The server build carries an empty mods/deathmatch and no resources; without
+  # the stock pack the server starts with nothing to run and no gamemode.
+  - type: mkdir
+    path: mods/deathmatch/resources
+    platforms: [linux-amd64, linux-arm64]
+  - type: download
+    url: "https://mirror-cdn.multitheftauto.com/mtasa/resources/mtasa-resources-latest.zip"
+    path: mtasa-resources.zip
+    platforms: [linux-amd64, linux-arm64]
+  - type: extract
+    archive: mtasa-resources.zip
+    path: mods/deathmatch/resources
+    platforms: [linux-amd64, linux-arm64]
+update:
+  # The server tree and the stock resources come back from the same two URLs.
+  # The base configuration is deliberately not re-fetched: it is the file the
+  # operator's settings and resource list live in, and the vendor's own install
+  # notes extract it with --skip-old-files for that reason.
+  #
+  # Windows updates from the client installer, which also carries the
+  # configuration files; the paths filter takes only the program — the server
+  # executable and the DLLs beside it — so an update cannot reset the settings.
+  # The stock resources still come from the resource pack, as on Linux.
+  - type: download
+    url: "https://mirror-cdn.multitheftauto.com/mtasa/main/mtasa-1.6.exe"
+    path: mtasa-1.6.exe
+    platforms: [windows-amd64]
+  - type: extract
+    archive: mtasa-1.6.exe
+    path: "."
+    format: nsis
+    paths:
+      - "server/MTA Server.exe"
+      - "server/*.dll"
+      - "server/mods/deathmatch/*.dll"
+    strip_components: 1
+    remove_archive: true
+    platforms: [windows-amd64]
+  - type: download
+    url: "https://linux.multitheftauto.com/dl/multitheftauto_linux_x64.tar.gz"
+    path: multitheftauto.tar.gz
+    platforms: [linux-amd64]
+  - type: extract
+    archive: multitheftauto.tar.gz
+    path: "."
+    strip_components: 1
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://linux.multitheftauto.com/dl/multitheftauto_linux_arm64.tar.gz"
+    path: multitheftauto-arm64.tar.gz
+    platforms: [linux-arm64]
+  - type: extract
+    archive: multitheftauto-arm64.tar.gz
+    path: "."
+    strip_components: 1
+    platforms: [linux-arm64]
+  - type: download
+    url: "https://mirror-cdn.multitheftauto.com/mtasa/resources/mtasa-resources-latest.zip"
+    path: mtasa-resources.zip
+  - type: extract
+    archive: mtasa-resources.zip
+    path: mods/deathmatch/resources
+
+runtime:
+  # The published tree's own names: the x86-64 archive carries mta-server64,
+  # the arm64 archive mta-server-arm64, both at the top of the tree after the
+  # leading directory is stripped, and the client installer's server/ folder
+  # carries a spaced Windows name. The Windows server starts in the same
+  # directory and finds mods/deathmatch beside its own binary.
+  executable: mta-server64
+  executables:
+    linux-arm64: mta-server-arm64
+    windows-amd64: "MTA Server.exe"
+  # Measured: the server resolves mods/deathmatch against its own binary's
+  # directory, not the process's working directory - started from /tmp it still
+  # loaded the tree beside the binary and wrote its log there. The install root is
+  # therefore the only shape that works, and it is also what the bindings name.
+  working_dir: .
+  args:
+    # Disable the curses console, so the server prints one line per event instead
+    # of painting a screen a pipe cannot read.
+    - "-n"
+    # Flush every line instead of buffering: the panel's console and the
+    # readiness gate both read the stream as it is written.
+    - "-u"
+  stop:
+    # Measured: SIGTERM prints "Server stopped!", stops every resource and closes
+    # its SQLite database before exiting in about a second. The identical
+    # shutdown runs when "shutdown" is typed on standard input.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # Measured with ss on a running server: UDP on the allocated server port, UDP
+  # on that number plus 123 for the server browser, and TCP on the HTTP port. The
+  # HTTP port can be set to the same number as the game port, which is what the
+  # community template does; this module keeps them apart so the TCP and UDP
+  # listeners are two allocations.
+  - { key: game, label: Game traffic, protocol: udp, default: 22003 }
+  - { key: web, label: HTTP server, protocol: tcp, default: 22005 }
+  # The server browser socket is derived by the server: it always binds
+  # <serverport> + 123 and the configuration has no key for it. It is declared so
+  # the operator sees the third socket to open.
+  - { key: ase, label: Server browser (game port + 123), protocol: udp, default: 22126 }
+
+variable_groups:
+  - name: Server
+  - name: Ports
+    risky: true
+  - name: Network
+  - name: Voice
+  - name: Security
+  - name: Logging
+  - name: Backup
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server. Every key from here down is one child element of <config> in
+  # mods/deathmatch/mtaserver.conf, so each binding carries target: element: the
+  # value is the element's text, not an attribute.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the game's browser and on the server lists, and
+      what the console banner prints at startup. Written as <servername>; the
+      file's own default is "Default MTA Server".
+    type: string
+    required: true
+    default: "MTA:SA Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: servername
+      target: element
+
+  - key: owner_email
+    label: Owner contact email
+    description: >-
+      Comma separated addresses MTA's administrators use to reach whoever runs
+      the server. Not published anywhere. The game's own documentation warns that
+      a missing or wrong value can affect visibility in the master server list,
+      and the server logs a warning at every start while it is empty.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: owner_email_address
+      target: element
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must enter before connecting; empty leaves the server
+      open. Written as <password>, which the server keeps in clear text on the
+      host and can change at runtime with setServerPassword.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: password
+      target: element
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits at once, written as <maxplayers> and printed in
+      the startup banner. The game's documented default is 32 and its
+      documentation names no ceiling; a server started with 200 accepted the
+      number, so the 128 here is this field's own bound rather than a game limit.
+    type: int
+    default: 32
+    group: Server
+    validation: { min: 1, max: 128 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: maxplayers
+      target: element
+
+  - key: advertise_ase
+    label: List in the server browser
+    description: >-
+      Reports the server to MTA's master server so it appears in the in-game
+      browser; it needs the ASE socket below open as well. Written as <ase> with
+      the 1 or 0 the file expects rather than a boolean.
+    type: select
+    default: "1"
+    group: Server
+    options: ["1", "0"]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: ase
+      target: element
+
+  - key: disable_lan_broadcast
+    label: Disable LAN broadcast
+    description: >-
+      Stops the server announcing itself on the local network. Written as
+      <donotbroadcastlan>; 1 disables the broadcast, 0 leaves it on.
+    type: select
+    default: "0"
+    group: Server
+    options: ["0", "1"]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: donotbroadcastlan
+      target: element
+
+  # ---------------------------------------------------------------------------
+  # Ports. Two of the three sockets are configuration keys; the third is derived.
+  # ---------------------------------------------------------------------------
+  - key: server_port
+    label: Game port
+    description: >-
+      UDP port players connect to, written as <serverport>. The server browser
+      socket is always this number plus 123 and cannot be set separately.
+    type: int
+    group: Ports
+    port: game
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: serverport
+      target: element
+
+  - key: http_port
+    label: HTTP port
+    description: >-
+      TCP port of the built-in web server, written as <httpport>. It serves the
+      resource files clients download and the admin interface; the server also
+      accepts the same number as the game port.
+    type: int
+    group: Ports
+    port: web
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: httpport
+      target: element
+
+  - key: http_max_connections
+    label: Downloads per client
+    description: >-
+      HTTP connections one client may open at a time, 1 to 8. Written as
+      <httpmaxconnectionsperclient>; a lower number helps when clients time out
+      downloading large resources.
+    type: int
+    default: 5
+    group: Ports
+    validation: { min: 1, max: 8 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: httpmaxconnectionsperclient
+      target: element
+
+  - key: http_dos_threshold
+    label: HTTP connections per address
+    description: >-
+      Requests one address may make in a short period before the server limits
+      it, 1 to 100. Written as <httpdosthreshold>.
+    type: int
+    default: 20
+    group: Ports
+    validation: { min: 1, max: 100 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: httpdosthreshold
+      target: element
+
+  # ---------------------------------------------------------------------------
+  # Network. The sync intervals are milliseconds between the packets the server
+  # sends for each kind of element; the game's documentation calls them the
+  # traffic-versus-smoothness knobs.
+  # ---------------------------------------------------------------------------
+  - key: bandwidth_reduction
+    label: Bandwidth reduction
+    description: >-
+      How hard the server compresses and thins the traffic it sends. Written as
+      <bandwidth_reduction>; "maximum" saves the most bandwidth and is the most
+      likely to make movement look rough. The game's issue tracker notes de-sync
+      with players standing on mapped objects at any setting.
+    type: select
+    default: medium
+    group: Network
+    options: [none, medium, maximum]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: bandwidth_reduction
+      target: element
+
+  - key: player_sync_interval
+    label: Player sync interval
+    description: >-
+      Milliseconds between player sync packets, 50 to 4000. Written as
+      <player_sync_interval>; the smaller the number the smoother other players
+      move and the more bandwidth each one costs.
+    type: int
+    default: 100
+    group: Network
+    unit: milliseconds
+    validation: { min: 50, max: 4000 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: player_sync_interval
+      target: element
+
+  - key: lightweight_sync_interval
+    label: Distant player sync interval
+    description: >-
+      Milliseconds between the cheaper sync packets used for players far away,
+      200 to 4000. Written as <lightweight_sync_interval>.
+    type: int
+    default: 1500
+    group: Network
+    unit: milliseconds
+    validation: { min: 200, max: 4000 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: lightweight_sync_interval
+      target: element
+
+  - key: camera_sync_interval
+    label: Camera sync interval
+    description: >-
+      Milliseconds between camera sync packets, 50 to 4000. Written as
+      <camera_sync_interval>.
+    type: int
+    default: 500
+    group: Network
+    unit: milliseconds
+    validation: { min: 50, max: 4000 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: camera_sync_interval
+      target: element
+
+  - key: ped_sync_interval
+    label: Ped sync interval
+    description: >-
+      Milliseconds between sync packets for pedestrians near the player, 50 to
+      4000. Written as <ped_sync_interval>.
+    type: int
+    default: 400
+    group: Network
+    unit: milliseconds
+    validation: { min: 50, max: 4000 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: ped_sync_interval
+      target: element
+
+  - key: unoccupied_vehicle_sync_interval
+    label: Empty vehicle sync interval
+    description: >-
+      Milliseconds between sync packets for vehicles nobody is driving, 50 to
+      4000. Written as <unoccupied_vehicle_sync_interval>.
+    type: int
+    default: 400
+    group: Network
+    unit: milliseconds
+    validation: { min: 50, max: 4000 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: unoccupied_vehicle_sync_interval
+      target: element
+
+  - key: keysync_mouse_sync_interval
+    label: Mouse input sync interval
+    description: >-
+      Minimum milliseconds between the input packets mouse movement produces,
+      50 to 4000. Written as <keysync_mouse_sync_interval>.
+    type: int
+    default: 100
+    group: Network
+    unit: milliseconds
+    validation: { min: 50, max: 4000 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: keysync_mouse_sync_interval
+      target: element
+
+  - key: keysync_analog_sync_interval
+    label: Joystick input sync interval
+    description: >-
+      Minimum milliseconds between the input packets joystick movement produces,
+      50 to 4000. Written as <keysync_analog_sync_interval>.
+    type: int
+    default: 100
+    group: Network
+    unit: milliseconds
+    validation: { min: 50, max: 4000 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: keysync_analog_sync_interval
+      target: element
+
+  - key: bullet_sync
+    label: Bullet sync
+    description: >-
+      Makes shots land the way the shooter saw them, at the cost of more
+      bandwidth. Written as <bullet_sync>; the game's documentation notes that
+      certain glitches force it on regardless of this value.
+    type: select
+    default: "1"
+    group: Network
+    options: ["1", "0"]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: bullet_sync
+      target: element
+
+  - key: vehext_percent
+    label: Vehicle extrapolation
+    description: >-
+      Percentage, 0 to 100, of prediction clients apply to remote vehicles to
+      hide latency. Written as <vehext_percent>; the game's documentation calls it
+      experimental because a wrong prediction looks worse than none.
+    type: int
+    default: 0
+    group: Network
+    validation: { min: 0, max: 100 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: vehext_percent
+      target: element
+
+  - key: vehext_ping_limit
+    label: Vehicle extrapolation limit
+    description: >-
+      Milliseconds of latency the vehicle prediction may compensate for, 50 to
+      500. Written as <vehext_ping_limit>; it only matters while extrapolation is
+      above zero.
+    type: int
+    default: 150
+    group: Network
+    unit: milliseconds
+    validation: { min: 50, max: 500 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: vehext_ping_limit
+      target: element
+
+  - key: latency_reduction
+    label: Latency reduction
+    description: >-
+      Shows other players' actions about two frames earlier. Written as
+      <latency_reduction>; the game's documentation calls it experimental because
+      it interferes with shot lag compensation, and links the bugs it has caused.
+    type: select
+    default: "0"
+    group: Network
+    options: ["0", "1"]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: latency_reduction
+      target: element
+
+  - key: fpslimit
+    label: Client frame limit
+    description: >-
+      Frame rate the server allows its clients, 25 to 32767, or 0 for uncapped.
+      Written as <fpslimit>; the base configuration ships 36 while the game's
+      documentation gives 74 as the current default.
+    type: int
+    default: 36
+    group: Network
+    validation: { min: 0, max: 32767 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: fpslimit
+      target: element
+
+  # ---------------------------------------------------------------------------
+  # Voice
+  # ---------------------------------------------------------------------------
+  - key: voice_enabled
+    label: Voice chat
+    description: >-
+      Turns the server's voice chat on. Written as <voice>; the banner prints
+      "Voice Chat: Enabled" when it is on.
+    type: select
+    default: "0"
+    group: Voice
+    options: ["0", "1"]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: voice
+      target: element
+
+  - key: voice_samplerate
+    label: Voice sample rate
+    description: >-
+      Audio bandwidth voice chat uses: 0 narrowband (8 kHz), 1 wideband (16 kHz),
+      2 ultrawideband (32 kHz). Written as <voice_samplerate> and ignored while
+      voice chat is off.
+    type: select
+    default: "1"
+    group: Voice
+    options: ["0", "1", "2"]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: voice_samplerate
+      target: element
+
+  - key: voice_quality
+    label: Voice quality
+    description: >-
+      0 to 10, the codec quality voice chat uses. Written as <voice_quality> and
+      ignored while voice chat is off.
+    type: int
+    default: 4
+    group: Voice
+    validation: { min: 0, max: 10 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: voice_quality
+      target: element
+
+  # ---------------------------------------------------------------------------
+  # Security. The anti-cheat keys are the ones the game's Anti-cheat guide
+  # documents; the serial keys are the account protections its authserial page
+  # describes.
+  # ---------------------------------------------------------------------------
+  - key: allow_gta3_img_mods
+    label: Allow custom player skins
+    description: >-
+      Lets clients use locally modified gta3.img player skins, which the server
+      blocks by default. Written as <allow_gta3_img_mods> with "none" or "peds";
+      the game's documentation advises against it on competitive servers.
+    type: select
+    default: none
+    group: Security
+    options: [none, peds]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: allow_gta3_img_mods
+      target: element
+
+  - key: disable_anticheat
+    label: Disabled anti-cheat numbers
+    description: >-
+      Comma separated detection numbers to switch off, for example 2,3. Written
+      as <disableac>; the Anti-cheat guide numbers each detection and says what
+      it catches.
+    type: string
+    default: ""
+    group: Security
+    validation:
+      max_length: 200
+      pattern: '^[0-9, ]*$'
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: disableac
+      target: element
+
+  - key: enable_special_detections
+    label: Enabled special detections
+    description: >-
+      Comma separated special detection (SD) numbers to switch on, for example
+      15,31. Written as <enablesd>; the Anti-cheat guide lists the codes.
+    type: string
+    default: ""
+    group: Security
+    validation:
+      max_length: 200
+      pattern: '^[0-9, ]*$'
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: enablesd
+      target: element
+
+  - key: min_client_version
+    label: Minimum client version
+    description: >-
+      Blocks clients older than this version, in the form 1.6.0-9.22676; empty
+      disables the check. Written as <minclientversion>. The server fills the
+      value in itself when the auto-update setting below is on.
+    type: string
+    default: ""
+    group: Security
+    validation:
+      max_length: 40
+      pattern: '^([0-9]+(\.[0-9]+)*(-[0-9.]+)?)?$'
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: minclientversion
+      target: element
+
+  - key: min_client_version_update
+    label: Minimum version auto-update
+    description: >-
+      Whether the server raises the minimum client version by itself: 0 off, 1
+      delayed by a few days, 2 instantly. Written as
+      <minclientversion_auto_update>; instant is only advised for competitive
+      servers.
+    type: select
+    default: "1"
+    group: Security
+    options: ["0", "1", "2"]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: minclientversion_auto_update
+      target: element
+
+  - key: recommended_client_version
+    label: Recommended client version
+    description: >-
+      Version below which a client is offered an update rather than refused,
+      in the same form as the minimum; empty disables it. Written as
+      <recommendedclientversion>.
+    type: string
+    default: ""
+    group: Security
+    validation:
+      max_length: 40
+      pattern: '^([0-9]+(\.[0-9]+)*(-[0-9.]+)?)?$'
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: recommendedclientversion
+      target: element
+
+  - key: auth_serial_groups
+    label: Serial-protected groups
+    description: >-
+      ACL groups whose accounts may only log in from a serial authorised with
+      the authserial command, as a comma separated list. Written as
+      <auth_serial_groups>; the base configuration protects Admin, and the game's
+      documentation warns that an empty value can affect master-list visibility.
+    type: string
+    default: "Admin"
+    group: Security
+    validation:
+      max_length: 200
+      pattern: '^[A-Za-z0-9_, ]*$'
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: auth_serial_groups
+      target: element
+
+  - key: auth_serial_http
+    label: Serial check on the web interface
+    description: >-
+      Applies the same serial check to logins on the HTTP interface, allowing
+      them only from an address the account recently used in game. Written as
+      <auth_serial_http>.
+    type: select
+    default: "1"
+    group: Security
+    options: ["1", "0"]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: auth_serial_http
+      target: element
+
+  - key: auth_serial_http_exceptions
+    label: Serial check exceptions
+    description: >-
+      Comma separated addresses that always pass the HTTP serial check. Written
+      as <auth_serial_http_ip_exceptions>; the file ships 127.0.0.1 so a local
+      administrator is never locked out.
+    type: string
+    default: "127.0.0.1"
+    group: Security
+    validation:
+      max_length: 200
+      pattern: '^[0-9A-Fa-f:., ]*$'
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: auth_serial_http_ip_exceptions
+      target: element
+
+  - key: database_credentials_protection
+    label: Protect database credentials
+    description: >-
+      Blocks fileOpen() on script files and makes meta.xml read-only for
+      resources that connect to MySQL with dbConnect. Written as
+      <database_credentials_protection>.
+    type: select
+    default: "1"
+    group: Security
+    options: ["1", "0"]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: database_credentials_protection
+      target: element
+
+  - key: crash_dump_upload
+    label: Upload crash dumps
+    description: >-
+      Sends server crash dumps to MTA's developers. Written as
+      <crash_dump_upload>; turning it off keeps the dumps on the host.
+    type: select
+    default: "1"
+    group: Security
+    options: ["1", "0"]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: crash_dump_upload
+      target: element
+
+  # ---------------------------------------------------------------------------
+  # Logging
+  # ---------------------------------------------------------------------------
+  - key: script_debug_level
+    label: Script debug log level
+    description: >-
+      0 off, 1 errors, 2 warnings, 3 information, for logs/scripts.log. Written
+      as <scriptdebugloglevel>; the debugscript console command sets the same
+      level at runtime.
+    type: select
+    default: "0"
+    group: Logging
+    options: ["0", "1", "2", "3"]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: scriptdebugloglevel
+      target: element
+
+  - key: html_debug_level
+    label: HTML debug level
+    description: >-
+      0 to 3, how much detail the server writes about the HTML a resource
+      produces. Written as <htmldebuglevel>.
+    type: select
+    default: "0"
+    group: Logging
+    options: ["0", "1", "2", "3"]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: htmldebuglevel
+      target: element
+
+  - key: filter_duplicate_log_lines
+    label: Filter duplicate log lines
+    description: >-
+      Collapses repeated identical lines in the server log. Written as
+      <filter_duplicate_log_lines>; 1 filters, 0 keeps every line.
+    type: select
+    default: "1"
+    group: Logging
+    options: ["1", "0"]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: filter_duplicate_log_lines
+      target: element
+
+  # ---------------------------------------------------------------------------
+  # Backup. These are the server's own basic backups, taken during startup into
+  # <backup_path>; the panel's backup is separate and covers the whole
+  # mods/deathmatch tree.
+  # ---------------------------------------------------------------------------
+  - key: backup_interval
+    label: Basic backup interval
+    description: >-
+      Days between the server's own basic backups, 0 to 30; 0 disables them. They
+      are only taken while the server starts, so the real interval can be longer.
+      Written as <backup_interval>.
+    type: int
+    default: 3
+    group: Backup
+    validation: { min: 0, max: 30 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: backup_interval
+      target: element
+
+  - key: backup_copies
+    label: Basic backups kept
+    description: >-
+      How many of the server's own backups stay on disk, 0 to 100; 0 disables
+      them. Written as <backup_copies>.
+    type: int
+    default: 5
+    group: Backup
+    validation: { min: 0, max: 100 }
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: backup_copies
+      target: element
+
+  - key: compact_databases
+    label: Compact internal databases
+    description: >-
+      When the server defragments its SQLite databases: 0 never, 1 at startup
+      after a basic backup, 2 at every startup. Written as
+      <compact_internal_databases>.
+    type: select
+    default: "1"
+    group: Backup
+    options: ["0", "1", "2"]
+    file:
+      path: mods/deathmatch/mtaserver.conf
+      format: xml
+      section: config
+      key: compact_internal_databases
+      target: element
+
+health:
+  # Readiness is two signals. The line is the server's own, printed after every
+  # startup resource has been started - measured on v1.6-release-24159 - and the
+  # TCP probe is the HTTP listener a client downloads resource files from. The
+  # pattern anchors the end: the server also prints "[INFO] A new server update
+  # is available" lines that must not pass for readiness.
+  type: tcp
+  port_key: web
+  log_pattern: 'Server started and is ready to accept connections!$'
+  interval: 5s
+  timeout: 3s
+  ready_timeout: 3m
+
+console:
+  # Measured: the server reads commands from standard input and answers on
+  # standard output. help printed the command list, say broadcast a line, and
+  # shutdown stopped the server in about a second - the same stop the panel's
+  # signal produces.
+  mode: stdin
+
+mods:
+  # A resource is a directory or zip under mods/deathmatch/resources with a
+  # meta.xml, and several of them are the game's mods. No store provider in this
+  # schema speaks the game's community site, so no source is declared and a
+  # resource is put on disk with the Files tab.
+  #
+  # The startup list is the <resource src="..."/> children of mtaserver.conf, in
+  # document order. `attributes` is what an entry written as new carries: measured
+  # on v1.6-release-24159, a resource without startup="1" is loaded and never
+  # started - the server prints "Resources: n loaded, 0 failed" and no
+  # "Gamemode '...' started." line - and the game's own wiki states it ("If not
+  # specified, defaults to not starting the resource"). protected="0" keeps a
+  # mod's resource stoppable at runtime. An entry the file already holds moves as
+  # the game wrote it, so the stock list keeps its own per-entry attributes. The
+  # panel reorders and removes entries and only writes an id the file already
+  # holds or an installed item provides.
+  loader: none
+  activation:
+    mode: list
+    file: mods/deathmatch/mtaserver.conf
+    format: xml
+    elements:
+      parent: config
+      element: resource
+      attribute: src
+      template: "<id>"
+      attributes:
+        startup: "1"
+        protected: "0"
+
+backup:
+  # The server build and the stock resources come back from the install plan.
+  # What an operator cannot get back is the settings tree the server writes beside
+  # them: the config and ACL, the accounts and registry databases, the logs, the
+  # basic backups and every resource added by hand.
+  include:
+    - mods/deathmatch

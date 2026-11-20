@@ -1,0 +1,443 @@
+schema: 1
+id: sonic-robo-blast-2-kart
+name: Sonic Robo Blast 2 Kart
+version: 1.0.0
+homepage: https://github.com/STJr/Kart-Public
+description: >-
+  Sonic Robo Blast 2 Kart is a free kart racer built on a fork of the SRB2
+  engine, and its dedicated server is the game program itself started with
+  -dedicated: the renderer, sound and input are never initialised. The
+  dedicated server is a Windows program. On Windows the panel runs it natively;
+  on Linux the same program runs under Wine, the wrapper the panel supplies.
+  Kart Krew publishes the game as a self-extracting RAR5 installer — the shape
+  7-Zip opens — and the panel's extract step reads it directly, so the module
+  installs from the vendor's own asset and removes the installer afterwards.
+  Operator settings live in kartserv.cfg, the console script the engine
+  executes at start-up; the module writes it at the instance root and loads it
+  with +exec, because this engine has no -config switch and its own default
+  path is a per-platform home directory. The values the engine refuses to save
+  (advertise, downloading, intermission timer, map progression, pause
+  permission) live in the same script, so the page still sets them.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The v1.6 release carries a Windows x86 installer and no arm64 build of any
+    kind. An arm64 Windows host cannot run x86 code, and an arm64 Linux host
+    would need Wine plus an x86 emulation layer under it, which no runtime in
+    this tree provisions.
+
+# Where the facts come from.
+#
+# Facts cross-checked against the community AMP template set (MIT) at
+# 93c2d1da8aeb7e482b41f6d66f67ecaadbf38cd0, 2026-11-17: the release asset, the
+# executable, the working directory, the configuration file and its keys, the
+# launch switches and the port. Everything else — the install plan, the
+# archive measurement, the descriptions and the settings surface — is measured
+# from the release and from the game's own source (STJr/Kart-Public, v1.6,
+# 2026-11-19).
+#
+# The vendor's installer is a RAR5 self-extracting executable. Measured on the
+# v1.6 asset: 205,141,819 bytes, sha256
+# 1b3d86aa599de11e58d6a8595e115e896a89ef18db90a783bbc0f7f2503fc53f, a PE stub
+# followed by a RAR5 container at offset 482,816 holding 462 entries and
+# 543,638,467 bytes unpacked, with srb2kart.exe at the archive root and no
+# wrapper directory. That is the whole install: no strip, no second archive,
+# and the installer is removed after a successful extraction.
+install:
+  - type: download
+    url: "https://github.com/STJr/Kart-Public/releases/download/v1.6/srb2kart-v16-Installer.exe"
+    path: .dist/srb2kart-installer.exe
+    sha256: "1b3d86aa599de11e58d6a8595e115e896a89ef18db90a783bbc0f7f2503fc53f"
+  - type: extract
+    archive: .dist/srb2kart-installer.exe
+    path: .
+    remove_archive: true
+update:
+  # An update runs the same two steps against the same pinned release. Every
+  # file the release carries is replaced; a file a newer release no longer
+  # ships stays, because no step in the vocabulary removes one.
+  - type: download
+    url: "https://github.com/STJr/Kart-Public/releases/download/v1.6/srb2kart-v16-Installer.exe"
+    path: .dist/srb2kart-installer.exe
+    sha256: "1b3d86aa599de11e58d6a8595e115e896a89ef18db90a783bbc0f7f2503fc53f"
+  - type: extract
+    archive: .dist/srb2kart-installer.exe
+    path: .
+    remove_archive: true
+
+# Wine on Linux only. The Windows build runs natively on Windows, so the panel
+# prepends the wrapper on Linux and nothing on Windows. Wine is the host's own
+# package: the panel probes `wine --version` after an install and before every
+# start and refuses a host that lacks it. The dedicated build opens no window,
+# so the Wine lane declares no display.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # One program on both platforms: the dedicated server is the game itself, not
+  # a second binary.
+  executable: srb2kart.exe
+  windows_executable: srb2kart.exe
+  # The installer places the game's data beside the executable, and the engine
+  # resolves its data files against the executable's own directory. The working
+  # directory decides where the relative paths below land, which is the
+  # instance root the settings binding and the backup use.
+  working_dir: .
+  args:
+    # -dedicated is the whole headless mode: it skips graphics, sound and
+    # input initialisation and starts the server without a window. The engine
+    # does not fork on Linux in this build, so no -nofork is needed (the flag
+    # is not read at all).
+    - -dedicated
+    # The listen port. -port (also accepted as -serverport) replaces the
+    # engine's default 5029; the socket is UDP and the bind is wildcard.
+    - -port
+    - "{{ .game_port }}"
+    # The master server room the listing is filed under. Kart Krew's master
+    # server reads it, and the engine's own message says a dedicated internet
+    # server must pass it. 33 is the standard room; 28 is the casual one.
+    - -room
+    - "{{ .room }}"
+    # The game mode the server starts in. -gametype takes the engine's own
+    # name (Race or Battle) or its number; a start without one uses the map's
+    # own mode.
+    - -gametype
+    - "{{ .gametype }}"
+    # Remote administration: the engine's `login` command checks this password.
+    # It is not a join password, because the game has none. Empty writes two
+    # empty arguments, which the engine's parameter scan does not match, so no
+    # password is set.
+    - '{{ if .admin_password }}-password{{ end }}'
+    - "{{ .admin_password }}"
+    # -home pins the engine's per-account tree (saved config, ban list, addons,
+    # demos, logs) inside the instance instead of the service account's
+    # profile. The engine appends its own directory name, so the tree is
+    # `.srb2kart` on Linux and `srb2kart` on Windows; the page names both and
+    # the backup covers both.
+    - -home
+    - .
+    # The settings file, executed through the engine's console. This build has
+    # no -config switch, and its own dedicated script path is <home>/kartserv.cfg
+    # in the per-account directory above — outside the instance and shared by
+    # every instance the account runs. +exec runs a file relative to the
+    # working directory, which puts the binding and the file the engine
+    # executes in the same place on both platforms.
+    - "+exec"
+    - kartserv.cfg
+  stop:
+    # The engine registers SIGINT, SIGBREAK and SIGTERM against one quit
+    # handler on its SDL platform layer, which runs the normal shutdown and
+    # saves the configuration.
+    signal: SIGTERM
+    timeout: 30s
+  # No start was measured: no host in this estate has a 32-bit capable Wine,
+  # and the game's files are not installed anywhere. The budget covers the
+  # engine loading its own data before it opens the network.
+  ready_delay: 30s
+
+ports:
+  # One UDP socket. The engine binds the listen port for gameplay, the server
+  # browser and the master server; registration is outbound HTTPS.
+  - { key: game, label: Game, default: 5029, protocol: udp }
+
+console:
+  # The dedicated build prints to stdout and allocates a console on Windows,
+  # but it reads no commands from standard input: its command buffer comes from
+  # the launch line's +commands, kartserv.cfg and the in-game menus. Declaring
+  # stdin would offer an operator a prompt nothing answers.
+  mode: none
+
+health:
+  # No probe: the server speaks the engine's own netcode over UDP, answers no
+  # A2S and has no status endpoint. No readiness line is claimed either — the
+  # boot lines are known from the source but none was measured on a running
+  # server here, and a pattern that never matches fails a start. A process that
+  # survives ready_delay counts as running.
+  type: none
+
+backup:
+  # What an operator cannot re-create: the settings script the panel edits
+  # (the engine never rewrites it, but a lost file loses every setting), the
+  # engine's home tree with the ban list, saved config and addons, and the
+  # logs. The home directory is spelled both ways because the engine's name for
+  # it differs per platform; the archiver skips an include path that does not
+  # exist.
+  include:
+    - kartserv.cfg
+    - .srb2kart
+    - srb2kart
+  exclude:
+    - .srb2kart/logs
+    - srb2kart/logs
+
+# Addons are .kart / .pk3 files the game loads with -file or the in-game
+# Addons menu. Nothing records which of them are enabled: the engine loads the
+# ones named on the command line or in a session, so there is no ordered
+# activation list for the panel to read or write. The module declares the manual
+# store and no activation block, which is the shape that says "installed items,
+# no order" rather than inventing a file the game does not read.
+mods:
+  loader: none
+  sources:
+    - provider: manual
+
+variable_groups:
+  - name: Server
+  - name: Listing
+  - name: Game
+  - name: Network
+  - name: Administration
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server — keys and commands in kartserv.cfg
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under, in the server browser and in the
+      master server's list. The engine's buffer is 32 characters
+      (MAXSERVERNAME, d_clisrv.h) and a longer value is truncated silently, so
+      the panel refuses one rather than storing a name the game will not show
+      in full.
+    type: string
+    required: true
+    default: SRB2Kart server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 32
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: kartserv.cfg, format: source, key: servername }
+
+  - key: server_contact
+    label: Contact
+    description: >-
+      How players and the master server's operators reach whoever runs the
+      server — an address, a forum handle, a Discord tag. Empty lists the
+      server with no contact and is the engine's default. It travels with the
+      listing and is shown to a client that asks for the server's details.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 1024
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: kartserv.cfg, format: source, key: server_contact }
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      The line a player is sent on joining. It is the engine's `motd` console
+      command, not a saved variable, and its own buffer is 254 characters.
+      Empty sends nothing. The engine drops a message containing a semicolon
+      or a non-printable character, so the panel refuses those.
+    type: string
+    default: Welcome to SRB2Kart!
+    group: Server
+    validation:
+      max_length: 254
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: kartserv.cfg, format: source, key: motd }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may connect at once. The engine allows 2 to 16
+      (MAXPLAYERS, doomdef.h) and ships 8; a dedicated server keeps one slot
+      for itself, so the advertised count is this minus one. A value above the
+      connection limit has no effect.
+    type: int
+    default: 8
+    group: Server
+    validation:
+      min: 2
+      max: 16
+    file: { path: kartserv.cfg, format: source, key: maxplayers }
+
+  - key: show_join_address
+    label: Show join addresses
+    description: >-
+      Whether the server prints a joining player's address to its own log.
+      On is the engine's default and is what makes an abuse report traceable;
+      Off keeps addresses out of the console.
+    type: select
+    default: "On"
+    options: ["On", "Off"]
+    group: Server
+    file: { path: kartserv.cfg, format: source, key: showjoinaddress }
+
+  # ---------------------------------------------------------------------------
+  # Listing
+  # ---------------------------------------------------------------------------
+  - key: advertise
+    label: List publicly
+    description: >-
+      Whether the server registers with the master server at
+      ms.kartkrew.org, where the game's own browser finds it. Off is the
+      engine's default and makes the server reachable only by address. The
+      engine refuses to save this variable, so the value lives in the settings
+      script the panel writes rather than in the file the game rewrites.
+    type: select
+    default: "No"
+    options: ["No", "Yes"]
+    group: Listing
+    file: { path: kartserv.cfg, format: source, key: advertise }
+
+  - key: room
+    label: Master server room
+    description: >-
+      The room the listing is filed under on Kart Krew's master server.
+      Standard is room 33 and is where a normal public server belongs; Casual
+      is room 28. The engine's own message says a dedicated internet server
+      must pass this, so it is a launch argument rather than a file key.
+    type: select
+    default: "33"
+    options: ["33", "28"]
+    group: Listing
+
+  - key: masterserver_update_rate
+    label: Listing update interval
+    description: >-
+      How often, in seconds, the server refreshes its master server entry. The
+      engine allows 2 to 60 and ships 15. A shorter interval lists a changing
+      player count sooner at the cost of more outbound requests.
+    type: int
+    default: 15
+    group: Listing
+    validation:
+      min: 2
+      max: 60
+    file: { path: kartserv.cfg, format: source, key: masterserver_update_rate }
+
+  # ---------------------------------------------------------------------------
+  # Game
+  # ---------------------------------------------------------------------------
+  - key: gametype
+    label: Game mode
+    description: >-
+      The mode the server starts in. Race is the default kart mode; Battle is
+      the arena mode. The engine accepts its own names (Race, Battle) and the
+      numbers 0 and 1; a start with no mode named uses the first map's own.
+    type: select
+    default: Race
+    options: [Race, Battle]
+    group: Game
+
+  - key: advance_map
+    label: Map progression
+    description: >-
+      How the next map is chosen when a round ends: Same replays it, Next
+      follows the rotation, Random picks one, Vote lets the players choose.
+      Vote is the engine's default. The engine does not save this variable, so
+      the settings script carries it.
+    type: select
+    default: Vote
+    options: [Same, Next, Random, Vote]
+    group: Game
+    file: { path: kartserv.cfg, format: source, key: advancemap }
+
+  - key: intermission_time
+    label: Intermission timer (seconds)
+    description: >-
+      How long the scoreboard stays up between rounds. The engine allows 0 to
+      3600 seconds and ships 20; 0 skips the wait. The engine does not save
+      this variable, so the settings script carries it.
+    type: int
+    default: 20
+    group: Game
+    validation:
+      min: 0
+      max: 3600
+    file: { path: kartserv.cfg, format: source, key: inttime }
+
+  - key: pause_permission
+    label: Who may pause
+    description: >-
+      Server lets only the server pause a running game; All lets any player do
+      it. Server is the engine's default. The engine does not save this
+      variable, so the settings script carries it.
+    type: select
+    default: Server
+    options: [Server, All]
+    group: Game
+    file: { path: kartserv.cfg, format: source, key: pausepermission }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: downloading
+    label: Send files to clients
+    description: >-
+      Whether a client that joins without the addons the server is running may
+      download them from the server. On is the engine's default and is what
+      lets a player join a modded lobby; Off refuses the transfer and the
+      player has to install the files first. The engine does not save this
+      variable, so the settings script carries it.
+    type: select
+    default: "On"
+    options: ["On", "Off"]
+    group: Network
+    file: { path: kartserv.cfg, format: source, key: downloading }
+
+  - key: join_timeout
+    label: Join timeout (tics)
+    description: >-
+      How long the server waits for a joining player to finish loading before
+      dropping the connection, in tics of 1/35 second. The engine allows 5 to
+      2100 tics and ships 210, about six seconds; a slower connection or a
+      large addon needs a larger value.
+    type: int
+    default: 210
+    group: Network
+    validation:
+      min: 5
+      max: 2100
+    file: { path: kartserv.cfg, format: source, key: jointimeout }
+
+  - key: net_timeout
+    label: Connection timeout (tics)
+    description: >-
+      How long a silent connection is kept before it is dropped, in tics of
+      1/35 second. The engine allows 5 to 2100 tics and ships 210, about six
+      seconds. Lowering it frees a slot sooner; raising it tolerates a lossy
+      link.
+    type: int
+    default: 210
+    group: Network
+    validation:
+      min: 5
+      max: 2100
+    file: { path: kartserv.cfg, format: source, key: nettimeout }
+
+  - key: log_file_transfers
+    label: Log file transfers
+    description: >-
+      Whether each addon download is written to the console. Off is the
+      engine's default; On is useful while diagnosing a client that cannot
+      fetch a file.
+    type: select
+    default: "Off"
+    options: ["Off", "On"]
+    group: Network
+    file: { path: kartserv.cfg, format: source, key: noticedownload }
+
+  # ---------------------------------------------------------------------------
+  # Administration
+  # ---------------------------------------------------------------------------
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password remote administrators use with the in-game `login` command.
+      Empty sets none, which is the default: a server without it cannot be
+      administered remotely at all. It reaches the server as the -password
+      argument, so it is visible in the host's own process list; the panel
+      masks the field but cannot hide the argument. The game has no join
+      password.
+    type: password
+    group: Administration
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'

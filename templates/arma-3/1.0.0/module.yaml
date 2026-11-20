@@ -1,0 +1,553 @@
+schema: 1
+id: arma-3
+name: "Arma 3"
+version: 1.0.0
+homepage: "https://community.bohemia.net/wiki/Arma_3:_Dedicated_Server"
+description: >-
+  Arma 3 dedicated server (SteamCMD app 233780, a free server package of its own;
+  the game is app 107410). Bohemia ships the server natively for Linux and
+  Windows, and the two binaries are the same program under the same arguments
+  with one exception: the -profiles parameter is broken on Linux — Bohemia's own
+  Linux page says so — so the profile directory is set on Windows and impossible
+  on Linux, where the server keeps it under the service account's home. The
+  operator's settings live in two files the module writes and edits in place:
+  server.cfg, which is the game's own SQF-style statements plus a nested
+  Missions class that names the mission rotation, and basic.cfg, which carries
+  the network tuning values. A mod list is not a file at all in this game: it is
+  the -mod= launch parameter, which is why the module exposes it as an argument
+  rather than claiming an activation file.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Neither app 233780's launch entry nor any of its depots names arm64: there
+    is one shared content depot and one depot each for windows and linux, and
+    Bohemia publishes no arm64 server build. Nothing was attempted with box64 or
+    FEX.
+
+# SteamCMD installs the server package at the root of the instance directory:
+# the app has no install subdirectory of its own, so arma3server_x64 and its
+# addons tree are siblings of server.cfg.
+steam:
+  app_id: 233780
+  install_dir: .
+
+runtime:
+  # The 64-bit binary. Bohemia still ships arma3server and arma3server.exe
+  # beside it, but the 32-bit build is capped at a few gigabytes of address
+  # space and cannot hold a modern mission; this module does not offer a switch
+  # because the BattlEye configuration file is named after the binary
+  # (beserver_x64.cfg versus beserver.cfg) and one binding cannot follow a
+  # variable.
+  executable: arma3server_x64
+  windows_executable: arma3server_x64.exe
+  # The game resolves the paths on its own command line — server.cfg,
+  # basic.cfg, the mod folders and, on Windows, the profile directory — against
+  # the directory it was started in, which is where its own files are.
+  working_dir: "."
+  args:
+    # The profile name decides which folder under the game's user directory
+    # holds the .Arma3Profile, the difficulty settings and the logs. Two
+    # instances under one service account share it when they share a name.
+    - "-name={{ .profile_name }}"
+    # The server reads no configuration at all when no file is named, so both
+    # of these are given even though the defaults exist. The command line wins
+    # over the file where a name appears in both.
+    - "-config=server.cfg"
+    - "-cfg=basic.cfg"
+    - "-port={{ .game_port }}"
+    # Load no world at start: the mission cycle in server.cfg is what runs, and
+    # the game documents this form as the faster start. A server with no
+    # mission in its config waits for a player or an admin to select one.
+    - "-world=empty"
+    # A dedicated host has no audio device to open.
+    - "-noSound"
+    # The ordered mod list, as the game reads it: semicolon-separated folders
+    # relative to this directory, empty when the server runs no mods. The value
+    # is one argv entry, so a Linux shell never sees the semicolons and the
+    # backslash escaping that Bohemia's Linux page shows for a shell is not
+    # needed here.
+    - "-mod={{ .mods }}"
+  windows_args:
+    # Everything above, plus the profile directory. -profiles does not work on
+    # the Linux server — Bohemia's own page says it is broken and that the
+    # profile must live in ~/.local/share/Arma 3 - Other Profiles — so it is
+    # declared for Windows alone rather than passing a flag that does nothing.
+    - "-name={{ .profile_name }}"
+    - "-profiles=profiles"
+    - "-config=server.cfg"
+    - "-cfg=basic.cfg"
+    - "-port={{ .game_port }}"
+    - "-world=empty"
+    - "-noSound"
+    - "-mod={{ .mods }}"
+  stop:
+    # Ctrl+C is the shutdown Bohemia's instructions give for the terminal the
+    # server runs in, and SIGINT is what it sends. The mission owns its own
+    # state, so this only has to let a mission end write finish.
+    signal: SIGINT
+    timeout: 60s
+  ready_delay: 15s
+
+ports:
+  # All five numbers are UDP and the last four are the game port plus a fixed
+  # offset: 2303 is Steam's query, 2304 is the Steam master registration,
+  # 2305 is the VON slot the game reserves without using, and 2306 carries
+  # BattlEye. Only the game port is on the command line, so the panel has to
+  # keep the declared numbers in that relation when it allocates.
+  - { key: game, label: Game and voice, default: 2302, protocol: udp }
+  - { key: query, label: Steam query (game port + 1), default: 2303, protocol: udp }
+  - { key: steam, label: Steam master (game port + 2), default: 2304, protocol: udp }
+  - { key: battleye, label: BattlEye (game port + 4), default: 2306, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Security
+  - name: Missions
+  - name: Logging
+  - name: Network tuning
+
+variables:
+  # Argument-backed: these reach the game on the launch line, which is also
+  # where the game documents them.
+  - key: profile_name
+    label: Profile name
+    description: >-
+      Name of the server's profile folder, which holds its .Arma3Profile
+      difficulty settings and its log files. The game creates the folder on the
+      first start. Two instances running as the same host user must not share a
+      name, or they share one profile.
+    type: string
+    required: true
+    default: server
+    flag: "-name"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_-]+$'
+  - key: mods
+    label: Mod folders
+    description: >-
+      The game's ordered mod list, as folders relative to the server directory
+      separated by semicolons, for example @CBA_A3;@ACE. Load order is left to
+      right. Empty runs the server with no mods. A client must have the same
+      mods loaded to join a server that verifies signatures.
+    type: string
+    default: ""
+    flag: "-mod"
+    group: Server
+    validation:
+      max_length: 2000
+      pattern: '^[^"''\x00\r\n]*$'
+
+  - key: hostname
+    label: Server name
+    description: >-
+      Name the server is listed under in the game's browser. The file's own
+      default is the host machine's name, which is not what a player should
+      see.
+    type: string
+    required: true
+    default: Arma 3 server
+    group: Server
+    file: { path: server.cfg, format: sqf, key: hostname }
+    validation:
+      min_length: 1
+      max_length: 255
+      pattern: '^[^"\x00\r\n]*$'
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may connect at once, headless clients included. The
+      server uses the lower of this and the mission's own slot count, so a
+      higher number costs nothing until a mission fills it.
+    type: int
+    default: 64
+    group: Server
+    file: { path: server.cfg, format: sqf, key: maxPlayers }
+    validation:
+      min: 1
+      max: 256
+
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must enter to join. Empty means the server is open. The
+      game stores it in plain text in server.cfg.
+    type: string
+    default: ""
+    group: Access
+    file: { path: server.cfg, format: sqf, key: password }
+    validation:
+      max_length: 128
+      pattern: '^[^"\x00\r\n]*$'
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password for the #login command, which is how an admin opens the mission
+      list in a running server. Empty leaves the server without an admin login.
+      This is an ordinary string rather than a secret because the game keeps it
+      in clear text in server.cfg, which the panel reads back; marking it secret
+      would hide a value anyone with the file manager can read.
+    type: string
+    default: ""
+    group: Access
+    file: { path: server.cfg, format: sqf, key: passwordAdmin }
+    validation:
+      max_length: 128
+      pattern: '^[^"\x00\r\n]*$'
+
+  - key: battleye
+    label: BattlEye anti-cheat
+    description: >-
+      Let BattlEye start with the server, which is the game's own default. Its
+      console output, its bans and its RCON settings live in its own directory
+      under the profile, not in the files this module edits.
+    type: int
+    default: 1
+    group: Security
+    file: { path: server.cfg, format: sqf, key: BattlEye }
+    validation:
+      min: 0
+      max: 1
+  - key: verify_signatures
+    label: Verify signatures
+    description: >-
+      Refuse clients running addons whose signatures do not check out. 2 is the
+      game's own value and the one to keep on a public server; 0 turns
+      verification off. The game maps 1 back to 2.
+    type: int
+    default: 2
+    group: Security
+    file: { path: server.cfg, format: sqf, key: verifySignatures }
+    validation:
+      min: 0
+      max: 2
+  - key: kick_duplicate
+    label: Kick duplicate ids
+    description: >-
+      Kick the second player who connects with a game id already on the server,
+      which is the usual way to stop a copied game from holding two slots.
+    type: int
+    default: 0
+    group: Security
+    file: { path: server.cfg, format: sqf, key: kickduplicate }
+    validation:
+      min: 0
+      max: 1
+  - key: allowed_file_patching
+    label: File patching
+    description: >-
+      Who may join with file patching enabled: 0 nobody, 1 headless clients
+      only, 2 everybody. The game's default is 0, and 1 is the setting a server
+      with headless clients needs.
+    type: int
+    default: 0
+    group: Security
+    file: { path: server.cfg, format: sqf, key: allowedFilePatching }
+    validation:
+      min: 0
+      max: 2
+  - key: max_ping
+    label: Maximum ping
+    description: >-
+      Ping in milliseconds above which a player is kicked or logged, depending
+      on the slow-network list. -1, the game's default, leaves ping unchecked.
+    type: int
+    default: -1
+    group: Security
+    file: { path: server.cfg, format: sqf, key: MaxPing }
+    validation:
+      min: -1
+      max: 5000
+
+  # voteThreshold is a fraction, not a percentage: 0.5 is a simple majority and
+  # 9999 disables voting. It is a decimal so the panel writes the number the
+  # game reads rather than a quoted string.
+  - key: vote_threshold
+    label: Vote threshold
+    description: >-
+      Share of the connected players that must vote yes before the mission
+      changes, written the way the game reads it: 0.5 is a simple majority,
+      0.75 three quarters, and 0.0 lets any single vote change the mission. The
+      game's default is 0.5, and Bohemia documents 9999 as the value that
+      disables voting altogether.
+    type: decimal
+    default: 0.5
+    group: Security
+    file: { path: server.cfg, format: sqf, key: voteThreshold }
+    validation:
+      min: 0
+      max: 9999
+  - key: vote_mission_players
+    label: Players before mission vote
+    description: >-
+      How many players must be connected before the mission selection screen
+      appears, when no mission has been picked yet. The game's default is 1.
+    type: int
+    default: 1
+    group: Missions
+    file: { path: server.cfg, format: sqf, key: voteMissionPlayers }
+    validation:
+      min: 0
+      max: 256
+  - key: auto_select_mission
+    label: Auto-select the next mission
+    description: >-
+      Start the next mission in the rotation without an admin and let players
+      pick roles, which also lets the browser list the server with its mission
+      and map. The game's default is off: an idle server then sits between
+      missions until a player joins.
+    type: bool
+    default: false
+    group: Missions
+    file: { path: server.cfg, format: sqf, key: autoSelectMission }
+  - key: mission_template
+    label: First mission
+    description: >-
+      Mission the rotation starts with, written as name.terrain — a pbo or
+      folder in MPMissions, or an addon mission's class name and terrain. The
+      default is one of the multiplayer scenarios that ships with the game, so
+      a fresh server has something to run before an operator uploads anything.
+    type: string
+    required: true
+    default: MP_Marksmen_01.Altis
+    group: Missions
+    file: { path: server.cfg, format: sqf, section: Missions/Mission1, key: template }
+    validation:
+      min_length: 3
+      max_length: 255
+      pattern: '^[A-Za-z0-9_][A-Za-z0-9_.-]*\.[A-Za-z0-9_]+$'
+  - key: mission_difficulty
+    label: Mission difficulty
+    description: >-
+      Difficulty the server forces on that mission: Recruit, Regular, Veteran
+      or Custom. Custom reads the difficulty block of the server's own
+      .Arma3Profile, which this module does not edit.
+    type: select
+    default: Regular
+    options: [Recruit, Regular, Veteran, Custom]
+    group: Missions
+    file: { path: server.cfg, format: sqf, section: Missions/Mission1, key: difficulty }
+
+  - key: timestamp_format
+    label: Log timestamp format
+    description: >-
+      How each line of the server's own log file is stamped: none, short or
+      full. A stamp is what makes two servers' logs comparable when they are
+      collected together.
+    type: select
+    default: short
+    options: [none, short, full]
+    group: Logging
+    file: { path: server.cfg, format: sqf, key: timeStampFormat }
+  - key: log_file
+    label: Log file
+    description: >-
+      Name of the file the server writes its console output to, relative to the
+      server directory. Empty disables the file. The file is the operator's copy
+      of what the panel also shows live.
+    type: string
+    default: server_console.log
+    group: Logging
+    file: { path: server.cfg, format: sqf, key: logFile }
+    validation:
+      max_length: 128
+      pattern: '^[^"\\/\x00\r\n]*$'
+  - key: motd_interval
+    label: Message of the day interval
+    description: >-
+      Seconds between two lines of the welcome message a joining player sees.
+      The game's default is 5. The message text itself is a list this module
+      does not edit.
+    type: int
+    default: 5
+    group: Logging
+    file: { path: server.cfg, format: sqf, key: motdInterval }
+    validation:
+      min: 0
+      max: 3600
+
+  # basic.cfg. Every value here is bits or bytes, and the game documents each
+  # one as a tuning knob rather than a required setting: the defaults are what
+  # the engine uses when the file is absent.
+  - key: max_msg_send
+    label: Packets per simulation cycle
+    description: >-
+      Most aggregate messages the server may send in one simulation cycle.
+      Raising it helps a busy server with upload to spare; Bohemia's default is
+      128, and their note warns that too high a value turns into desync.
+    type: int
+    default: 128
+    group: Network tuning
+    file: { path: basic.cfg, format: sqf, key: MaxMsgSend }
+    validation:
+      min: 16
+      max: 4096
+  - key: max_size_guaranteed
+    label: Largest guaranteed packet
+    description: >-
+      Payload bytes in one guaranteed packet, the kind used for one-off events
+      like a shot. The game's default is 512.
+    type: int
+    default: 512
+    group: Network tuning
+    file: { path: basic.cfg, format: sqf, key: MaxSizeGuaranteed }
+    validation:
+      min: 64
+      max: 1300
+  - key: max_size_nonguaranteed
+    label: Largest non-guaranteed packet
+    description: >-
+      Payload bytes in one non-guaranteed packet, the kind that carries
+      repeated position updates. The game's default is 256; a larger value
+      trades bandwidth for a little lag.
+    type: int
+    default: 256
+    group: Network tuning
+    file: { path: basic.cfg, format: sqf, key: MaxSizeNonguaranteed }
+    validation:
+      min: 64
+      max: 1300
+  - key: min_bandwidth
+    label: Guaranteed bandwidth
+    description: >-
+      Bits per second the server can count on, which it uses to estimate what
+      it may send. Bohemia's default is 131072, a figure from an older
+      generation of hosting; a value above what the link really carries makes
+      the server send messages that are then dropped.
+    type: int
+    default: 131072
+    group: Network tuning
+    file: { path: basic.cfg, format: sqf, key: MinBandwidth }
+    validation:
+      min: 8192
+      max: 1000000000
+  - key: max_bandwidth
+    label: Bandwidth ceiling
+    description: >-
+      Bits per second the server will never exceed, which is how one instance
+      is stopped from consuming a host's whole uplink. Bohemia's sample file
+      uses 10000000000.
+    type: int
+    default: 10000000000
+    group: Network tuning
+    file: { path: basic.cfg, format: sqf, key: MaxBandwidth }
+    validation:
+      min: 8192
+      max: 10000000000
+  - key: max_custom_file_size
+    label: Largest custom file
+    description: >-
+      Bytes a player's custom face or sound clip may have before the server
+      refuses it. 0, the game's sample value, refuses every custom file.
+    type: int
+    default: 0
+    group: Network tuning
+    file: { path: basic.cfg, format: sqf, key: MaxCustomFileSize }
+    validation:
+      min: 0
+      max: 1000000000
+  - key: max_packet_size
+    label: Largest packet
+    description: >-
+      Bytes in one packet on the wire, in the game's own sockets class. The
+      document default is 1400; lower it only when a link in the path enforces a
+      smaller packet, because a value under the guaranteed packet size causes
+      desync.
+    type: int
+    default: 1400
+    group: Network tuning
+    file: { path: basic.cfg, format: sqf, section: sockets, key: maxPacketSize }
+    validation:
+      min: 576
+      max: 1400
+  # The two error tolerances are decimals: the game writes 0.001 and 0.01, and a
+  # string binding would write them quoted, which the parser does not read as a
+  # number.
+  - key: min_error_to_send
+    label: Position error before an update
+    description: >-
+      How much a distant unit's position may drift before the server sends a
+      fresh update for it. The game's default is 0.001; raising it trades
+      smoothness on far-away players for upload, which is the knob a busy
+      server turns. It is a decimal, not an integer.
+    type: decimal
+    default: 0.001
+    group: Network tuning
+    file: { path: basic.cfg, format: sqf, key: MinErrorToSend }
+    validation:
+      min: 0
+      max: 10
+  - key: min_error_to_send_near
+    label: Position error before an update, nearby
+    description: >-
+      The same tolerance for units close to the player, where a visible jump is
+      more obvious. The game's default is 0.01; a lower value sends more
+      corrections and costs upload.
+    type: decimal
+    default: 0.01
+    group: Network tuning
+    file: { path: basic.cfg, format: sqf, key: MinErrorToSendNear }
+    validation:
+      min: 0
+      max: 10
+
+install:
+  # One SteamCMD app: 233781 is the shared content and 233783 the Linux
+  # binaries, 233782 the Windows ones. The server package is free and needs no
+  # game purchase.
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  # The server reads nothing from standard input and its only remote console is
+  # BattlEye RCON, whose password and port live in battleye/beserver_x64.cfg in
+  # a `Key value` syntax the config layer cannot address yet. Declaring an RCON
+  # console here would point the panel at a port nothing listens on, so the
+  # module declares none; the gap is written up in docs/games/arma-3.md.
+  mode: none
+
+queries:
+  # 2303 is the game's Steam query port (the game port plus one) and speaks the
+  # A2S protocol the server browser uses.
+  - { type: a2s, port_key: query, timeout: 3s }
+
+backup:
+  # The install itself is Steam content and comes back with a validate update.
+  # What a restore cannot recreate is the operator's own material: the missions
+  # they put in MPMissions, the keys mods are signed with, and the two settings
+  # files. The Windows profile directory holds the .Arma3Profile and the logs;
+  # on Linux the profile is outside the instance and is not covered.
+  include:
+    - server.cfg
+    - basic.cfg
+    - MPMissions
+    - keys
+    - profiles
+
+health:
+  # No probe and no log pattern. The server answers A2S on the query port, but
+  # nothing at this module's verification tier has watched it do so, and a
+  # readiness line that is wrong keeps a healthy server marked starting longer
+  # than no line at all. The runtime's own ready delay covers the boot the
+  # instructions describe as a few seconds.
+  type: none
+
+mods:
+  # The server loads its own mods and nothing is injected into it. The order
+  # lives on the launch line in -mod=, which is why there is no activation
+  # block: the schema's ordered list is a key in a file, and this game has no
+  # such file. The mods variable above is that list, editable from the settings
+  # page.
+  loader: none
+  sources:
+    # Arma 3 mods are published on the Steam Workshop of the game's own
+    # application, 107410 — the server app 233780 has no workshop — and the
+    # rest arrive as archives an operator unpacks.
+    - { provider: workshop, app_id: 107410 }
+    - { provider: manual }

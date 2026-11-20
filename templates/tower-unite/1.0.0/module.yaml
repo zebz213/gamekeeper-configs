@@ -1,0 +1,251 @@
+schema: 1
+id: tower-unite
+name: Tower Unite
+version: 1.0.0
+homepage: https://store.steampowered.com/app/394690/Tower_Unite/
+description: >-
+  Tower Unite dedicated server, the free Steam Tool app 439660 beside game app
+  394690. SteamCMD writes the Unreal build under 439660/Tower/Binaries/, the
+  server is started from 439660 with the project name, the condo map and two
+  sockets, and every operator setting lives in
+  439660/Tower/Saved/Config/<Platform>Server/TowerServer.ini. The two platforms
+  read the same ini from different directories, so the module renders both
+  copies from one declaration set and owns the file in both trees.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The Tool lists Windows and Linux content depots of x86-64 Unreal builds and
+    no arm64 depot. No card has tried this build under an emulator, so this
+    module claims no arm64 host.
+steam:
+  app_id: 439660
+  install_dir: "439660"
+
+# Read from api.steamcmd.net/v1/info/439660 on 2026-11-18: type Tool ("Tower
+# Unite Dedicated Server"), public build 26096020. Depot 439663 is the Linux
+# build (4,160,819,343 bytes), 439661 and 439662 are the Windows ones
+# (358,121,568 and 3,579,513,280), and 1006/1004 are the borrowed Steam library
+# depots from app 1007 (111,284,048 Linux, 67,863,136 Windows). A Linux install
+# is 439663 + 1006 = 4,272,103,391 bytes, the figure the catalogue row carries;
+# a Windows install is 439661 + 439662 + 1004 = 4,005,497,984.
+install:
+  - { type: steamcmd, app_id: 439660 }
+  - { type: mkdir, path: 439660/Tower/Saved/Config/LinuxServer }
+  - { type: mkdir, path: 439660/Tower/Saved/Config/WindowsServer }
+update:
+  - { type: steamcmd, app_id: 439660, validate: true }
+
+runtime:
+  executable: 439660/Tower/Binaries/Linux/TowerServer-Linux-Shipping
+  windows_executable: 439660/Tower/Binaries/Win64/TowerServer-Win64-Shipping.exe
+  # The engine resolves Tower/Saved and the condo content against the
+  # directory SteamCMD wrote, which is why it is the working directory.
+  working_dir: "439660"
+  env:
+    # The engine loads its bundled .so files from beside the binary; a Linux
+    # loader does not search the working directory.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/439660/Tower/Binaries/Linux:{{ .install_dir }}/439660/linux64"
+    SteamAppId: "394690"
+  args:
+    # The Unreal project name, then the map to open. The condo map is a
+    # package path, not a file the operator adds.
+    - Tower
+    - "{{ .map }}"
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    # Bind every interface; the host's firewall decides who may reach it.
+    - -MultiHome=0.0.0.0
+    # The server has no Steam client of its own to log in with; the Steam
+    # session comes from the token in TowerServer.ini.
+    - -nosteamclient
+    - -stdout
+  stop:
+    # Unreal ships a SIGTERM handler that saves the condo state before exit.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  - key: game
+    label: Game (UDP)
+    default: 7777
+    protocol: udp
+  - key: query
+    label: Steam query (UDP)
+    default: 27016
+    protocol: udp
+
+variable_groups:
+  - name: Server
+  - name: Condo
+  - name: Launch
+
+# TowerServer.ini is the only settings file and both builds read their own copy
+# of it under Saved/Config/<Platform>Server/. A binding names one path, so the
+# module renders the whole document into both trees instead; that is also the
+# only way to write the two login tokens without quoting them on the command
+# line.
+config:
+  - path: 439660/Tower/Saved/Config/LinuxServer/TowerServer.ini
+    mode: "0644"
+    template: |
+      [/Script/TowerNetworking.DedicatedServerOptions]
+      ServerTitle="{{ .server_title }}"
+      MaxPlayers={{ .max_players }}
+      SteamLoginToken={{ .steam_login_token }}
+      TowerLoginToken={{ .tower_login_token }}
+      CondoAutoSave={{ .condo_autosave }}
+      CondoBackupsEnabled={{ .condo_backups }}
+
+      [Administration]
+      AdminSteamID={{ .admin_steam_id }}
+
+      [DedicatedCondoOptions]
+  - path: 439660/Tower/Saved/Config/WindowsServer/TowerServer.ini
+    mode: "0644"
+    template: |
+      [/Script/TowerNetworking.DedicatedServerOptions]
+      ServerTitle="{{ .server_title }}"
+      MaxPlayers={{ .max_players }}
+      SteamLoginToken={{ .steam_login_token }}
+      TowerLoginToken={{ .tower_login_token }}
+      CondoAutoSave={{ .condo_autosave }}
+      CondoBackupsEnabled={{ .condo_backups }}
+
+      [Administration]
+      AdminSteamID={{ .admin_steam_id }}
+
+      [DedicatedCondoOptions]
+
+variables:
+  - key: server_title
+    label: Server title
+    description: >-
+      Name the server lists under in the game's server browser. Written to
+      ServerTitle in both trees, quoted, which is how the vendor's own file
+      spells a string.
+    type: string
+    required: true
+    default: Tower Unite Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, written to MaxPlayers. The vendor's own value is
+      32; a condo map carries at most 64 players.
+    type: int
+    default: 32
+    group: Server
+    validation: { min: 1, max: 64 }
+
+  - key: steam_login_token
+    label: Steam game-server token
+    description: >-
+      Token Steam issues for this server, which is how the server claims a
+      public slot in the server list without a Steam client. Empty runs the
+      server unlisted. Written to SteamLoginToken in both trees, so the process
+      table never shows it.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9]*$'
+
+  - key: tower_login_token
+    label: Tower account token
+    description: >-
+      Token from a Tower Unite account, which the server uses to load its condo
+      data and the official items. Empty starts the server without an account
+      behind it. Written to TowerLoginToken in both trees.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9]*$'
+
+  - key: admin_steam_id
+    label: Administrator SteamID
+    description: >-
+      SteamID64 of the account that holds administrator rights on the server.
+      Empty leaves nobody with them. Written to AdminSteamID under
+      [Administration].
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[0-9]*$'
+
+  - key: condo_autosave
+    label: Autosave the condo
+    description: >-
+      Whether the server writes the condo to disk while it runs. The file
+      spells the values True and False; True is the game's own value.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Condo
+
+  - key: condo_backups
+    label: Keep condo backups
+    description: >-
+      Whether the server keeps the previous condo saves beside the current one.
+      The file spells the values True and False; True is the game's own value.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Condo
+
+  - key: map
+    label: Starting map
+    description: >-
+      Condo the server opens, passed as the package path the engine loads. The
+      vendor's own default is the lobby condo; the rest are the stock condo
+      maps SteamCMD stages.
+    type: select
+    default: /Game/Maps/C_Condo
+    options:
+      - /Game/Maps/C_Condo
+      - /Game/Maps/C_House
+      - /Game/Maps/C_SmoothDirt
+      - /Game/Maps/C_lobbyOne
+      - /Game/Maps/C_Lobby1
+      - /Game/Maps/C_SmoothAutumn
+      - /Game/Maps/C_Underwater
+      - /Game/Maps/C_Highrise
+      - /Game/Maps/C_Studio
+      - /Game/Maps/C_Theatre
+      - /Game/Maps/C_Courtyard
+      - /Game/Maps/C_IcePlanet
+    group: Launch
+
+health:
+  # The engine's own world-up line; A2S answers only after the map has loaded,
+  # which this line already proves.
+  type: none
+  log_pattern: 'LogWorld: Bringing up level for play took: \d+\.\d+$'
+  ready_timeout: 5m
+
+console:
+  # The server reads its console commands from standard input.
+  mode: stdin
+
+backup:
+  # Both builds come back with app_update. The ini is rendered by the panel, so
+  # what a backup has to hold is the condo the players built and the account
+  # data the server writes beside it.
+  include:
+    - 439660/Tower/Saved
+
+mods:
+  # Tower Unite serves its Workshop content through the game client rather
+  # than a server-side folder loader, which this schema cannot name.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a server-side mod archive

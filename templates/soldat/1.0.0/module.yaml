@@ -1,0 +1,270 @@
+schema: 1
+id: soldat
+name: Soldat
+version: 1.0.0
+homepage: https://www.soldat.pl/
+description: >-
+  Soldat dedicated server, the free Steam Tool app 638500 for game app 638490.
+  The depot carries both platform binaries: soldatserver on Linux and
+  soldatserver.exe on Windows, started from the app's own directory. The game
+  port, the player cap and the join password are on the launch line, and the
+  same values plus the server name, the admin password, the lobby registration
+  and the connection mode live in soldat.ini, a sectioned file the module binds.
+  Readiness is the server's own "[*] Done" line.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam app 638500 lists one shared depot (638501) with no oslist, carrying the
+    x86-64 soldatserver and soldatserver.exe, and no arm64 depot. No card has
+    attempted it under an emulator, so this module claims no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/638500 on 2026-11-18: type Tool ("Soldat
+# Dedicated Server"), freetodownload 1, parent 638490 (the game), public build
+# 5004116, oslist windows,linux. Depot 638501 is the single shared depot with no
+# oslist, 56,582,868 bytes, holding both platform binaries; the app lists no
+# borrowed Steam library depot, so a Linux and a Windows install measure the same
+# 56,582,868 bytes, the figure the catalogue row carries. The server
+# authenticates as the game, app 638490.
+steam:
+  app_id: 638500
+  install_dir: 638500
+
+install:
+  - { type: steamcmd, app_id: 638500 }
+update:
+  - { type: steamcmd, app_id: 638500, validate: true }
+
+runtime:
+  # Both binaries sit in the app's own directory in the one shared depot.
+  executable: 638500/soldatserver
+  windows_executable: 638500/soldatserver.exe
+  # The launch line names soldat.ini relative to the process's own directory, so
+  # the server starts there.
+  working_dir: 638500
+  env:
+    # The Linux build ships its libraries in linux64/ beside the binary, which a
+    # plain invocation does not search.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/638500/linux64"
+    # The server authenticates as the game, not as the Tool it was installed
+    # from; that id is also what a client matches on.
+    SteamAppId: "638490"
+  args:
+    # The vendor's own line. -p is the game port, -l the player cap and -k the
+    # join password, all three repeated from soldat.ini so an operator cannot
+    # drift them apart by editing only one side; -c names the settings file the
+    # module binds. -b is left out because the server binds every address by
+    # default, which is what an instance wants.
+    - -p
+    - "{{ .listen_port }}"
+    - -l
+    - "{{ .max_players }}"
+    - -k
+    - "{{ .join_password }}"
+    - -c
+    - soldat.ini
+  stop:
+    # The console command "exit" is the server's own graceful stop; the timeout
+    # covers a process that stopped answering it.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The vendor lists the game port as both protocols, so both are declared on one
+  # number. Only the UDP socket is passed on the launch line; the TCP one is
+  # opened for the traffic the engine multiplexes there. The file-transfer port
+  # is the game port plus ten, written out because the schema has no offset.
+  - { key: game, label: Game traffic, protocol: udp, default: 23073 }
+  - { key: game_tcp, label: Game traffic (TCP), protocol: tcp, default: 23073 }
+  - { key: files, label: File transfer, protocol: tcp, default: 23083 }
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every variable in this module is one key in soldat.ini, a sectioned ini file
+  # whose NETWORK section carries the network-facing settings. The module binds
+  # the keys an operator changes and leaves the rest of the file, sections
+  # included, to the file manager.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the lobby list shows, written to soldat.ini as NETWORK.Server_Name.
+      The game caps it at 24 characters.
+    type: string
+    required: true
+    default: "Soldat Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 24
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: 638500/soldat.ini
+      format: ini
+      section: NETWORK
+      key: Server_Name
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, written to soldat.ini as NETWORK.Max_Players and
+      repeated on the launch line as -l.
+    type: int
+    default: 10
+    group: Server
+    validation: { min: 1, max: 32 }
+    file:
+      path: 638500/soldat.ini
+      format: ini
+      section: NETWORK
+      key: Max_Players
+
+  - key: listen_port
+    label: Game port
+    description: >-
+      UDP socket the server listens on, written to soldat.ini as NETWORK.Port and
+      repeated on the launch line as -p. The panel's port allocation is the only
+      number: the field is read-only.
+    type: int
+    group: Server
+    port: game
+    file:
+      path: 638500/soldat.ini
+      format: ini
+      section: NETWORK
+      key: Port
+
+  - key: lobby_register
+    label: List in the lobby
+    description: >-
+      Whether the server publishes itself to the Soldat lobby, written to
+      soldat.ini as NETWORK.Lobby_Register. The file spells the value 1 or 0,
+      which is why the choices are those rather than a switch.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Server
+    file:
+      path: 638500/soldat.ini
+      format: ini
+      section: NETWORK
+      key: Lobby_Register
+
+  - key: ase_register
+    label: Register with ASE
+    description: >-
+      Whether the server registers with the All Seeing Eye browser, written to
+      soldat.ini as NETWORK.ASE_Register, spelled 1 or 0.
+    type: select
+    default: "0"
+    options: ["1", "0"]
+    group: Server
+    file:
+      path: 638500/soldat.ini
+      format: ini
+      section: NETWORK
+      key: ASE_Register
+
+  - key: connection
+    label: Connection mode
+    description: >-
+      Network mode the server assumes, written to soldat.ini as
+      NETWORK.Connection. The vendor's two values are Internet and LAN; a LAN
+      server is not reachable across the internet.
+    type: select
+    default: "Internet"
+    options: ["Internet", "LAN"]
+    group: Server
+    file:
+      path: 638500/soldat.ini
+      format: ini
+      section: NETWORK
+      key: Connection
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must present, written to soldat.ini as
+      NETWORK.Game_Password and repeated on the launch line as -k. Empty leaves
+      the server open, and the launch line then passes an empty -k.
+    type: password
+    group: Access
+    validation:
+      max_length: 32
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: 638500/soldat.ini
+      format: ini
+      section: NETWORK
+      key: Game_Password
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password for the in-game admin console, written to soldat.ini as
+      NETWORK.Admin_Password. The vendor's template generates one per instance; a
+      module may not carry a secret default, so an empty value leaves the key
+      unset and the game's own empty default in place.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: 638500/soldat.ini
+      format: ini
+      section: NETWORK
+      key: Admin_Password
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: dedicated
+    label: Dedicated mode
+    description: >-
+      Whether the server runs without a local player, written to soldat.ini as
+      NETWORK.Dedicated. The vendor's template pins 1; a 0 turns the instance into
+      a listen server that needs a client attached, which an unattended host does
+      not have.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Launch
+    file:
+      path: 638500/soldat.ini
+      format: ini
+      section: NETWORK
+      key: Dedicated
+
+health:
+  # Readiness is the server's own line once it has bound its socket and loaded
+  # its map list.
+  type: none
+  log_pattern: '\[\*\] Done'
+  interval: 2s
+  ready_timeout: 5m
+
+console:
+  # The server reads console commands from standard input and answers on standard
+  # output; "exit" is its own shutdown command.
+  mode: stdin
+
+backup:
+  # The build comes back with app_update 638500. What an operator cannot get back
+  # is the settings file the panel edits - it is not in the depot, the server
+  # writes it on the first start - plus any map list and scripts they added.
+  include:
+    - 638500/soldat.ini
+    - 638500/mapslist.txt
+    - 638500/scripts

@@ -1,0 +1,755 @@
+schema: 1
+id: chivalry-medieval-warfare
+name: "Chivalry: Medieval Warfare"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/219640/Chivalry_Medieval_Warfare/
+description: >-
+  Chivalry: Medieval Warfare dedicated server, Steam app 220070 — a free Tool
+  whose depots ship a native 32-bit Linux server next to the Windows one, and
+  whose parent game is app 219640. The server is Unreal Engine 3: the binary is
+  UDKGameServer-Linux and the map, the two sockets and the bind address are
+  read from the launch line, while everything an operator tunes is a key in
+  UDKGame/Config/PCServer-UDKGame.ini, the "server" variant of the engine's
+  config file that a dedicated run loads. Three things about this build are not
+  obvious and every one of them was measured on a running server: the process
+  reads its content relative to the directory it starts in, so it must run from
+  Binaries/Linux; it aborts at startup unless SteamAppId names the game, even
+  though no Steam client is needed; and it prints no engine log at all, so the
+  readiness gate is the A2S answer on the query socket rather than a log line.
+  A Workshop map is content under UDKGame/CookedSDK and the rotation is the
+  game's own repeated Maplist key, so there is no activation list to edit.
+platforms: [linux-amd64]
+
+arm64:
+  status: unsupported
+  notes: >-
+    Steam's metadata for app 220070 lists oslist windows,linux with two content
+    depots: 220071 for Windows (1,493,073,110 bytes) and 220072 for Linux
+    (1,215,065,484 bytes). The Linux server binary inside depot 220072 is a
+    32-bit i386 ELF ("ELF 32-bit LSB executable, Intel i386", interpreter
+    /lib/ld-linux.so.2), not an x86_64 program, so an arm64 host would need x86
+    emulation under a 32-bit loader on top of the ten bundled engine libraries.
+    Nothing of that was attempted and the module claims no arm64 platform.
+
+# SteamCMD on a Linux host fetches the Linux depot and the shared Steamworks
+# redistributable, not the Windows depot: the anonymous install measured
+# 1,326,349,532 bytes downloaded and 1.3 GiB on disk, which is depot 220072
+# (1,215,065,484) plus 1006 (111,284,048). App 220070 is freetodownload, so the
+# anonymous login is enough and an operator's Steam account is not involved.
+steam:
+  app_id: 220070
+  install_dir: .
+
+install:
+  - { type: steamcmd }
+  # The directory Workshop content is deployed into, made at install so the
+  # panel's first download has somewhere to land and the backup below names a
+  # directory that exists. The depot does not ship it: the dedicated server
+  # install carries UDKGame/CookedPCServer and no CookedSDK at all.
+  - { type: mkdir, path: UDKGame/CookedSDK/__CMWSDKFiles }
+
+update:
+  # The install is the app and nothing else, so an update is SteamCMD with
+  # validate: a half-restored Binaries/Linux tree is a server that starts and
+  # cannot load its packages.
+  - { type: steamcmd, validate: true }
+
+runtime:
+  # The depot's Linux server. The 32-bit loader needs the host's i386 C and C++
+  # runtime and the ten engine libraries in Binaries/Linux/lib resolve on their
+  # own once the process starts from that directory, so the module sets no
+  # LD_LIBRARY_PATH: it was measured running with only the system libraries on
+  # the loader path.
+  executable: Binaries/Linux/UDKGameServer-Linux
+  # Measured, and the reason this module claims one platform: the engine
+  # resolves UDKGame/ and its config from the directory the process starts in.
+  # Started from the instance root instead, the binary printed the Steam banner
+  # and exited without binding a single socket; from Binaries/Linux the same
+  # command line bound UDP 7777 and UDP 27015 and answered A2S. The Windows
+  # binary's own start line has Binaries\Win32 as its working directory, and a
+  # module carries one working_dir, so there is no single value that starts both
+  # binaries — that gap is recorded on the page rather than papered over with a
+  # Windows platform whose cwd would be wrong.
+  working_dir: Binaries/Linux
+  args:
+    # UE3 takes the map as a URL: the map name, a question mark, and the options
+    # the engine should read as URL parameters. ?steamsockets is what Steam's own
+    # launch configuration for this app passes, so the server registers its
+    # sockets through the Steamworks layer it is linked against.
+    - "{{ .map }}?steamsockets"
+    # Load a map from the game's own list at startup instead of leaving the
+    # server on the entry screen. It is on the command line in Steam's launch
+    # configuration for both platforms.
+    - -seekfreeloadingserver
+    # The two sockets the process really binds, both UDP, both an allocation so
+    # two instances on one host cannot collide. Measured on a running server:
+    # the process held UDP 7777 and UDP 27015 and nothing else. AMP's template
+    # also passes -AuthPort; with a port of its own allocated and the config's
+    # bAuthenticateServer set True, no third socket appeared, so this module
+    # declares no auth port and the page records the measurement.
+    - -Port={{ .game_port }}
+    - -QueryPort={{ .query_port }}
+    # The address the game socket binds. Measured: with 127.0.0.1 the game port
+    # was 127.0.0.1:7777 while the query socket stayed on 0.0.0.0:27015 — the
+    # engine applies this switch to one socket, not both.
+    - -MultiHome={{ .bind_address }}
+  env:
+    # Required, measured: without it the process aborts immediately after
+    # SteamAPI_Init reports failure; with it the server runs even though no
+    # Steam client is running (the query then reports appid 0 and no Steam
+    # visibility). The number is the game, app 219640, not the tool 220070.
+    SteamAppId: "219640"
+  stop:
+    # Measured against the running PID: SIGTERM ends the process promptly and it
+    # writes no shutdown line and no state on the way out, so the timeout is a
+    # backstop rather than a wait for a save. SIGINT ends it the same way; a stop
+    # loses nothing the panel owns, because the settings are the file it writes.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # Both measured on the running server, both UDP. No TCP socket exists, so a
+  # TCP row would be a firewall opening for a port nothing holds.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+
+queries:
+  # The query socket answered A2S_INFO throughout: server name, map, game
+  # folder, the player count and the slot count all came back from 27015 while
+  # the server was up. A2S_PLAYER was answered with a challenge rather than the
+  # list, which is the handshake the panel's own client completes. The UT3 query
+  # handshake timed out, so the game speaks A2S rather than the engine's older
+  # protocol and only the two A2S queries are declared.
+  - type: a2s
+    port_key: query
+
+health:
+  # The engine prints nothing an operator can match on — stdout carries four
+  # lines from the Steam libraries and then stays silent for the life of the
+  # server — so a log_pattern would fail every start. The A2S answer is the
+  # signal instead: it arrives within twenty seconds of launch, once a map is
+  # loaded, and it names the map the server really took.
+  type: a2s
+  port_key: query
+  ready_timeout: 5m
+
+backup:
+  # The install is re-downloadable. What an operator wrote is the config file
+  # (server identity, passwords, bans in IPPolicies, the map list) and whatever
+  # Workshop content has been deployed under CookedSDK.
+  include:
+    - UDKGame/Config
+    - UDKGame/CookedSDK
+
+mods:
+  # Chivalry has no mod loader and no activation list: a Workshop item is a map
+  # or an SDK package, and the server loads it by naming it — in the map
+  # argument for one map, or through the repeated Maplist keys of the config
+  # file. So the module declares the two stores the game really uses and says
+  # nothing about activation; the Mods view lists what is deployed.
+  loader: none
+  sources:
+    - provider: workshop
+      app_id: 219640
+      label: Steam Workshop
+    - provider: manual
+      label: Upload a map or SDK package
+
+workshop:
+  enabled: true
+  # The Workshop belongs to the game, app 219640, while the server is the Tool
+  # app 220070 — which is why the store names the game's id rather than the
+  # module's steam.app_id.
+  app_id: 219640
+  # Where AMP's template deploys Workshop content for this title. It is the
+  # directory the install makes above; that the running server then loads an
+  # item from it was not measured here (no client account, so no item to
+  # download), and the page says so.
+  mod_dir: UDKGame/CookedSDK/__CMWSDKFiles
+
+variable_groups:
+  - name: Server
+  - name: Map and rounds
+  - name: Gameplay
+  - name: Class limits
+  - name: Voting
+  - name: Rank and ping
+  - name: Network
+  - name: Workshop
+
+variables:
+  # ---- identity and access ----
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server is listed under, in the game's own browser and in the A2S
+      answer. Measured: a name written here appears in the query reply as soon
+      as the server is up.
+    type: string
+    required: true
+    default: "Chivalry: Medieval Warfare server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: Engine.GameReplicationInfo, key: ServerName }
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      Text a player is shown on joining. It is the engine's own replication-info
+      field, so it travels with the server rather than being a file the player
+      downloads.
+    type: string
+    default: "Welcome to a UDK Server!"
+    group: Server
+    validation:
+      max_length: 255
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: Engine.GameReplicationInfo, key: MessageOfTheDay }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to join; empty leaves the server open. The
+      game stores it in plain text in the config file, on the host that runs the
+      server, so the file is the secret and the field is only hidden in the
+      panel. A join was not attempted here, so what is proved is that the key is
+      written into the access-control block the engine reads, not that a client
+      was refused.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: Engine.AccessControl, key: GamePassword }
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password for the game's own in-game admin login. It is not the panel's
+      console and it is not RCON: an administrator types it in the game's console
+      after joining. Empty leaves nobody able to log in as an administrator,
+      which is how the shipped file arrives.
+    type: password
+    secret: true
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: Engine.AccessControl, key: AdminPassword }
+
+  - key: authenticate_server
+    label: Authenticate with the master server
+    description: >-
+      Ask the game's own master server to authenticate the server so it is
+      listed publicly. The shipped file ships this off, and with it on no extra
+      socket appears on the host, so it changes the registration the engine
+      attempts rather than a port an operator has to open.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Server
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: Engine.AccessControl, key: bAuthenticateServer }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may be connected at once. Measured: the slot count in the
+      A2S answer follows this key (20 was reported as 20), so it is the file and
+      not a launch argument that decides it. The game's own ceiling for this
+      build is 32, the shipped value.
+    type: int
+    default: 32
+    group: Server
+    validation:
+      min: 1
+      max: 32
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: Engine.GameInfo, key: MaxPlayers }
+
+  - key: max_spectators
+    label: Spectator slots
+    description: >-
+      How many spectators the server admits on top of the players above. Zero
+      closes spectating; the shipped file allows two.
+    type: int
+    default: 2
+    group: Server
+    validation:
+      min: 0
+      max: 32
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: Engine.GameInfo, key: MaxSpectators }
+
+  - key: admin_can_pause
+    label: Admins can pause
+    description: >-
+      Let an administrator pause the match. Pausing freezes the round for every
+      player, so a public server usually leaves it off.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Server
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: Engine.GameInfo, key: bAdminCanPause }
+
+  - key: idle_kick
+    label: Idle kick after
+    description: >-
+      Seconds a player may stand still before being kicked; 0 turns the check
+      off. It only has an effect with the live-idler kick below enabled, and the
+      shipped file arrives with both off.
+    type: int
+    default: 0
+    group: Server
+    unit: seconds
+    validation:
+      min: 0
+      max: 3600
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: Engine.GameInfo, key: MaxIdleTime }
+
+  - key: kick_live_idlers
+    label: Kick idle players
+    description: >-
+      Enforce the idle limit above. The two keys are separate: a limit with this
+      off is a number the server never acts on.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Server
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: Engine.GameInfo, key: bKickLiveIdlers }
+
+  # ---- the map the server starts on ----
+  - key: map
+    label: Starting map
+    description: >-
+      Map the server loads, as the game names it. The stock prefixes say what the
+      map is for: AOCTO team objective, AOCFFA free-for-all, AOCLTS last team
+      standing, AOCKOTH king of the hill, AOCTD team deathmatch, AOCDUEL duel,
+      AOCSURV survival. The shipped map list starts with AOCTO-Hillside_P and
+      Steam's own launch configuration starts AOCTO-Battlegrounds_V3_P, which is
+      this module's default and what a running server was measured on.
+    type: string
+    required: true
+    default: AOCTO-Battlegrounds_V3_P
+    group: Map and rounds
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[A-Za-z0-9_-]+$'
+    restart_required: true
+
+  # ---- rounds ----
+  - key: override_round_time
+    label: Override the round time
+    description: >-
+      Replace the map's own round length with the value below. Each map carries a
+      round time of its own, so this is the switch that makes the next key mean
+      anything.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Map and rounds
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bOverrideRoundTime }
+
+  - key: round_time
+    label: Round time override
+    description: >-
+      Round length used when the override above is on, in the units the game's own
+      key uses. The shipped file ships 0, which with the switch off is ignored.
+    type: int
+    default: 0
+    group: Map and rounds
+    unit: seconds
+    validation:
+      min: 0
+      max: 7200
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: RoundTimeOverride }
+
+  - key: perspective_lock
+    label: Restrict perspective
+    description: >-
+      Force players into one perspective. PLOCK_None allows both first and third
+      person; the engine's other values lock it for the whole server, which
+      competitive play uses to keep everyone on equal footing.
+    type: select
+    options: ["PLOCK_None", "PLOCK_FirstPerson", "PLOCK_ThirdPerson"]
+    default: "PLOCK_None"
+    group: Map and rounds
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: PerspectiveLock }
+
+  # ---- gameplay ----
+  - key: team_damage
+    label: Team damage
+    description: >-
+      Fraction of a blow's damage a team-mate takes, 0 to 1. The shipped file
+      ships 0.5 — half damage — and 0 turns friendly fire off entirely.
+    type: string
+    default: "0.500000"
+    group: Gameplay
+    validation:
+      pattern: '^(0(\.[0-9]+)?|1(\.0+)?)$'
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: fServerTeamDamagePercent }
+
+  - key: force_respawn
+    label: Force respawn
+    description: >-
+      Respawn a player without waiting for them to choose, which is what a public
+      server wants. The same key also exists in the engine's base game block with
+      a different value; this binding edits the Chivalry game block only, which is
+      the one the running server read.
+    type: select
+    options: ["False", "True"]
+    default: "True"
+    group: Gameplay
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bForceRespawn }
+
+  - key: non_team_chat
+    label: Chat across teams
+    description: >-
+      Let players talk to the other team. Off keeps text chat inside a team, which
+      a competitive server uses; the shipped file ships it on.
+    type: select
+    options: ["False", "True"]
+    default: "True"
+    group: Gameplay
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bAllowNonTeamChat }
+
+  - key: auto_balance
+    label: Balance teams automatically
+    description: >-
+      Move a joining player to the side with fewer players and keep the teams
+      even. Off lets players pick a side, which a clan match wants.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Gameplay
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bAutoBalance }
+
+  - key: auto_balance_interval
+    label: Balance check interval
+    description: >-
+      Seconds between the server's team-balance checks while balancing is on. A
+      short interval reacts to a lopsided match quickly at the cost of moving
+      players mid-fight more often.
+    type: int
+    default: 30
+    group: Gameplay
+    unit: seconds
+    validation:
+      min: 0
+      max: 600
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: fAutoBalanceInterval }
+
+  - key: ranked_server
+    label: Ranked server
+    description: >-
+      Mark the server as ranked, which is what the game's own progress reporting
+      keys off. Turning it off is a private or testing choice; the shipped file
+      ships it on.
+    type: select
+    options: ["False", "True"]
+    default: "True"
+    group: Gameplay
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bRankedServer }
+
+  - key: disallow_fists
+    label: Disallow fists
+    description: >-
+      Take the unarmed option away from players, leaving every spawn with a real
+      weapon. The shipped file ships this off.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Gameplay
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bDisallowFists }
+
+  - key: disallow_freelook_spectator
+    label: Lock spectator camera
+    description: >-
+      Take free look away from spectators so they follow a player instead of
+      flying around the map. Spectators who can survey the field are the reason a
+      competitive server locks this.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Gameplay
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bDisallowFreelookSpectator }
+
+  - key: time_dilation
+    label: Time dilation
+    description: >-
+      Game speed multiplier, 1 being normal. The engine takes fractional values,
+      and anything above 1 makes the match run faster for every player.
+    type: string
+    default: "1.000000"
+    group: Gameplay
+    validation:
+      pattern: '^(0\.[1-9][0-9]*|[1-4](\.[0-9]+)?)$'
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: fTimeDilation }
+
+  # ---- class limits ----
+  - key: archer_limit_enabled
+    label: Limit archers
+    description: >-
+      Apply a ceiling to the number of archers on a team. The limit below is
+      ignored while this is off, which is how the shipped file arrives.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Class limits
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bUseArcherLimit }
+
+  - key: archer_limit
+    label: Archers per team
+    description: >-
+      How many archers each team may field when the limit above is on. Zero with
+      the limit on removes the class from the server.
+    type: int
+    default: 0
+    group: Class limits
+    validation:
+      min: 0
+      max: 32
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: iArcherLimit }
+
+  - key: vanguard_limit_enabled
+    label: Limit vanguards
+    description: >-
+      Apply a ceiling to the number of vanguards on a team.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Class limits
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bUseVanguardLimit }
+
+  - key: vanguard_limit
+    label: Vanguards per team
+    description: >-
+      How many vanguards each team may field when the limit above is on.
+    type: int
+    default: 0
+    group: Class limits
+    validation:
+      min: 0
+      max: 32
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: iVanguardLimit }
+
+  - key: knight_limit_enabled
+    label: Limit knights
+    description: >-
+      Apply a ceiling to the number of knights on a team.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Class limits
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bUseKnightLimit }
+
+  - key: knight_limit
+    label: Knights per team
+    description: >-
+      How many knights each team may field when the limit above is on.
+    type: int
+    default: 0
+    group: Class limits
+    validation:
+      min: 0
+      max: 32
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: iKnightLimit }
+
+  - key: maa_limit_enabled
+    label: Limit men-at-arms
+    description: >-
+      Apply a ceiling to the number of men-at-arms on a team.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Class limits
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bUseMaaLimit }
+
+  - key: maa_limit
+    label: Men-at-arms per team
+    description: >-
+      How many men-at-arms each team may field when the limit above is on.
+    type: int
+    default: 0
+    group: Class limits
+    validation:
+      min: 0
+      max: 32
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: iMaaLimit }
+
+  # ---- voting ----
+  - key: vote_kick
+    label: Vote kick
+    description: >-
+      Let players vote to remove another player. Off leaves removing a player to
+      an administrator.
+    type: select
+    options: ["False", "True"]
+    default: "True"
+    group: Voting
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bEnableVoteKick }
+
+  - key: vote_change_map
+    label: Vote to change map
+    description: >-
+      Let players vote to move to another map. The vote runs on the same
+      thresholds as the other votes below.
+    type: select
+    options: ["False", "True"]
+    default: "True"
+    group: Voting
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bEnableVoteChangeMap }
+
+  - key: vote_reset_map
+    label: Vote to restart map
+    description: >-
+      Let players vote to restart the map they are on, which is what a team asks
+      for after a lopsided round rather than a map change.
+    type: select
+    options: ["False", "True"]
+    default: "True"
+    group: Voting
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bEnableVoteResetMap }
+
+  - key: admins_only_votes
+    label: Only admins start votes
+    description: >-
+      Take the start of a vote away from players and leave it to administrators.
+      Voting can stay enabled for everyone to cast while the start is restricted,
+      which is what a moderated public server uses.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Voting
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bOnlyAdminsCanInitiateVotes }
+
+  - key: vote_threshold
+    label: Vote pass threshold
+    description: >-
+      Fraction of the votes cast that must agree for a vote to pass, 0 to 1. The
+      shipped file ships 0.55.
+    type: string
+    default: "0.550000"
+    group: Voting
+    validation:
+      pattern: '^(0(\.[0-9]+)?|1(\.0+)?)$'
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: fVoteSuccessThreshold }
+
+  - key: vote_duration
+    label: Vote duration
+    description: >-
+      Seconds a vote stays open before it closes on the votes cast so far. The
+      shipped file ships 30.
+    type: int
+    default: 30
+    group: Voting
+    unit: seconds
+    validation:
+      min: 5
+      max: 300
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: fVoteDurationSeconds }
+
+  # ---- rank and ping ----
+  - key: rank_limits
+    label: Limit by rank
+    description: >-
+      Restrict the server to players inside the rank band below. Off admits every
+      player, which is what a public server wants.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Rank and ping
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bUseRankLimits }
+
+  - key: min_rank
+    label: Lowest rank
+    description: >-
+      Lowest rank admitted when the rank limit above is on. Zero is the bottom of
+      the game's rank scale.
+    type: int
+    default: 0
+    group: Rank and ping
+    validation:
+      min: 0
+      max: 100
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: iMinRank }
+
+  - key: max_rank
+    label: Highest rank
+    description: >-
+      Highest rank admitted when the rank limit above is on. Zero means no upper
+      bound, because the scale starts there.
+    type: int
+    default: 0
+    group: Rank and ping
+    validation:
+      min: 0
+      max: 100
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: iMaxRank }
+
+  - key: ping_limit
+    label: Kick by ping
+    description: >-
+      Drop a player whose connection stays above the ping limit below. Off
+      admits a player however far away they are, which a public server usually
+      wants.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Rank and ping
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bUseMaxPingLimit }
+
+  - key: max_ping
+    label: Ping limit
+    description: >-
+      Milliseconds above which the server acts on the ping check above. It does
+      nothing while that check is off; the shipped file ships 0.
+    type: int
+    default: 0
+    group: Rank and ping
+    unit: milliseconds
+    validation:
+      min: 0
+      max: 1000
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: fMaxPing }
+
+  # ---- network ----
+  # The two ports are not variables: the panel allocates them and the launch
+  # line carries them as {{ .game_port }} and {{ .query_port }}, which is why
+  # the schema refuses a variable that repeats a port an argument already sends.
+  - key: bind_address
+    label: Bind address
+    description: >-
+      IPv4 address the game socket binds. 0.0.0.0 is every interface. Measured:
+      the engine applies this to the game socket only — the query socket stays on
+      0.0.0.0 whatever is set here — so it narrows who can reach the game, not
+      who can query it.
+    type: string
+    default: 0.0.0.0
+    group: Network
+    validation:
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+    restart_required: true
+
+  # ---- workshop ----
+  - key: sdk_maps_out_of_list
+    label: Keep Workshop maps out of the list
+    description: >-
+      Leave SDK and Workshop maps out of the server's automatic map list, so only
+      the maps the config names are played. Off means the server adds what it
+      finds under the Workshop directory to the rotation by itself; the shipped
+      file ships this off.
+    type: select
+    options: ["False", "True"]
+    default: "False"
+    group: Workshop
+    file: { path: UDKGame/Config/PCServer-UDKGame.ini, format: ini, section: AOC.AOCGame, key: bDontAddSdkMapsToList }
+
+console:
+  # The engine writes no console of its own on this build — measured: stdout
+  # carries the Steam libraries' four lines and nothing after them, and neither
+  # -log=<file> nor a stop flushes anything more. The panel shows those lines and
+  # the supervisor's own start/stop records; there is no stdin console to type
+  # into, because the server reads none.
+  mode: none

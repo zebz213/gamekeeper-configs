@@ -1,0 +1,501 @@
+schema: 1
+id: counter-strike-global-offensive
+name: "Counter-Strike: Global Offensive"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/730/
+description: >-
+  Counter-Strike: Global Offensive's dedicated server (Steam app 740, a free
+  Tool whose parent game is app 730). SteamCMD puts srcds_run, srcds_linux and
+  srcds.exe in the install root and the game itself in csgo/, and the server is
+  started with -game csgo so the engine reads csgo/cfg/server.cfg. Since March
+  2026 CS:GO is a standalone Steam game, app 4465480, as well as the csgo_legacy
+  branch of CS2 at app 730: a server advertises exactly one of those ids, so the
+  module renders the one the operator picks into steam_appid.txt and
+  csgo/steam.inf and sets SteamAppId for the Steam client library. A Game Server
+  Login Token created for that same id is what lets players outside the host's
+  network connect, and RCON arrives on the game port's TCP side once -usercon is
+  passed.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Valve publishes no arm64 build. App 740's content and both binaries are x86
+    depots (depot 731 carries the game, depot 740 the platform files) and the
+    engine has no arm64 port. The x86-64 server under an emulator is not
+    claimed: the engine needs a real x86 CPU feature set and its own timing
+    behaviour, no card has attempted it, and a server that emulates per-tick
+    physics would not hold a tick rate anyway.
+
+# App 740 is the CS:GO Dedicated Server Tool, parent game 730, and its public
+# branch has not moved since 2023-10-12. api.steamcmd.net/v1/info/740 read
+# 2026-11-17 (change 33485086, build 12426148): depot 731 is the game
+# (32,722,411,363 bytes installed, 13,644,292,112 to download) and depot 740 the
+# platform files (1,983,335,199 installed, 1,061,958,416 to download), so an
+# install costs 34,705,746,562 bytes on disk and about 14.7 GB of transfer. The
+# Tool is freetodownload, and Valve's own page installs it with `login
+# anonymous` plus `app_update 740 validate`. Nothing under the install is a
+# second app: the client and the CS2 server are app 730 and are not installed
+# here.
+steam:
+  app_id: 740
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 740 }
+update:
+  # A validating update re-reads the whole depot, and it is also what puts
+  # Valve's own csgo/steam.inf back on disk with appID=730. The app identity
+  # below is re-rendered before every start, so an update cannot leave the
+  # server advertising an id its players' client does not have.
+  - { type: steamcmd, app_id: 740, validate: true }
+
+runtime:
+  # Valve ships two Linux entry points: srcds_run, a shell wrapper that checks
+  # the install, exports the library path and starts the engine, and
+  # srcds_linux, the engine itself. The wrapper is the one the game documents
+  # ("For Linux use ./srcds_run instead of srcds"), and it is safe under this
+  # panel because a stop signals the whole process group the supervisor created,
+  # so SIGINT reaches the engine the script started rather than only the script.
+  # The Windows build is the single binary srcds.exe.
+  executable: srcds_run
+  windows_executable: srcds.exe
+  # Both platforms resolve -game csgo, csgo/cfg/*.cfg and the addons tree
+  # against the directory the process starts in, which is the install root.
+  working_dir: .
+  env:
+    # The Steam client library in the engine reads the app id from the
+    # environment, and the server authenticates to Steam as this id. It is
+    # rendered from the same variable as the two files, so the three cannot
+    # disagree.
+    SteamAppId: "{{ .client_app_id }}"
+  args:
+    # Keep the engine's console open; the panel captures its output.
+    - "-console"
+    # Open the Source RCON listener. Without it nothing answers on the game
+    # port's TCP side and the panel's console has nothing to authenticate to.
+    - "-usercon"
+    # The engine's own crash handler is not wanted on a supervised host: the
+    # supervisor is what notices the exit and restarts.
+    - "-nobreakpad"
+    # The game folder. It names the directory csgo/cfg is read from, so it
+    # cannot live in that directory's config.
+    - "-game"
+    - "csgo"
+    - "-port"
+    - "{{ .game_port }}"
+    # Bind the allocated number or fail. Without it a taken port makes the
+    # engine search for a free one and report success on a port the panel never
+    # opened and the firewall never allowed.
+    - "-net_port_try"
+    - "1"
+    # Valve added this flag because maxplayers is defined per game mode in
+    # gamemodes.txt, so a mode override file would otherwise decide the slot
+    # count; it beats every other definition.
+    - "-maxplayers_override"
+    - "{{ .max_players }}"
+    - "-tickrate"
+    - "{{ .tick_rate }}"
+    # The GOTV port. tv_enable is the convar that starts the broadcast; the
+    # port is a startup parameter the running server cannot change.
+    - "+tv_port"
+    - "{{ .source_tv_port }}"
+    # Valve's five mode pairs: classic casual 0/0, classic competitive 0/1,
+    # arms race 1/0, demolition 1/1, deathmatch 1/2. Both numbers are passed
+    # before the map, because the mode is read while a map loads.
+    - "+game_type"
+    - '{{ if eq .game_mode "casual" }}0{{ else if eq .game_mode "arms_race" }}1{{ else if eq .game_mode "demolition" }}1{{ else if eq .game_mode "deathmatch" }}1{{ else }}0{{ end }}'
+    - "+game_mode"
+    - '{{ if eq .game_mode "casual" }}0{{ else if eq .game_mode "arms_race" }}0{{ else if eq .game_mode "demolition" }}1{{ else if eq .game_mode "deathmatch" }}2{{ else }}1{{ end }}'
+    # A map group, or a workshop collection, has to be named or the server
+    # neither cycles maps nor offers a vote.
+    - "+mapgroup"
+    - "{{ .map_group }}"
+    # The token, not a password file, opens the server to the internet. It must
+    # be created for the id this server advertises, which is why it sits beside
+    # client_app_id on the form.
+    - "+sv_setsteamaccount"
+    - "{{ .gslt }}"
+    # server.cfg is executed on every map load anyway; running it here too
+    # means the first map loads with the operator's values.
+    - "+exec"
+    - "server.cfg"
+    # A map has to be named and it has to be the last of the plus commands.
+    - "+map"
+    - "{{ .start_map }}"
+  stop:
+    # SIGINT is what Ctrl+C sends an srcds running in a terminal, and it is the
+    # engine's graceful shutdown: it writes its log, saves the ban files and
+    # exits. The whole process group gets it, so srcds_run exits with the
+    # engine.
+    signal: SIGINT
+    timeout: 30s
+
+ports:
+  # One number, two protocols. -port sets the number the game and Steam's A2S
+  # queries arrive on over UDP, and -usercon makes the engine answer RCON on the
+  # same number over TCP.
+  - { key: game, label: Game and Steam query, default: 27015, protocol: udp }
+  - { key: rcon, label: RCON on the game port, default: 27015, protocol: tcp }
+  # GOTV's own port, UDP, used only while the broadcast is enabled.
+  - { key: source_tv, label: GOTV, default: 27020, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: Network
+  - name: Logging
+  - name: Mode and map
+  - name: Launch
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group, the next two and the mode group is a console
+  # command in csgo/cfg/server.cfg, the script the engine executes at start and
+  # on every map load. The line this module holds is that the game's own mode
+  # rules are not in server.cfg: gamemode_<mode>.cfg and gamemode_<mode>_server
+  # .cfg are executed after server.cfg on every map load and override it, so a
+  # field bound to a key those files set would be silently undone on the next
+  # map. The mode rules are Valve's, and this module writes none of them.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in CS:GO's community browser and in Steam's server
+      list. Written to server.cfg as hostname.
+    type: string
+    required: true
+    default: "Counter-Strike: Global Offensive server"
+    group: Server
+    file: { path: csgo/cfg/server.cfg, format: source, key: hostname }
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must enter to join; empty leaves the server open. The
+      game keeps it in clear text in server.cfg, so this is an ordinary field
+      rather than a masked one. It is not the RCON password, which controls the
+      console.
+    type: string
+    default: ""
+    group: Server
+    file: { path: csgo/cfg/server.cfg, format: source, key: sv_password }
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the panel's console and any external RCON client send. The
+      engine refuses remote console access while it is empty, so the field is
+      required. It is stored in server.cfg in clear text and is a secret
+      variable: the panel redacts it wherever it reports a value.
+    type: password
+    required: true
+    group: Server
+    file: { path: csgo/cfg/server.cfg, format: source, key: rcon_password }
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: lan_only
+    label: LAN only
+    description: >-
+      Restrict the server to the local network. A LAN server sends no heartbeat,
+      performs no Steam authentication and is not listed; it is the one
+      configuration that does not need a login token to be useful. Off is the
+      game's own default and what a public server wants.
+    type: bool
+    default: false
+    group: Server
+    file: { path: csgo/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server advertises in Steam's queries. Source's codes are -1
+      for none, 0 US East, 1 US West, 2 South America, 3 Europe, 4 Asia, 5
+      Australia, 6 Middle East and 7 Africa; 255 is what Valve's own file uses
+      for worldwide. This module starts at -1, which claims nothing.
+    type: int
+    default: -1
+    group: Server
+    file: { path: csgo/cfg/server.cfg, format: source, key: sv_region }
+    validation:
+      min: -1
+      max: 255
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: voice_enable
+    label: Voice chat
+    description: >-
+      Allow voice communication on the server at all. On is the game's default.
+      Off silences the server without changing who may hear whom, which the
+      mode's own files decide.
+    type: bool
+    default: true
+    group: Network
+    file: { path: csgo/cfg/server.cfg, format: source, key: sv_voiceenable }
+
+  - key: gotv_enable
+    label: GOTV broadcast
+    description: >-
+      Start the GOTV broadcast, which is what records a match and lets
+      spectators and relays watch it. The module writes the value explicitly
+      rather than inheriting it, because a server that broadcasts on a port the
+      panel did not open is a surprise; the GOTV port is declared on this module
+      and opened with the others.
+    type: bool
+    default: false
+    group: Network
+    file: { path: csgo/cfg/server.cfg, format: source, key: tv_enable }
+
+  # ---------------------------------------------------------------------------
+  # Logging
+  # ---------------------------------------------------------------------------
+  - key: log_file
+    label: Write the server log
+    description: >-
+      Keep the server's own log file. The panel captures the process's output
+      separately, so this is for the operator who wants the game's copy with its
+      own timestamps and for a plugin that reads it. On is the value this module
+      starts at.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: csgo/cfg/server.cfg, format: source, key: sv_logfile }
+
+  - key: log_echo
+    label: Echo log lines to the console
+    description: >-
+      Repeat everything written to the log in the server's console output too.
+      On is the game's default, and it is what puts the round's events in the
+      panel's console as they happen.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: csgo/cfg/server.cfg, format: source, key: sv_logecho }
+
+  # ---------------------------------------------------------------------------
+  # Mode and map
+  # ---------------------------------------------------------------------------
+  - key: game_mode
+    label: Game mode
+    description: >-
+      The mode the server runs, sent as the game_type and game_mode pair Valve
+      documents: classic casual 0/0, classic competitive 0/1, arms race 1/0,
+      demolition 1/1 and deathmatch 1/2. The pair is passed before the map so
+      the first map loads in the chosen mode. The mode's rules stay in the
+      game's own gamemode_<mode>.cfg files, which this module never writes.
+    type: select
+    options: [competitive, casual, arms_race, demolition, deathmatch]
+    default: competitive
+    group: Mode and map
+
+  - key: map_group
+    label: Map group
+    description: >-
+      The map group the server cycles and votes over, passed as +mapgroup. The
+      game ships them in csgo/gamemodes.txt: mg_active is the competitive pool,
+      mg_reserves and mg_hostage the reserve pools, mg_casualsigma and
+      mg_casualdelta the casual pools, and mg_armsrace, mg_demolition and
+      mg_deathmatch the mode pools. A workshop collection replaces the group
+      rather than joining it, so an operator who hosts one starts the server
+      with +host_workshop_collection instead of a group.
+    type: string
+    default: mg_active
+    group: Mode and map
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_-]+$'
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map and given last so the mode and
+      the map group are already in force. It must be a map the install carries
+      and one the chosen group contains — de_dust2 is in mg_active, ar_shoots in
+      mg_armsrace — because a map outside the group breaks the cycle after the
+      first round.
+    type: string
+    required: true
+    default: de_dust2
+    group: Mode and map
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_/-]+$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as -maxplayers_override. The engine's
+      ceiling is 64; a competitive match is 10 and a casual or deathmatch server
+      is usually 16 to 20. The default is 10 because a new server is usually a
+      match server, and Valve's flag exists because the mode files would
+      otherwise decide the number.
+    type: int
+    default: 10
+    group: Mode and map
+    flag: "-maxplayers_override"
+    validation:
+      min: 1
+      max: 64
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: tick_rate
+    label: Tick rate
+    description: >-
+      Simulation updates per second the server runs at, passed as -tickrate.
+      CS:GO serves 64 and 128; 128 is what competitive play expects and costs
+      about twice the CPU of 64, so a small host that only hosts casual rounds
+      may prefer 64. The client's own command and update rates are separate
+      settings the engine negotiates.
+    type: select
+    options: ["64", "128"]
+    default: "128"
+    group: Launch
+    flag: "-tickrate"
+
+  - key: gslt
+    label: Game Server Login Token
+    description: >-
+      The token Steam issues a game server, passed as +sv_setsteamaccount. It
+      must be created for the app id this server advertises, 4465480 for
+      standalone CS:GO or 730 for CS2's csgo_legacy branch, because a token
+      registered to the other id fails to authenticate. Without a token the
+      server logs in anonymously and only clients on the host's own network can
+      connect. It is a credential: the panel redacts it and never logs its
+      value.
+    type: password
+    required: true
+    group: Launch
+    validation:
+      min_length: 16
+      max_length: 64
+      pattern: '^[A-Za-z0-9]+$'
+
+  - key: client_app_id
+    label: Client versions that may connect
+    description: >-
+      The app id this server advertises. A server serves one client at a time:
+      4465480 is the standalone CS:GO released in March 2026, 730 is CS2's
+      csgo_legacy branch, and a player whose client carries the other id is told
+      the server runs a different version. The module writes the value to
+      steam_appid.txt, to the appID line of csgo/steam.inf and to the SteamAppId
+      environment variable before every start, so a SteamCMD update that puts
+      Valve's file back cannot leave the server advertising the wrong id.
+    type: select
+    options: ["4465480", "730"]
+    default: "4465480"
+    group: Launch
+
+# The app identity is two generated files, not settings:
+#
+#   steam_appid.txt is what the Steam client library inside the engine reads for
+#   the app it authenticates as. It is not a depot file, so nothing but this
+#   module writes it.
+#
+#   csgo/steam.inf is what the engine advertises to a connecting client. SteamCMD
+#   owns it, and an update with validate puts Valve's copy back with appID=730, so
+#   the file is rendered again before every start. It is rendered whole rather
+#   than bound to one key on purpose: a binding is written when an operator saves
+#   the settings page, and only port and secret keys are re-written when an
+#   instance starts, so a bound appID would stay wrong after an update with
+#   nobody noticing. The version fields are the frozen app 740 build 12426148 of
+#   2023-10-12, the build a 2026 standalone client connects to; the depot has not
+#   moved since, and a module run against a newer build would have to refresh
+#   them.
+config:
+  - path: steam_appid.txt
+    template: |
+      {{ .client_app_id }}
+  - path: csgo/steam.inf
+    template: |
+      ClientVersion=1575
+      ServerVersion=1575
+      PatchVersion=1.38.8.1
+      ProductName=csgo
+      appID={{ .client_app_id }}
+      SourceRevision=8413246
+      VersionDate=Oct 12 2023
+      VersionTime=09:57:39
+
+health:
+  # CS:GO answers A2S on the game port; that is how the community browser lists
+  # it, so a server that answers nothing fails its start here instead of sitting
+  # "running" and unjoinable. No ready line is claimed: none was captured from a
+  # real run.
+  type: a2s
+  port_key: game
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 5m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # srcds on Linux is started through Valve's shell wrapper and the Windows build
+  # does not read the panel's standard input, so neither gives a console over
+  # stdin. -usercon opens the Source RCON listener on the game port's TCP side,
+  # and the panel speaks that.
+  mode: rcon
+  rcon:
+    port_key: rcon
+    password_variable: rcon_password
+
+backup:
+  # The install is 34.7 GB of re-downloadable content, so nothing under csgo/maps,
+  # csgo/materials, csgo/models or the VPKs is included. What an operator cannot
+  # get back is the configuration the panel wrote, the console scripts and mode
+  # overrides written by hand, the addons tree — Metamod, SourceMod and their
+  # plugins and admin files — and the two files that carry the app identity, so a
+  # restore of a fresh instance starts the server its players can reach. The
+  # workshop id lists and the ban files are included for the same reason: they
+  # are the operator's own data, not the depot's.
+  include:
+    - csgo/cfg
+    - csgo/addons
+    - csgo/gamemodes_server.txt
+    - csgo/banned_user.cfg
+    - csgo/banned_ip.cfg
+    - csgo/subscribed_file_ids.txt
+    - csgo/subscribed_collection_ids.txt
+    - csgo/steam.inf
+    - steam_appid.txt
+
+mods:
+  # CS:GO's server-side mods are Metamod:Source and the SourceMod plugins that
+  # load through it, plus the NoLobbyReservation plugin a 2026 standalone client
+  # needs before it will join. They are files placed under csgo/addons by hand,
+  # and SourceMod loads every plugin file in its plugins directory in filename
+  # order — folder order, not a load order a panel could reorder, and there is no
+  # game-side list to write. So the module declares the store it uses, the
+  # operator's own upload, and no activation block. Metamod's own activation is
+  # the addons/metamod.vdf file its package ships, which is part of the uploaded
+  # package rather than a setting.
+  #
+  # The Workshop is deliberately not declared as a store. A CS:GO server fetches
+  # Workshop maps itself, by id or by collection, through host_workshop_map and
+  # host_workshop_collection with a Web API key, and keeps them in its own
+  # csgo/maps/workshop tree; an item the panel downloaded somewhere else would not
+  # be the copy the server loads. Workshop items are maps, not mods. See
+  # docs/games/counter-strike-global-offensive.md.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload an addon
+
+

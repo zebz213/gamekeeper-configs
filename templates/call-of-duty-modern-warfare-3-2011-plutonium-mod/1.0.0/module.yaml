@@ -1,0 +1,656 @@
+schema: 1
+id: call-of-duty-modern-warfare-3-2011-plutonium-mod
+name: "Call of Duty: Modern Warfare 3 (2011 - Plutonium Mod)"
+version: 1.0.0
+homepage: https://plutonium.pw/docs/server/iw5/setting-up-a-server/
+description: >-
+  Call of Duty: Modern Warfare 3 dedicated server through Plutonium, the
+  community client and server project for the Call of Duty games. IW5 is the
+  engine's own name for Modern Warfare 3 and the token Plutonium's command line
+  takes. A server's content comes from Steam app 42750, "Call of Duty: Modern
+  Warfare 3 - Dedicated Server": a no-cost tool app whose depots are the game's
+  base content, one language depot and a 115 KB dedicated-server binary — which
+  is why Plutonium's own install guide points players at it as the free route to
+  the game files. Plutonium supplies the bootstrapper that runs those files
+  headless, and it lives in a per-user tree the launcher writes under the Windows
+  local app-data folder; the module makes that folder a junction into the
+  instance so the tree, and the server's own storage, stay inside it. Settings
+  live in admin/server.cfg, a console script of `set <dvar> "<value>"` lines that
+  the engine executes at start, so the panel edits the dvars it declares in place
+  and leaves every other command the file carries exactly where it was.
+platforms: [windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Every program in this deployment is a 32-bit Windows binary: Plutonium's
+    bootstrapper and the game content it loads. Nothing was attempted under
+    box64 or Windows-on-arm64, so the module claims no arm64 host.
+
+# App 42750 is the content source, not the paid multiplayer app. Its depot list
+# borrows 42690's content through `depotfromapp` + `sharedinstall`: 42682 (base
+# content, 8,456,418,603 bytes) and one language depot (42683 English,
+# 7,784,183,654) arrive beside its own 42751 (the dedicated-server binary,
+# 117,744 bytes, public build 24939921). A default English install is those
+# three, 16,240,720,001 bytes (16.24 GB); the DLC map packs sit under the paid
+# app as dlcappid-gated depots and are not installed here. Steam metadata read
+# through api.steamcmd.net/v1/info on 2026-11-17 (app change 38577523).
+steam:
+  app_id: 42750
+  install_dir: server/IW5
+
+# The install has five parts: the Steam content, the config pack Plutonium's
+# setup guide tells an operator to download (it carries admin/server.cfg and the
+# .dsr gametype recipes the map rotation names), the junction that puts
+# Plutonium's per-user tree inside the instance, the launcher itself, and the
+# one run of that launcher that writes its tree.
+#
+# The junction is what makes the launch line addressable. Plutonium's launcher
+# installs its tree under %LOCALAPPDATA%\Plutonium whatever directory the
+# launcher file sits in — that is where the vendor's own start scripts change
+# into before running bin\plutonium-bootstrapper-win32.exe — and a Windows
+# known folder is resolved through the shell API, which an environment variable
+# cannot redirect. The redirect step links that folder to <instance>/Plutonium,
+# so the bootstrapper the launcher writes and the bootstrapper this module
+# launches are the same file, and a backup reaches the server's storage.
+#
+# The launcher has to run once because nothing else creates the bootstrapper:
+# `-update-only` is the config pack's own update script, and it needs no GUI and
+# no forum login. The `run` step below does it. It starts in Plutonium/, the
+# instance side of the junction, so the directory the step starts in and the
+# %LOCALAPPDATA%\Plutonium tree the launcher writes are the same directory. The
+# program is inside the instance, the arguments are an argv with no shell, and
+# the step is bounded at 15m: a fresh tree from the CDN takes minutes.
+install:
+  - { type: steamcmd }
+  # The config pack, pinned by the commit rather than by the branch: a commit
+  # archive cannot move under the module. No sha256 is declared because GitHub's
+  # codeload archive bytes are not a contractual artefact; the commit is the pin.
+  - type: download
+    url: "https://github.com/xerxes-at/IW5ServerConfig/archive/d3c31805d02b6f6ce9d928d34e55d6b5ef78a7a8.zip"
+    path: config-pack.zip
+  # The archive wraps everything in IW5ServerConfig-<sha>/, so one leading
+  # component is dropped and admin/ lands beside main/ where the engine looks.
+  - type: extract
+    archive: config-pack.zip
+    path: server/IW5
+    strip_components: 1
+  - { type: mkdir, path: Plutonium }
+  - type: redirect
+    path: Plutonium
+    known_folder: local_app_data
+    subpath: Plutonium
+    platforms: [windows-amd64]
+  - type: download
+    url: "https://cdn.plutonium.pw/updater/plutonium.exe"
+    path: Plutonium/plutonium.exe
+  # The launcher's one run. Plutonium writes its tree to the known folder the
+  # redirect above points into the instance, so this step starts in that same
+  # tree and `bin/plutonium-bootstrapper-win32.exe` lands where the launch line
+  # asks for it. `-update-only` skips the GUI and installs without a login.
+  - type: run
+    path: Plutonium/plutonium.exe
+    args: [-update-only]
+    working_dir: Plutonium
+    timeout: 15m
+
+update:
+  # The Steam content is the game's own files. The launcher updates its own tree,
+  # so the update plan re-runs it with the same argument: skipping that would
+  # leave the bootstrapper and storage/iw5 at whatever version the install
+  # fetched. The launcher file itself is not re-downloaded; it updates in place.
+  # The junction is re-run because a Windows install whose link an operator
+  # deleted is repaired by the same plan that updates the game files.
+  - { type: steamcmd, validate: true }
+  - type: redirect
+    path: Plutonium
+    known_folder: local_app_data
+    subpath: Plutonium
+    platforms: [windows-amd64]
+  - type: run
+    path: Plutonium/plutonium.exe
+    args: [-update-only]
+    working_dir: Plutonium
+    timeout: 15m
+
+runtime:
+  # The bootstrapper is what the vendor's start script runs, not the launcher:
+  # it is the process that boots the game in dedicated mode, and it re-checks its
+  # own version on every start.
+  windows_executable: Plutonium/bin/plutonium-bootstrapper-win32.exe
+  working_dir: Plutonium
+  args:
+    # iw5mp is the multiplayer mode token. Plutonium serves this game in
+    # multiplayer only; there is no single-player or Zombies server to select.
+    - iw5mp
+    # The game directory: the folder that holds main/ and admin/. It is passed as
+    # one argument, absolute rather than relative to the working directory.
+    - "{{ .install_dir }}/server/IW5"
+    - -dedicated
+    # The server key from platform.plutonium.pw/serverkeys. One key per server:
+    # the backend uses it to register the server and it is also where the name
+    # players see is stored, so no hostname setting exists in the config.
+    - +set
+    - key
+    - "{{ .server_key }}"
+    # The mod folder the server loads, empty for the unmodified game. It is set
+    # before the config runs; the config's own `seta fs_game ""` line is left
+    # untouched, and the command line is what decides the mounted folder.
+    - +set
+    - fs_game
+    - "{{ .mod_name }}"
+    # The config file the engine executes, resolved under admin/. The panel binds
+    # that same file, so the name here is fixed and is not a setting.
+    - +set
+    - sv_config
+    - server.cfg
+    # The port is a command-line dvar, set after the config so the panel's
+    # allocation wins over anything an operator left in the file.
+    - +net_port
+    - "{{ .game_port }}"
+    # Load the first map of sv_maprotation once the config is in force; without
+    # it the server registers and then waits for a map.
+    - +start_map_rotate
+  stop:
+    # The vendor's own script keeps the server in a console window and says to
+    # close that window first, which is this signal. Not measured: the module is
+    # rendered, not run, and the bootstrapper starts the game as a child process,
+    # so the signal may reach the launcher and leave the game running. The module
+    # doc records that.
+    signal: SIGTERM
+    timeout: 45s
+
+ports:
+  # One UDP port carries the game. The vendor's start script says so itself
+  # ("will load ... and listen on port %port% UDP!"), and rcon is the Quake world
+  # rcon over that same socket, which is why the module declares no separate rcon
+  # port. The community template declares the number as both TCP and UDP; only
+  # the UDP half is the engine's.
+  - { key: game, label: Game and RCON, default: 27016, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Administration
+  - name: Rotation
+
+variables:
+  # ---- Launch-line settings: they reach the game as command-line dvars ----
+
+  - key: server_key
+    label: Plutonium server key
+    description: >-
+      Key from Plutonium's server-key page, one per server. It registers the
+      server with Plutonium's backend and authorises it; without a valid key the
+      server does not come up in the server list. The name players see is entered
+      on that page and stored with the key, so it is not a setting in the game's
+      config. The value is a secret: the panel redacts it and never shows it back.
+    type: password
+    required: true
+    group: Server
+    validation:
+      min_length: 8
+      max_length: 128
+      pattern: '^[A-Za-z0-9_.:\-]+$'
+
+  - key: mod_name
+    label: Mod folder
+    description: >-
+      Folder under mods/ that the server loads, passed as fs_game; empty starts
+      the unmodified game. The panel deploys no mods for this title: a Modern
+      Warfare 3 mod is a folder under the game directory that the engine mounts
+      by this name, with no ordered list and no activation step. Upload the folder
+      into the instance and name it here. Changing it restarts the server.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9_./\-]*$'
+
+  # ---- Server identity ----
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      Text shown on the loading screen when a player joins, as sv_motd. Empty
+      leaves the game's own loading-screen text. Colour codes are the game's own
+      caret sequence, ^1 for red through ^7 for white.
+    type: string
+    default: ""
+    group: Server
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_motd }
+    validation:
+      max_length: 256
+      pattern: '^[^"\x00\r\n;]*$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must enter to join, as g_password; empty leaves the
+      server open. The game stores it in plain text in server.cfg, so it is an
+      ordinary field and not a masked secret. It is not the RCON password.
+    type: string
+    default: ""
+    group: Server
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: g_password }
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n;]*$'
+
+  - key: max_clients
+    label: Player slots
+    description: >-
+      Slots the server admits, as sv_maxclients. The engine's own range is 2 to
+      18, and the shipped configuration sets 18; a value above 18 has no engine
+      support and the private-slot count is clamped to it.
+    type: int
+    default: 18
+    group: Server
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_maxclients }
+    validation:
+      min: 2
+      max: 18
+
+  - key: private_clients
+    label: Reserved slots
+    description: >-
+      Slots kept for players who know the private password, as sv_privateClients.
+      They count against the player limit rather than adding to it, and the engine
+      clamps the value to sv_maxclients.
+    type: int
+    default: 0
+    group: Server
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_privateClients }
+    validation:
+      min: 0
+      max: 18
+
+  - key: private_password
+    label: Reserved-slot password
+    description: >-
+      Password that unlocks the reserved slots, as sv_privatePassword. A player
+      without it still joins into the public slots, so an empty value simply makes
+      the reserved count meaningless.
+    type: string
+    default: ""
+    group: Server
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_privatePassword }
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n;]*$'
+
+  - key: say_name
+    label: Server-side say name
+    description: >-
+      Name that server-side `say` commands appear under, as sv_sayName. An admin
+      tool that talks in chat uses it, so it is what players see beside a message
+      the server sent.
+    type: string
+    default: "^7Server^7"
+    group: Server
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_sayName }
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n;]*$'
+
+  # ---- Gameplay ----
+
+  - key: team_balance
+    label: Balance teams
+    description: >-
+      Move players to keep the two teams even, as scr_teambalance. It is the one
+      gameplay rule the shipped file leaves enabled.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: scr_teambalance }
+
+  - key: allow_vote
+    label: Allow voting
+    description: >-
+      Let players vote to kick a player, restart a map or pick the next one, as
+      g_allowVote. The shipped file has it on; a server with a written rotation
+      usually turns it off so a vote cannot leave the rotation.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: g_allowVote }
+
+  - key: dead_chat
+    label: Dead players can chat
+    description: >-
+      Let players who are waiting to respawn or spectating talk to the living, as
+      g_deadChat. Off is the shipped value and the fair one: a dead player sees
+      positions the living do not.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: g_deadChat }
+
+  - key: voice
+    label: Voice chat
+    description: >-
+      Who hears in-game voice, as sv_voice: 0 disables it, 1 lets everyone hear
+      every player and 2 restricts it to each player's own team. The shipped value
+      is 2, which is what a public server wants.
+    type: int
+    default: 2
+    group: Gameplay
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_voice }
+    validation:
+      min: 0
+      max: 2
+
+  - key: voice_quality
+    label: Voice quality
+    description: >-
+      Voice codec quality from 0 to 9, as sv_voicequality. Higher is clearer and
+      costs more bandwidth per talking player; the shipped value is 3 and 9 is the
+      maximum.
+    type: int
+    default: 3
+    group: Gameplay
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_voicequality }
+    validation:
+      min: 0
+      max: 9
+
+  - key: player_collision
+    label: Player collision
+    description: >-
+      Which players collide with each other, as g_playerCollision: 0 everyone, 1
+      only enemies, 2 nobody. The shipped value is 0.
+    type: int
+    default: 0
+    group: Gameplay
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: g_playerCollision }
+    validation:
+      min: 0
+      max: 2
+
+  - key: player_ejection
+    label: Player ejection
+    description: >-
+      Which players push each other out of the way, as g_playerEjection: 0
+      everyone, 1 only enemies, 2 nobody. The shipped value is 0.
+    type: int
+    default: 0
+    group: Gameplay
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: g_playerEjection }
+    validation:
+      min: 0
+      max: 2
+
+  - key: aim_assist
+    label: Aim assist on gamepads
+    description: >-
+      Allow aim assist for players using a gamepad, as sv_allowAimAssist. Off
+      locks the option in the player's controls menu, which is how a
+      keyboard-and-mouse server keeps the field even.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_allowAimAssist }
+
+  - key: third_person_spectator
+    label: Third-person spectating
+    description: >-
+      Let spectators watch in third person, as sv_allowThirdPersonSpectator. Off
+      keeps every spectator in first person, which a competitive server prefers
+      because third person shows more of the map.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_allowThirdPersonSpectator }
+
+  - key: double_taps
+    label: Double-tap weapon switching
+    description: >-
+      Allow the double-tap gesture that switches a weapon's attachment state, as
+      sv_enableDoubleTaps. It is a gameplay option of the stock game and the
+      shipped file leaves it on.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_enableDoubleTaps }
+
+  - key: bounces
+    label: Enable bounces
+    description: >-
+      Let players bounce off geometry in the way the movement system allows, as
+      sv_enableBounces. It is off in the shipped file; a server that treats
+      movement tricks as cheating keeps it off.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_enableBounces }
+
+  # ---- Network behaviour ----
+
+  - key: timeout
+    label: Connection timeout
+    description: >-
+      Seconds a connection may stall before the player is dropped, as sv_timeout.
+      The shipped value is 20; a higher value tolerates a lossy link but holds a
+      dead slot longer.
+    type: int
+    default: 20
+    group: Network
+    unit: seconds
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_timeout }
+    validation:
+      min: 1
+      max: 600
+
+  - key: reconnect_limit
+    label: Reconnect attempts
+    description: >-
+      How many times a client may retry a connection before the server refuses it
+      for a while, as sv_reconnectlimit. The shipped value is 3.
+    type: int
+    default: 3
+    group: Network
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_reconnectlimit }
+    validation:
+      min: 0
+      max: 100
+
+  - key: pure
+    label: Verify client files
+    description: >-
+      Refuse a client whose game files differ from the server's, as sv_pure. The
+      shipped file leaves it on, which is the anti-cheat setting for a public
+      server and refuses players with modified files.
+    type: bool
+    default: true
+    group: Network
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_pure }
+
+  - key: flood_protect
+    label: Chat flood protection
+    description: >-
+      Rate-limit chat and command spam, as sv_floodProtect. On is the shipped
+      value; an external admin tool that sends many commands over rcon benefits
+      from it, because the engine drops a flood rather than answering it.
+    type: bool
+    default: true
+    group: Network
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_floodProtect }
+
+  - key: fastdownload_url
+    label: Fast download URL
+    description: >-
+      HTTP address a client fetches mod content from instead of pulling it over
+      the game port, as sv_wwwBaseURL; empty disables it. The address must serve
+      the mod's own file layout, and the mod folder it serves has to be the one
+      this server loads.
+    type: string
+    default: ""
+    group: Network
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_wwwBaseURL }
+    validation:
+      max_length: 256
+      pattern: '^(|https?://[^"\x00\r\n ;]+)$'
+
+  # ---- Administration ----
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an external admin tool sends with each rcon command, as
+      rcon_password. The engine's rcon is the Quake world rcon on the game port,
+      so the panel's own console cannot use it (its client speaks the Source
+      dialect) and this field is for a tool such as IW4MAdmin. Empty disables
+      remote commands. The game stores it in plain text; the panel writes it on
+      every save without ever reading it back.
+    type: password
+    secret: true
+    group: Administration
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: rcon_password }
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\x00\r\n;]+$'
+
+  - key: rcon_rate_limit
+    label: RCON rate limit
+    description: >-
+      Milliseconds an address must wait between rcon commands, as
+      rcon_rate_limit; 0 disables the limit and the engine's maximum is 10000. A
+      limit of 500 is the shipped value; lower it when an admin tool's commands
+      are being dropped.
+    type: int
+    default: 500
+    group: Administration
+    unit: milliseconds
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: rcon_rate_limit }
+    validation:
+      min: 0
+      max: 10000
+
+  - key: inactivity
+    label: Idle kick
+    description: >-
+      Seconds a player may sit idle before being kicked, as g_inactivity; 0
+      disables the kick. The shipped value is 420 and the engine's own range ends
+      at 10000.
+    type: int
+    default: 420
+    group: Administration
+    unit: seconds
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: g_inactivity }
+    validation:
+      min: 0
+      max: 10000
+
+  - key: kick_ban_time
+    label: Kick-ban duration
+    description: >-
+      Seconds a kicked player stays banned, as sv_kickBanTime. It applies to a
+      kick issued with a ban, not to an ordinary kick. The shipped value is 3600.
+    type: int
+    default: 3600
+    group: Administration
+    unit: seconds
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_kickBanTime }
+    validation:
+      min: 0
+      max: 3600
+
+  - key: allow_client_console
+    label: Allow the client console
+    description: >-
+      Let players open their own game console and run client commands, as
+      sv_allowClientConsole. The shipped file has it on; turning it off is what a
+      server for untrusted players does, because the console reaches commands a
+      player should not run.
+    type: bool
+    default: true
+    group: Administration
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_allowClientConsole }
+
+  - key: log_file
+    label: Game log file
+    description: >-
+      File the game writes its own match log to, as g_log, relative to the game
+      directory. An external admin tool reads it, so the name must be unique per
+      server when several instances share a machine. The panel keeps its own
+      console log separately.
+    type: string
+    default: 'logs\games_mp.log'
+    group: Administration
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: g_log }
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[^"\x00\r\n;]+$'
+
+  - key: log_sync
+    label: Log flush mode
+    description: >-
+      How often the game flushes its match log, as g_logSync: 0 only at the end of
+      a match, 1 when the buffer fills, 2 after every write and 3 appends to the
+      previous log. The shipped value is 1; an admin tool tailing the file wants
+      2, and 3 is what keeps a log across restarts.
+    type: int
+    default: 1
+    group: Administration
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: g_logSync }
+    validation:
+      min: 0
+      max: 3
+
+  # ---- Rotation ----
+
+  - key: maprotation
+    label: Map rotation
+    description: >-
+      The rotation the server walks, as sv_maprotation, started by the launch
+      line's start_map_rotate. The value is a list of tokens the engine reads in
+      order: `dsr <recipe>` selects a gametype recipe from admin/ for the maps
+      that follow it and `map <mapname>` loads a map, so `dsr TDM_default map
+      mp_rust map mp_terminal_cls` is a two-map team-deathmatch rotation. A second
+      `dsr` token mid-rotation switches mode. The default is the shipped file's
+      own rotation: team deathmatch, then the five maps Plutonium restores
+      followed by fourteen base maps. A map the server does not have ends the
+      rotation at that point.
+    type: string
+    default: "dsr TDM_default map mp_rust map mp_terminal_cls map mp_alpha map mp_bootleg map mp_bravo map mp_carbon map mp_dome map mp_exchange map mp_hardhat map mp_interchange map mp_lambeth map mp_mogadishu map mp_paris map mp_plaza2 map mp_radar map mp_seatown map mp_underground map mp_village"
+    group: Rotation
+    file: { path: server/IW5/admin/server.cfg, format: cod, key: sv_maprotation }
+    validation:
+      min_length: 1
+      max_length: 2048
+      pattern: '^[^"\x00\r\n;]+$'
+
+# server.cfg is executed as console commands, so nothing renders it: every dvar
+# above is bound to its `set` or `seta` line and the panel edits that one value in
+# place. Comment banners, the operator's own rconWhitelistAdd lines, a
+# commented-out setting, the `logfile` switch the module does not expose and the
+# file's order all survive a save by construction.
+
+# No health probe and no query. This build answers no A2S query — its browser is
+# Plutonium's own master server — and no readiness line was captured from a real
+# run, so a declared pattern would either never pass or pass on a socket that is
+# open before a player can join. The doc records the same gap for the console.
+
+console:
+  # The bootstrapper is a console program whose own exit path is the `quit`
+  # command, so the panel writes to its standard input. The server's remote
+  # console is a separate thing (Quake RCON on the game port, with rcon_password
+  # in the script) and no transport for it is implemented here.
+  mode: stdin
+
+backup:
+  # The 16 GB of Steam content is re-downloadable. What an operator cannot get
+  # back is the configuration and gametype recipes the panel and the operator
+  # wrote under admin/, the mod folders, and the statistics and settings
+  # Plutonium keeps under its own storage directory. The game's log directory is
+  # excluded: it is written on every match and can be large.
+  include:
+    - server/IW5/admin
+    - server/IW5/mods
+    - Plutonium/storage
+  exclude:
+    - server/IW5/logs

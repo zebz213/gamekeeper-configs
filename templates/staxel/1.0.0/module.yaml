@@ -1,0 +1,220 @@
+schema: 1
+id: staxel
+name: Staxel Dedicated Server
+version: 1.0.0
+homepage: https://playstaxel.com
+description: >-
+  Staxel's dedicated server: the game's own Steam app (405710, a paid title)
+  rather than a separate Tool, whose player is a .NET Framework assembly,
+  bin/Staxel.Server.exe. Linux runs it on the host's Mono — an unsupported but
+  working setup the game's own wiki documents — and Windows runs the same .exe
+  on the .NET Framework the system ships, so the mono runtime is declared for
+  linux-amd64 only. Every server option is a --key=value launch argument: the
+  port, the server name, the world name, the join password, the player limit,
+  forced creative mode, the public listing, UPnP and weak authentication. There
+  is no settings file to bind. The depots already carry the FNA native
+  libraries this build binds, so the module points LD_LIBRARY_PATH into the
+  installed tree and fetches no second artifact; the app is not free, so an
+  install needs a Steam account that owns Staxel.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 405710 publishes x86_64 content for Windows and macOS plus the
+    StaxelCE tree for Linux; nothing in the three depots is an arm64 build,
+    and Mono is an operating-system package the panel provisions nothing for.
+    No arm64 host was tested, so the module claims none.
+
+# Read from api.steamcmd.net/v1/info/405710 on 2026-11-19 and pinned by
+# t_7cd49f7c the same day: type Game, not free to download, public build
+# 16944891 (2025-01-08) mounting three shared depots — 405711 Staxel Content
+# 1,107,894,728 bytes, 405712 Staxel Binary 181,483,234 and 405713 Staxel CE
+# 770,837,475, 2,060,215,437 bytes in all. None of the three carries an OS
+# restriction, so no force_platform is needed and SteamCMD's host default
+# installs the whole tree. The app is paid, so an anonymous login answers
+# "No subscription" and an install needs an owning account.
+steam:
+  app_id: 405710
+  install_dir: "405710"
+
+install:
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+# The player is a .NET Framework assembly. Mono is the host's package: the
+# panel prepends `mono`, checks `mono --version` and refuses an install or a
+# start on a host without it. Windows needs none of that and runs the .exe.
+runtimes:
+  - kind: mono
+    versions: [6]
+    platforms: [linux-amd64]
+
+runtime:
+  # The server starts from bin/, where the depot puts it beside its content
+  # and its library directory, and resolves LocalContent/ and bin/lib64
+  # against that working directory.
+  executable: 405710/bin/Staxel.Server.exe
+  windows_executable: 405710/bin/Staxel.Server.exe
+  working_dir: 405710/bin
+  args:
+    # Every server option is one --key=value token, the form the game's own
+    # wiki documents and the server wizard writes. Values are always stated,
+    # so no argument renders empty.
+    - "--port={{ .game_port }}"
+    - "--name={{ .server_name }}"
+    - "--storage={{ .world }}"
+    - "--playerlimit={{ .player_limit }}"
+    - "--creative={{ .creative }}"
+    - "--public={{ .public }}"
+    - "--upnp={{ .upnp }}"
+    - "--weakAuthentication={{ .weak_auth }}"
+    # No password means no --password token at all. A password variable cannot
+    # carry a default, so the token is conditional; the conditional also leaves
+    # one empty argv entry, which the server's own token scanner has no flag to
+    # match. Neither this title's install (paid) nor a Mono run was available to
+    # measure it, so the token is kept last and the render test asserts that no
+    # --password is passed when the field is empty.
+    - '{{ if .password }}--password={{ .password }}{{ end }}'
+  env:
+    # Depot 405713 already ships the FNA natives this September-2021 binary
+    # binds (libSDL2-2.0.so.0, libFNA3D.so.0, libFAudio.so.0, the Plukit
+    # natives and libsteam_api.so) under StaxelCE/Linux_64bit_FNA/lib64.
+    # Mono adds no library path of its own, so the module names it. The match
+    # between the libs and the binary is inferred from the shared build cycle,
+    # not measured: the app is paid, and no owning account was available.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/405710/StaxelCE/Linux_64bit_FNA/lib64"
+    # The server is a Steamworks game server; the vendor template and every
+    # Linux recipe set the app id so libsteam_api initializes without a client.
+    SteamAppId: "405710"
+  stop:
+    # The game's own documented stop is Ctrl+C in its console, after which it
+    # "takes a few moments to save everything", so the signal is SIGINT with
+    # room for that save. The panel escalates to a kill on the timeout.
+    signal: SIGINT
+    timeout: 120s
+  ready_delay: 5s
+
+ports:
+  # The game's default and only listener: TCP 38465.
+  - { key: game, label: Game traffic, default: 38465, protocol: tcp }
+
+console:
+  # The server has a console: admin commands are typed into it, and Ctrl+C in
+  # it is the documented stop.
+  mode: stdin
+
+health:
+  # Readiness is the line the server prints once it is listening; the vendor
+  # template's own ready expression is this exact string.
+  type: none
+  log_pattern: '^Server ready\.$'
+  ready_timeout: 10m
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Access
+  - name: Network
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server reports to the public listing, passed as --name. The game
+      uses it only when the server is public; a private server is joined by
+      address. The build publishes no length rule, so the panel only refuses an
+      empty or multi-line value.
+    type: string
+    required: true
+    default: Staxel Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: world
+    label: World name
+    description: >-
+      The save the server loads, and creates when it does not exist, passed as
+      --storage. It is a name inside the server's own content directory, not a
+      path: two instances that name the same world share it. The game's own
+      default when the flag is absent is "server", which is what this default
+      states explicitly.
+    type: string
+    required: true
+    default: server
+    group: World
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^/\\\x00\r\n]+$'
+
+  - key: password
+    label: Join password
+    description: >-
+      Password players must enter to join, passed as --password. Empty leaves
+      the server open, and the module then passes no --password token at all.
+      The value is a launch argument, so it appears on the host's own process
+      list.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+
+  - key: player_limit
+    label: Player limit
+    description: >-
+      Players that may be online at once, passed as --playerlimit. The game's
+      server wizard ships 4; the panel refuses less than 1 and leaves the upper
+      bound to the server, which publishes none.
+    type: int
+    default: 4
+    group: Server
+    validation:
+      min: 1
+
+  - key: creative
+    label: Creative mode
+    description: >-
+      Force creative mode on or off for the world, passed as --creative. The
+      server wizard also offers "keep the world's setting"; a launch line can
+      only state a value, so this setting always states one, and false is the
+      value a new world starts with.
+    type: select
+    options: ["false", "true"]
+    default: "false"
+    group: World
+
+  - key: public
+    label: List the server publicly
+    description: >-
+      Registers the server with the public listing, passed as --public. Off
+      keeps it reachable only by address and port, which is what a private
+      group and a server behind Hamachi or a VPN want.
+    type: bool
+    default: false
+    group: Network
+
+  - key: upnp
+    label: Attempt UPnP port forwarding
+    description: >-
+      Asks the server to open its port on a UPnP router, passed as --upnp. On a
+      host with a real router in front of it, forwarding the port yourself is
+      the reliable route; the wizard's own port test reports whether it worked.
+    type: bool
+    default: false
+    group: Network
+
+  - key: weak_auth
+    label: Allow unauthenticated players
+    description: >-
+      Lets players running the game in offline mode connect, passed as
+      --weakAuthentication. It is off by default and the game's own wiki calls
+      enabling it insecure, because such a player's identity is not verified
+      by Steam.
+    type: bool
+    default: false
+    group: Access

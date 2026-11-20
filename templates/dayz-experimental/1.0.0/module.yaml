@@ -1,0 +1,676 @@
+schema: 1
+id: dayz-experimental
+name: "DayZ (Experimental)"
+version: 1.0.0
+homepage: "https://community.bohemia.net/wiki/DayZ:Server_Configuration"
+description: >-
+  DayZ dedicated server on the Experimental branch — SteamCMD app 1042420, a free
+  Tool whose Steam parent is 1024020, the Experimental build of the game. It is
+  the same server program as the stable Tool (223350): DayZServer on Linux,
+  DayZServer_x64.exe on Windows, one serverDZ.cfg in Bohemia's SQF-style format
+  with the map inside a class Missions block, the game port on the launch line and
+  the Steam query port in that file. What changes is the channel: a separate app
+  with its own depots, a server that registers as the Experimental product, and
+  mods that come from the game's Workshop on app 221100 with the experimental
+  build of each mod inside the same item.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 1042420's depots name linux and windows only — 1042421 is the shared
+    content, 1042422 the Linux binaries, 1042423 the Windows ones, and 1042424
+    (the SGZ depot) carries no OS filter but no arm64 build either. Bohemia
+    publishes no arm64 DayZ server. Nothing was attempted with box64 or FEX.
+
+# The server app has no install subdirectory: DayZServer, addons/, keys/ and
+# serverDZ.cfg land as siblings at the instance root, exactly as the stable Tool's
+# tree does.
+steam:
+  app_id: 1042420
+  install_dir: .
+
+runtime:
+  # The depot's Linux entry point, the program Bohemia and every server guide
+  # start. The engine binary beside it is not the server.
+  executable: DayZServer
+  windows_executable: DayZServer_x64.exe
+  # -config, -profiles, -BEpath, -storage and the mod folders all resolve against
+  # the directory the server was started in, which is the instance root.
+  working_dir: "."
+  env:
+    # The shared objects sit in linux64/ and nothing on the launch line names that
+    # directory. The agent's own environment never reaches the game, so the value
+    # replaces it; the system loader still finds the C library through its cache.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64"
+    # The server identifies as the Experimental product (app 1024020), which is the
+    # seed's own value for this title and the reason a server started here is
+    # listed as an Experimental server. It is inert on a build that resolves its
+    # app id from its own files.
+    SteamAppId: "1024020"
+  args:
+    # Bohemia's own documentation says the config file's name means nothing and
+    # the server will not launch without this flag, so the module names the file it
+    # writes rather than trusting the depot's copy.
+    - "-config=serverDZ.cfg"
+    - "-port={{ .game_port }}"
+    # Logs, the player database and BattlEye's active config land in the profile
+    # directory; inside the instance it is part of the backup.
+    - "-profiles=profiles"
+    - "-BEpath=battleye"
+    # Persistence outside the depot's mission folders, which an update may rewrite.
+    - "-storage=storage"
+    - "-doLogs"
+    - "-adminLog"
+    # Ends a server frozen for five minutes and writes a dump — the only liveness
+    # check the game offers a supervisor.
+    - "-freezeCheck"
+    # The ordered mod lists as the engine reads them: semicolon-separated folders,
+    # left to right, one argv entry each so no shell sees the semicolons.
+    - "-mod={{ .mods }}"
+    - "-serverMod={{ .server_mods }}"
+  stop:
+    # SIGTERM is what a supervisor has. The game's graceful stop is the #shutdown
+    # console command (or the countdown in a mission's messages.xml), and the
+    # schema has no stop command; the operator's Console tab carries it.
+    signal: SIGTERM
+    timeout: 60s
+  # A server loads a world before it accepts connections; the game's quick-start
+  # note puts that at 30-90 seconds. A process that dies inside this window is a
+  # failed start, not a running server.
+  ready_delay: 30s
+
+ports:
+  # The game port is the number on the launch line. The engine derives its
+  # neighbours from it; this schema has no port-offset form, so those are described
+  # in the page rather than declared as allocations the game would not bind.
+  - { key: game, label: Game, default: 2302, protocol: udp }
+  # The Steam query port is a key in serverDZ.cfg. A server whose query port is
+  # blocked runs and is never listed, so the panel's allocation is carried into the
+  # file by the variable below.
+  - { key: query, label: Steam query, default: 27016, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Rules
+  - name: Time
+  - name: Network
+  - name: Logging
+  - name: Missions
+  - name: Mods
+
+variables:
+  # Argument-backed: Bohemia documents the mod lists as launch arguments, and DayZ
+  # has no activation file for the Mods view to own.
+  - key: mods
+    label: Mod folders
+    description: >-
+      Mods every player must also run, as folders relative to the server directory
+      separated by semicolons, for example @CF;@Expansion. Load order is left to
+      right, and a mod another mod depends on has to come first. Empty runs with no
+      mods. Each mod's experimental build is selected inside its own Workshop item,
+      so the folder has to be one that matches this server's build.
+    type: string
+    default: ""
+    flag: "-mod"
+    group: Mods
+    validation:
+      max_length: 2000
+      pattern: '^[^"\x00\r\n]*$'
+  - key: server_mods
+    label: Server-only mods
+    description: >-
+      Mods the server loads without sending them to clients, as the same
+      semicolon-separated folder list. A server-side mod only the host needs belongs
+      here rather than in the list above.
+    type: string
+    default: ""
+    flag: "-serverMod"
+    group: Mods
+    validation:
+      max_length: 2000
+      pattern: '^[^"\x00\r\n]*$'
+
+  # serverDZ.cfg, the game's own file. Only the keys declared here are written on a
+  # save; comments, key order, the class Missions block and every undeclared key
+  # come back byte for byte.
+  - key: hostname
+    label: Server name
+    description: >-
+      Name the server is listed under in the game's browser. Bohemia's reference
+      file ships a placeholder, so a fresh instance shows whatever this field holds.
+    type: string
+    required: true
+    default: DayZ server
+    group: Server
+    file: { path: serverDZ.cfg, format: sqf, key: hostname }
+    validation:
+      min_length: 1
+      max_length: 100
+      pattern: '^[^"\x00\r\n]*$'
+  - key: description
+    label: Browser description
+    description: >-
+      Text shown on the server's browser detail page. Bohemia's page documents a
+      backslash-n sequence for a line break and 255 characters as the limit.
+    type: string
+    default: ""
+    group: Server
+    file: { path: serverDZ.cfg, format: sqf, key: description }
+    validation:
+      max_length: 255
+      pattern: '^[^"\x00\r\n]*$'
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may be connected at once. The game's documented range is 1 to
+      60 and its own reference file uses 60; each player adds roughly 50-100 MB of
+      memory on the server.
+    type: int
+    default: 60
+    group: Server
+    file: { path: serverDZ.cfg, format: sqf, key: maxPlayers }
+    validation:
+      min: 1
+      max: 60
+  - key: battleye
+    label: BattlEye anti-cheat
+    description: >-
+      Start BattlEye with the server, which is the game's default. Its bans, RCON
+      settings and filters live in battleye/ under the instance and are not part of
+      this module.
+    type: int
+    default: 1
+    group: Server
+    file: { path: serverDZ.cfg, format: sqf, key: BattlEye }
+    validation:
+      min: 0
+      max: 1
+
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must enter to join. Empty means the server is open. The game
+      keeps it in plain text in serverDZ.cfg.
+    type: string
+    default: ""
+    group: Access
+    file: { path: serverDZ.cfg, format: sqf, key: password }
+    validation:
+      max_length: 128
+      pattern: '^[^"\x00\r\n]*$'
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password for the #login command, which is how an admin gains the kick, ban and
+      shutdown commands. Empty leaves the server without an admin login, and an
+      operator then cannot send #shutdown from the console either. Plain text in
+      serverDZ.cfg, so it is an ordinary string rather than a secret the panel hides:
+      anyone with the file manager can read it.
+    type: string
+    default: ""
+    group: Access
+    file: { path: serverDZ.cfg, format: sqf, key: passwordAdmin }
+    validation:
+      max_length: 128
+      pattern: '^[^"\x00\r\n]*$'
+  - key: enable_whitelist
+    label: Whitelist
+    description: >-
+      Only players named in whitelist.txt may connect. The file holds one player UID
+      per line at the instance root; this module does not edit it.
+    type: int
+    default: 0
+    group: Access
+    file: { path: serverDZ.cfg, format: sqf, key: enableWhitelist }
+    validation:
+      min: 0
+      max: 1
+  - key: disable_banlist
+    label: Ignore ban list
+    description: >-
+      Turn off ban.txt, so a ban written to the file is not enforced. Bohemia's
+      reference file writes this one as true/false rather than 0/1.
+    type: bool
+    default: false
+    group: Access
+    file: { path: serverDZ.cfg, format: sqf, key: disableBanlist }
+  - key: disable_prioritylist
+    label: Ignore priority list
+    description: >-
+      Turn off priority.txt, which puts named players at the front of the login
+      queue. The file sits at the instance root and holds the same player ids as
+      whitelist.txt.
+    type: bool
+    default: false
+    group: Access
+    file: { path: serverDZ.cfg, format: sqf, key: disablePrioritylist }
+
+  - key: force_same_build
+    label: Require the same build
+    description: >-
+      Refuse a client whose game build differs from the server's. On this title it
+      is the setting that keeps a stable client off an experimental server, and the
+      game's reference keeps it on.
+    type: int
+    default: 1
+    group: Rules
+    file: { path: serverDZ.cfg, format: sqf, key: forceSameBuild }
+    validation:
+      min: 0
+      max: 1
+  - key: allow_file_patching
+    label: Allow file patching
+    description: >-
+      Admit clients started with -filePatching, which loads unpacked data instead of
+      the packed files. The reference line shows 1; the module defaults to 0 because
+      a server that admits patched clients is the wider door.
+    type: int
+    default: 0
+    group: Rules
+    file: { path: serverDZ.cfg, format: sqf, key: allowFilePatching }
+    validation:
+      min: 0
+      max: 1
+  - key: disable_von
+    label: Disable voice chat
+    description: >-
+      Turn the in-game voice channel off for everyone. Its quality comes from the
+      codec setting, which this module does not expose because the vendor page
+      documents two ranges for it (0-20 in the reference block, 0-30 in the
+      parameter list).
+    type: int
+    default: 0
+    group: Rules
+    file: { path: serverDZ.cfg, format: sqf, key: disableVoN }
+    validation:
+      min: 0
+      max: 1
+  - key: disable_third_person
+    label: Disable third person
+    description: >-
+      Force first-person only. Bohemia added a newer thirdPersonView key that can
+      also allow third person in vehicles, and the engine reads both; this module
+      writes the older key and leaves the newer one to the file.
+    type: int
+    default: 0
+    group: Rules
+    file: { path: serverDZ.cfg, format: sqf, key: disable3rdPerson }
+    validation:
+      min: 0
+      max: 1
+  - key: disable_crosshair
+    label: Disable crosshair
+    description: >-
+      Remove the crosshair for every player, the usual companion to first-person
+      only.
+    type: int
+    default: 0
+    group: Rules
+    file: { path: serverDZ.cfg, format: sqf, key: disableCrosshair }
+    validation:
+      min: 0
+      max: 1
+  - key: disable_personal_light
+    label: Disable personal light
+    description: >-
+      Remove the faint glow each player carries at night. The game's reference sets
+      1, and a survival server normally keeps it off.
+    type: int
+    default: 1
+    group: Rules
+    file: { path: serverDZ.cfg, format: sqf, key: disablePersonalLight }
+    validation:
+      min: 0
+      max: 1
+  - key: lighting_config
+    label: Night lighting
+    description: >-
+      0 for brighter nights with visible moonlight, 1 for nights dark enough to need
+      a light source, 2 for the lighting the Sakhal map was built for. A mission's
+      own cfggameplay.json overrides this when the gameplay file is enabled.
+    type: select
+    default: "0"
+    options: ["0", "1", "2"]
+    group: Rules
+    file: { path: serverDZ.cfg, format: sqf, key: lightingConfig }
+  - key: respawn_time
+    label: Respawn delay
+    description: >-
+      Seconds a dead player waits before the respawn button becomes available. The
+      game's reference uses 5.
+    type: int
+    default: 5
+    unit: seconds
+    group: Rules
+    file: { path: serverDZ.cfg, format: sqf, key: respawnTime }
+    validation:
+      min: 0
+      max: 600
+  - key: disable_respawn_dialog
+    label: Disable the respawn dialog
+    description: >-
+      Skip the respawn screen and spawn a new character at a random point, which is
+      a hardcore server's choice rather than the default.
+    type: int
+    default: 0
+    group: Rules
+    file: { path: serverDZ.cfg, format: sqf, key: disableRespawnDialog }
+    validation:
+      min: 0
+      max: 1
+  - key: disable_base_damage
+    label: Indestructible bases
+    description: >-
+      Stop damage and destruction of player-built fences and watchtowers. Tents,
+      barrels and sea chests have their own key below.
+    type: int
+    default: 0
+    group: Rules
+    file: { path: serverDZ.cfg, format: sqf, key: disableBaseDamage }
+    validation:
+      min: 0
+      max: 1
+  - key: disable_container_damage
+    label: Indestructible containers
+    description: >-
+      Stop damage and destruction of tents, barrels, wooden crates and sea chests.
+    type: int
+    default: 0
+    group: Rules
+    file: { path: serverDZ.cfg, format: sqf, key: disableContainerDamage }
+    validation:
+      min: 0
+      max: 1
+  - key: enable_cfg_gameplay_file
+    label: Load the mission gameplay file
+    description: >-
+      Read cfggameplay.json from the mission folder, which overrides stamina,
+      building and world tuning and replaces the night lighting above. Off means the
+      mission's file is ignored.
+    type: int
+    default: 0
+    group: Rules
+    file: { path: serverDZ.cfg, format: sqf, key: enableCfgGameplayFile }
+    validation:
+      min: 0
+      max: 1
+
+  - key: server_time
+    label: Start time
+    description: >-
+      SystemTime takes the host's clock. A fixed time is written YYYY/MM/DD/HH/MM,
+      for example 2024/6/15/12/0 for a server that always starts at noon.
+    type: string
+    default: SystemTime
+    group: Time
+    file: { path: serverDZ.cfg, format: sqf, key: serverTime }
+    validation:
+      min_length: 1
+      max_length: 32
+      pattern: '^(SystemTime|[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}/[0-9]{1,2}/[0-9]{1,2})$'
+  - key: server_time_persistent
+    label: Persist the clock
+    description: >-
+      Save the in-game clock between restarts and resume from it. Off means every
+      start begins at the start time above.
+    type: int
+    default: 0
+    group: Time
+    file: { path: serverDZ.cfg, format: sqf, key: serverTimePersistent }
+    validation:
+      min: 0
+      max: 1
+
+  # steamQueryPort is carried by the port allocation, not by a default: the field
+  # is read-only and the panel writes its number on create and on every later save.
+  - key: steam_query
+    label: Steam query port
+    description: >-
+      The UDP port Steam uses to query the server for the browser. DayZ lists a
+      server by this number rather than by the game port, so a server whose query
+      port is blocked runs perfectly and never appears. The panel allocates it.
+    type: int
+    port: query
+    group: Network
+    file: { path: serverDZ.cfg, format: sqf, key: steamQueryPort }
+  - key: multithreaded_replication
+    label: Multithreaded replication
+    description: >-
+      Spread network object replication across worker threads. The game's reference
+      keeps it on, and the thread count comes from dayzsettings.xml.
+    type: bool
+    default: true
+    group: Network
+    file: { path: serverDZ.cfg, format: sqf, key: multithreadedReplication }
+  - key: simulated_players_batch
+    label: Players simulated per frame
+    description: >-
+      A cap on how many players the server simulates in one frame, which trades
+      smoothness at high population for CPU headroom. The game's reference uses 20.
+    type: int
+    default: 20
+    group: Network
+    file: { path: serverDZ.cfg, format: sqf, key: simulatedPlayersBatch }
+    validation:
+      min: 1
+      max: 500
+  - key: network_range_near
+    label: Near network bubble
+    description: >-
+      Metres at which nearby inventory carriers such as backpacks are spawned and
+      despawned. The game's default is 150.
+    type: int
+    default: 150
+    group: Network
+    file: { path: serverDZ.cfg, format: sqf, key: networkRangeNear }
+    validation:
+      min: 10
+      max: 5000
+  - key: network_range_far
+    label: Far network bubble
+    description: >-
+      Metres at which other objects are spawned and despawned. The game's default is
+      1000, and it is the number most often lowered to save server bandwidth.
+    type: int
+    default: 1000
+    group: Network
+    file: { path: serverDZ.cfg, format: sqf, key: networkRangeFar }
+    validation:
+      min: 10
+      max: 10000
+  - key: default_visibility
+    label: Terrain view distance
+    description: >-
+      Highest terrain render distance the server allows, in metres. A client whose
+      own setting is lower keeps its lower value. The game's default is 1375.
+    type: int
+    default: 1375
+    group: Network
+    file: { path: serverDZ.cfg, format: sqf, key: defaultVisibility }
+    validation:
+      min: 500
+      max: 10000
+
+  - key: timestamp_format
+    label: Log timestamp format
+    description: >-
+      How each line of the server's .RPT log is stamped: Full or Short. A stamp is
+      what makes two servers' logs comparable when they are collected together.
+    type: select
+    default: Short
+    options: [Full, Short]
+    group: Logging
+    file: { path: serverDZ.cfg, format: sqf, key: timeStampFormat }
+  - key: log_file
+    label: Console log file
+    description: >-
+      Name of the file the server writes its console output to, inside the profile
+      directory. Empty disables the file. The panel shows the same output live.
+    type: string
+    default: server_console.log
+    group: Logging
+    file: { path: serverDZ.cfg, format: sqf, key: logFile }
+    validation:
+      max_length: 128
+      pattern: '^[^"\\/\x00\r\n]*$'
+  - key: log_players
+    label: Log the player count
+    description: >-
+      Write the connected player count to the log every so many seconds. 0 turns it
+      off. The -doLogs launch flag this module always passes is what enables the
+      logging keys.
+    type: int
+    default: 0
+    unit: seconds
+    group: Logging
+    file: { path: serverDZ.cfg, format: sqf, key: logPlayers }
+    validation:
+      min: 0
+      max: 3600
+  - key: log_memory
+    label: Log memory usage
+    description: >-
+      Write the server's memory usage to the log every so many seconds. 0 turns it
+      off, and it is the cheap way to size a server against its player count.
+    type: int
+    default: 0
+    unit: seconds
+    group: Logging
+    file: { path: serverDZ.cfg, format: sqf, key: logMemory }
+    validation:
+      min: 0
+      max: 3600
+  - key: log_average_fps
+    label: Log average server FPS
+    description: >-
+      Write the server's average FPS to the log every so many seconds. 0 turns it
+      off, and a low number here is what a struggling server shows.
+    type: int
+    default: 0
+    unit: seconds
+    group: Logging
+    file: { path: serverDZ.cfg, format: sqf, key: logAverageFps }
+    validation:
+      min: 0
+      max: 3600
+  - key: admin_log_player_hits_only
+    label: "Admin log: player hits only"
+    description: >-
+      Record player-versus-player hits in the admin log and leave hits on infected
+      and animals out. The -adminLog launch flag this module always passes is what
+      enables the admin log.
+    type: int
+    default: 0
+    group: Logging
+    file: { path: serverDZ.cfg, format: sqf, key: adminLogPlayerHitsOnly }
+    validation:
+      min: 0
+      max: 1
+  - key: admin_log_placement
+    label: "Admin log: placements"
+    description: >-
+      Record traps, tents and other placements in the admin log.
+    type: int
+    default: 0
+    group: Logging
+    file: { path: serverDZ.cfg, format: sqf, key: adminLogPlacement }
+    validation:
+      min: 0
+      max: 1
+  - key: admin_log_build_actions
+    label: "Admin log: base building"
+    description: >-
+      Record base building, dismantling and destruction in the admin log.
+    type: int
+    default: 0
+    group: Logging
+    file: { path: serverDZ.cfg, format: sqf, key: adminLogBuildActions }
+    validation:
+      min: 0
+      max: 1
+  - key: admin_log_player_list
+    label: "Admin log: player list"
+    description: >-
+      Write the connected players and their positions to the admin log every five
+      minutes.
+    type: int
+    default: 0
+    group: Logging
+    file: { path: serverDZ.cfg, format: sqf, key: adminLogPlayerList }
+    validation:
+      min: 0
+      max: 1
+
+  - key: mission_template
+    label: Map
+    description: >-
+      Mission the server loads, written as the folder name under mpmissions/. The
+      base game ships dayzOffline.chernarusplus; dayzOffline.enoch (Livonia),
+      dayzOffline.sakhal (Frostline) and dayzOffline.nasdara (Badlands) ship with
+      their maps, and a community map is its own folder name. The value has to match
+      a folder exactly, or the server starts with no world.
+    type: string
+    required: true
+    default: dayzOffline.chernarusplus
+    group: Missions
+    file: { path: serverDZ.cfg, format: sqf, section: Missions/DayZ, key: template }
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[A-Za-z0-9_][A-Za-z0-9_.-]*$'
+
+install:
+  # One SteamCMD app, free and a Tool of its own: 1042421 is the shared content,
+  # 1042422 the Linux binaries, 1042423 the Windows ones and 1042424 the SGZ depot,
+  # which has no OS filter and stages on both. No game purchase is involved.
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  # The dedicated server reads its admin commands from its own console, including
+  # #login and #shutdown, and the panel can write a line to a stdin console. The
+  # module's own stop is the signal above because the schema has no stop command.
+  mode: stdin
+
+queries:
+  # The Steam query port the game is told to listen on, answered by the server
+  # browser's A2S query. Declared for the player roster; nothing at this tier has
+  # watched it answer, so it is not also the health gate.
+  - { type: a2s, port_key: query, timeout: 3s }
+
+backup:
+  # The install is Steam content and comes back with a validate update. What a
+  # restore cannot recreate is the operator's material: the settings file, the
+  # profile (logs, player database, BattlEye's active config), the persistence root
+  # this module points the game at, the signature keys, the BattlEye directory and
+  # the mission folders with the economy files an operator edits.
+  include:
+    - serverDZ.cfg
+    - profiles
+    - storage
+    - keys
+    - battleye
+    - mpmissions
+
+health:
+  # No probe and no log pattern: the server answers A2S on the query port, but
+  # nothing at this tier has watched it do so, and a gate that never passes stops a
+  # healthy server for good. The runtime's ready delay covers the boot.
+  type: none
+
+mods:
+  # The game loads its own mods and nothing is injected. The order lives on the
+  # launch line in -mod= and -serverMod=; DayZ has no activation file, so there is no
+  # activation block and the two variables above are the list.
+  loader: none
+  sources:
+    # DayZ mods are published on the Workshop of the game's own application, 221100
+    # — the Community Framework item (1559212036) is one confirmed example, and a
+    # mod's experimental build ships inside the same item. App 1024020 has no
+    # browsable Workshop of its own and app 1042420 has none at all, so neither is
+    # a store id.
+    - { provider: workshop, app_id: 221100 }
+    - { provider: manual }

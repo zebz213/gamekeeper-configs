@@ -1,0 +1,384 @@
+schema: 1
+id: team-fortress-classic
+name: Team Fortress Classic
+version: 1.0.0
+homepage: https://store.steampowered.com/app/20/Team_Fortress_Classic/
+description: >-
+  Team Fortress Classic dedicated server, the GoldSrc engine's hlds installed
+  from Steam app 90 with the tfc mod selected. That one SteamCMD application
+  stages four things into one directory: the HLDS binaries (app 90), the
+  Half-Life base content the engine loads from valve/ (shared depot of app 70),
+  the Team Fortress Classic content the server runs from tfc/ (shared depot of
+  app 20) and the shared Linux Steam library depot — 787 MB, downloaded
+  anonymously. The Linux engine is a 32-bit x86 program, so an amd64 host needs
+  the i386 C and C++ runtime and an arm64 host is not offered. The server takes
+  one UDP port: the game protocol, Steam queries and rcon all arrive on it, and
+  the panel's console does not need rcon at all because the engine reads
+  commands from standard input. Operator settings live in tfc/server.cfg, the
+  console script the engine executes when the server starts; the panel edits
+  that file in place, changing only the commands it declares, so a command it
+  does not declare, a comment and the file's own order survive a save.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Depot 4 is a 32-bit x86 ELF (hlds_linux is i386 and needs
+    /lib/ld-linux.so.2 beside lib32gcc-s1 and lib32stdc++6). An amd64 host runs
+    it through the i386 loader, which is the measured path for this engine; an
+    arm64 host would need an x86 emulation layer this module does not declare,
+    and no arm64 host was tried.
+
+steam:
+  # App 90 is the free "Half-Life Dedicated Server" tool, installed by an
+  # anonymous SteamCMD login. One install can host several GoldSrc games because
+  # each game's content is a depot of its own.
+  app_id: 90
+  install_dir: .
+  # The tfc content is depot 21 of app 20, and api.steamcmd.net/v1/info/90
+  # records it under config.mod "tfc", so app_update 90 alone installs only the
+  # depots that name no mod. The same shape is measured for czero: an
+  # app_update 90 wrote valve/ and cstrike/ and no czero/ at all, and
+  # app_set_config 90 mod czero added it. The game's store entry is paid, but a
+  # borrowed mod depot under the free app 90 came down on an anonymous login in
+  # that measured run; a tfc install was not made here, so the catalogue row and
+  # the page say rendered rather than runtime-verified.
+  mod: tfc
+
+# Depot facts, read on 2026-11-18. api.steamcmd.net/v1/info/90 (change
+# 38905983): depot 4 is the Linux engine (36,583,373 bytes), depot 5 the Windows
+# one (16,173,789) and 1006 the borrowed Linux Steam library depot
+# (111,284,048, from app 1007). By the czero measurement the same install also
+# stages the two shared mod depots: depot 1 of app 70 (Half-Life base content,
+# 513,399,519 bytes — the valve/ folder the engine starts from) and depot 21 of
+# app 20 (the tfc folder, 125,934,169). A Linux install therefore measures
+# 36,583,373 + 111,284,048 + 513,399,519 + 125,934,169 = 787,201,109 bytes, the
+# figure the catalogue row carries.
+install:
+  - { type: steamcmd, app_id: 90 }
+update:
+  - { type: steamcmd, app_id: 90, validate: true }
+
+runtime:
+  # The engine itself, not the depot's hlds_run wrapper: hlds_run is a shell
+  # script that restarts the engine in a loop, so a stop signal aimed at it would
+  # land on the script and leave the server running.
+  executable: hlds_linux
+  windows_executable: hlds.exe
+  # -game tfc, tfc/liblist.gam and tfc/server.cfg all resolve against the
+  # directory the engine starts in, which is where SteamCMD wrote the install.
+  working_dir: .
+  env:
+    # The engine dlopen()s libsteam_api.so, libtier0.so and the rest from files
+    # beside it, and a Linux loader does not search the working directory;
+    # started without this the engine fails with "Error: libsteam_api.so: cannot
+    # open shared object file". Windows finds the same DLLs beside hlds.exe, so
+    # the variable is inert there.
+    LD_LIBRARY_PATH: "{{ .install_dir }}"
+    # The server authenticates as the game, app 20, not as the Tool it came from.
+    SteamAppId: "20"
+  args:
+    # Keep the console attached: the engine reads commands from standard input,
+    # which is how the panel talks to it.
+    - "-console"
+    # The game folder, never a setting: -game names the directory the engine
+    # loads (tfc/) and runs the mod from. app_set_config 90 mod tfc is what
+    # installs that directory.
+    - "-game"
+    - "tfc"
+    # The one port the server opens: game protocol and Steam queries on UDP, and
+    # GoldSrc rcon on UDP under the same number.
+    - "-port"
+    - "{{ .game_port }}"
+    # The engine's frame rate. -sys_ticrate is ignored by this build, as it is on
+    # the other GoldSrc titles measured here, so the console form is used.
+    - "+sys_ticrate"
+    - "{{ .tickrate }}"
+    # No breakpad crash handler; the panel collects the exit status and console.
+    - "-nobreakpad"
+    # maxplayers is read once at start rather than being a cvar the panel could
+    # set later, so it is passed as +maxplayers.
+    - "+maxplayers"
+    - "{{ .max_players }}"
+    # The map to load first. Without one the server starts with nothing loaded
+    # and accepts no connection, so it is required.
+    - "+map"
+    - "{{ .start_map }}"
+    # Engine logging to tfc/logs/, one file per map unless sv_log_onefile is set.
+    # It also echoes the log lines to the console, which is the panel's log.
+    - "+log"
+    - "on"
+  stop:
+    # GoldSrc ends on SIGTERM; there is no shutdown handler to save anything, so
+    # the timeout only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, one protocol: the game protocol and Steam's A2S queries arrive on
+  # UDP, and rcon shares that number as UDP with a challenge. The vendor template
+  # describes the port as "Both", but this engine refused a TCP connection on it
+  # on every GoldSrc title measured here, so the module declares UDP only.
+  - key: game
+    label: Game, Steam query and rcon (UDP)
+    default: 27015
+    protocol: udp
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Launch
+
+variables:
+  # Every key in Server, Gameplay and Network is one command in tfc/server.cfg,
+  # the console script the engine executes when the server starts. The panel
+  # writes the file from these declarations and edits one command's value in
+  # place on a save; a command this module does not declare, a comment and the
+  # file's own order survive.
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the game's own server browser and in Steam's
+      server list. Written to tfc/server.cfg as hostname.
+    type: string
+    required: true
+    default: Team Fortress Classic Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 120
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: tfc/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect; an empty value leaves the server
+      open. Written to tfc/server.cfg as sv_password, which the engine keeps in
+      clear text and the panel masks. It is not the rcon password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: tfc/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an external rcon client sends to the server, which this engine
+      serves over UDP on the game port. Written to tfc/server.cfg rather than
+      passed on the command line, so the process table does not show it. An
+      empty value turns remote console access off. The panel's own console does
+      not use it — the engine reads commands from standard input.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: tfc/server.cfg, format: source, key: rcon_password }
+
+  - key: lan_only
+    label: LAN server
+    description: >-
+      Runs the server as a LAN server: clients connect without Steam
+      authentication and it does not register with Steam's master server.
+      Written to tfc/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: tfc/server.cfg, format: source, key: sv_lan }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server advertises in Steam's queries; -1 claims nothing,
+      0 is US East, 1 US West, 2 South America, 3 Europe, 4 Asia, 5 Australia
+      and 6 the Middle East. -1 is the game's own value. Written to
+      tfc/server.cfg as sv_region.
+    type: int
+    default: -1
+    group: Server
+    validation: { min: -1, max: 6 }
+    file: { path: tfc/server.cfg, format: source, key: sv_region }
+
+  - key: time_limit
+    label: Time limit per map
+    description: >-
+      Minutes a map is played before the server moves to the next map; 0 leaves
+      a map running until the players change it. The game's own value is 30.
+      Written to tfc/server.cfg as mp_timelimit.
+    type: int
+    default: 30
+    group: Gameplay
+    validation: { min: 0, max: 1440 }
+    file: { path: tfc/server.cfg, format: source, key: mp_timelimit }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether players can damage their own team. Off by default. Written to
+      tfc/server.cfg as mp_friendlyfire.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: tfc/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice and text from every player to every player instead of to team
+      members only. Off is the game's own value. Written to tfc/server.cfg as
+      sv_alltalk.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: tfc/server.cfg, format: source, key: sv_alltalk }
+
+  - key: cheats
+    label: Allow cheats
+    description: >-
+      Enables the engine's cheat commands for everyone. Leave it off on a public
+      server: it also stops the server being marked secure. Written to
+      tfc/server.cfg as sv_cheats.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: tfc/server.cfg, format: source, key: sv_cheats }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Whether players may join and watch instead of playing. On is the game's
+      own value. Written to tfc/server.cfg as allow_spectators.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: tfc/server.cfg, format: source, key: allow_spectators }
+
+  - key: max_speed
+    label: Maximum player speed
+    description: >-
+      Top running speed in units per second the engine clamps players to; the
+      game's own value is 500. Written to tfc/server.cfg as sv_maxspeed.
+    type: int
+    default: 500
+    group: Gameplay
+    validation: { min: 100, max: 1000 }
+    file: { path: tfc/server.cfg, format: source, key: sv_maxspeed }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Lets clients fetch custom maps, sounds and models from the server itself
+      when they join without them. On is the game's own value. Written to
+      tfc/server.cfg as sv_allowdownload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: tfc/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address a client downloads custom content from instead of the game
+      server, the usual FastDL web host. Empty keeps the server itself as the
+      source. Written to tfc/server.cfg as sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 400
+      pattern: '^(|https?://[^\s"]+)$'
+    file: { path: tfc/server.cfg, format: source, key: sv_downloadurl }
+
+  - key: max_rate
+    label: Maximum rate
+    description: >-
+      Largest bandwidth in bytes per second a client may ask for; 0 applies no
+      ceiling, which is the game's own value. Written to tfc/server.cfg as
+      sv_maxrate.
+    type: int
+    default: 0
+    group: Network
+    validation: { min: 0, max: 100000 }
+    file: { path: tfc/server.cfg, format: source, key: sv_maxrate }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as +maxplayers. The engine reads it once
+      at start and the GoldSrc protocol carries at most 32; the game's own
+      default is 24.
+    type: int
+    default: 24
+    group: Launch
+    validation: { min: 1, max: 32 }
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map; the rotation in
+      tfc/mapcycle.txt takes over from there. 2fort is the game's own default
+      and one of the maps the depot installs; a custom map is named the same way,
+      by its file name without the extension, once its .bsp is in tfc/maps.
+    type: string
+    required: true
+    default: 2fort
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+  - key: tickrate
+    label: Tick rate
+    description: >-
+      Frames per second the engine simulates, passed as +sys_ticrate. The game's
+      own value is 1000; lowering it costs less CPU and raises input latency.
+    type: int
+    default: 1000
+    group: Launch
+    validation: { min: 1, max: 2000 }
+
+health:
+  # GoldSrc answers A2S on the game port, and the engine prints its Steam
+  # connection line only once it has registered, so the start waits for both.
+  type: a2s
+  port_key: game
+  log_pattern: '^Connection to Steam servers successful\.$'
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 3m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # The engine reads commands from standard input and answers on stdout; rcon
+  # needs a UDP challenge, which the panel does not use.
+  mode: stdin
+
+backup:
+  # The engine and the two official content trees (valve/ and tfc/) come back
+  # with app_update 90, so they are not in this set. What an operator cannot get
+  # back is the configuration, the rotation, the ban lists the game appends to,
+  # and any custom map or plugin added by hand.
+  include:
+    - tfc/server.cfg
+    - tfc/mapcycle.txt
+    - tfc/motd.txt
+    - tfc/banned.cfg
+    - tfc/listip.cfg
+    - tfc/maps
+    - tfc/addons
+
+mods:
+  # Team Fortress Classic has no Workshop of its own. Metamod and AMX Mod X are
+  # installed by hand under tfc/addons and keep their own lists, neither of which
+  # is a key/value list this schema binds, so the module declares the manual
+  # source only and the Mods view shows what is installed without an order.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a plugin archive

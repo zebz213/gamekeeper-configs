@@ -1,0 +1,570 @@
+schema: 1
+id: garrys-mod
+name: "Garry's Mod"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/4000/
+description: >-
+  Garry's Mod dedicated server, the free Steam Tool app 4020 beside the game app
+  4000. SteamCMD writes the Source engine (srcds_linux and srcds.exe), the shared
+  hl2/ and platform/ content and the garrysmod/ tree into the install root, and
+  the server is started with -game garrysmod, the gamemode and the map on the
+  command line. The operator surface is garrysmod/cfg/server.cfg, the console
+  script the game executes at start and at every map load; the depot ships none,
+  so the panel writes it from the declarations below and changes only the
+  commands it declares. Readiness is the engine's line once it has registered
+  with Steam, and the panel's console is the engine's standard input.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 4020 lists a Linux depot (4023), a Windows depot (4022) and the shared
+    content depot 4021, all built for 32-bit x86, plus an x86-64 branch whose
+    binaries are a separate download. The application lists no arm64 depot and
+    nothing here claims one.
+
+# Read from api.steamcmd.net/v1/info/4020 on 2026-11-18: type Tool,
+# freetodownload 1, public build 25375525. Depot 4021 is the shared content
+# (6,653,060,875 bytes), 4022 the Windows binaries (243,438,208), 4023 the Linux
+# ones (122,419,467) and 1006 the borrowed Linux Steam library depot (111,284,048,
+# from app 1007). A Linux install is 6,886,764,390 bytes, which is the figure the
+# catalogue row carries. The game itself is app 4000, the id the server
+# initialises its Steam session as and the Workshop its addons live under.
+#
+# The public branch is the 32-bit server this module installs. The app's x86-64
+# branch carries bin/linux64/srcds and srcds_win64.exe instead; running that
+# build is a branch change (steam.branch: x86-64) plus a different executable,
+# which this module does not declare, so a 64-bit server is a module change
+# rather than a setting.
+steam:
+  app_id: 4020
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 4020 }
+  # The depot ships garrysmod/cfg/ with the engine's defaults; server.cfg itself
+  # does not exist until this module's bindings create it on the first save.
+update:
+  - { type: steamcmd, app_id: 4020, validate: true }
+
+runtime:
+  # srcds_linux rather than the depot's srcds_run wrapper, which restarts a
+  # crashed engine itself and would race the panel's own restart.
+  executable: srcds_linux
+  windows_executable: srcds.exe
+  working_dir: .
+  env:
+    # The engine opens libtier0_srv.so, libsteam_api.so and the rest from the
+    # install root and bin/, which a Linux loader does not search on its own.
+    LD_LIBRARY_PATH: "{{ .install_dir }}:{{ .install_dir }}/bin"
+    # The server authenticates as the game, 4000, not as the Tool it came from.
+    SteamAppId: "4000"
+  args:
+    # The panel's console is this process's standard input.
+    - "-console"
+    - "-game"
+    - "garrysmod"
+    - "-port"
+    - "{{ .game_port }}"
+    - "-clientport"
+    - "{{ .client_port }}"
+    - "+tv_port"
+    - "{{ .source_tv_port }}"
+    # Slots. The game's own startup lines use the + form on both platforms —
+    # its Windows, Linux, Workshop and GSLT pages all show +maxplayers — and
+    # maxplayers is a convar the engine reads once as the server starts.
+    - "+maxplayers"
+    - "{{ .max_players }}"
+    # Opens the Source RCON listener on the game port for an operator's client.
+    - "-usercon"
+    # server.cfg is the script the game executes at start and at every map load.
+    - "+exec"
+    - "server.cfg"
+    # The gamemode is a launch argument, not a cvar: it names the folder under
+    # garrysmod/gamemodes the server loads its Lua from.
+    - "+gamemode"
+    - "{{ .gamemode }}"
+    - "+map"
+    - "{{ .start_map }}"
+    - "+sv_logfile"
+    - "1"
+    - "+log"
+    - "on"
+  stop:
+    # The engine has no handler for either signal and saves nothing on the way
+    # out; the timeout only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, two protocols: game traffic and Steam's A2S queries arrive on
+  # UDP, and the Source RCON listener opened by -usercon is TCP on the same one.
+  - { key: game, label: Game and Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON on the game port, protocol: tcp, default: 27015 }
+  - { key: client, label: Client port, protocol: udp, default: 27005 }
+  - { key: source_tv, label: SourceTV, protocol: udp, default: 27020 }
+
+variable_groups:
+  - name: Server
+  - name: Sandbox limits
+  - name: Network
+  - name: SourceTV
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group and the next is one command in
+  # garrysmod/cfg/server.cfg, the console script the game executes at start and
+  # at every map load. The depot ships no server.cfg, so the panel writes the
+  # file from these declarations and edits one command's value in place on a
+  # save; a command this module does not declare, a comment and the file's own
+  # order survive.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the in-game browser and in Steam's server list.
+      Written to garrysmod/cfg/server.cfg as hostname.
+    type: string
+    required: true
+    default: "Garry's Mod Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect; empty leaves the server open.
+      Written to garrysmod/cfg/server.cfg as sv_password, which the engine keeps
+      in clear text; the panel masks the field. It is not the RCON password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an external RCON client sends to the server's TCP port. The
+      panel's own console does not use it, because that is the engine's standard
+      input; this is for an operator's RCON tool. Empty turns remote console
+      access off. Written to garrysmod/cfg/server.cfg as rcon_password.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: rcon_password }
+
+  - key: steam_login_token
+    label: Game server login token
+    description: >-
+      The server's Game Server Login Token from Steam, which lets a server
+      without a client logged in appear in the public list and download
+      Workshop content. Empty leaves the server anonymous: it still runs, but
+      Steam may exclude it from the public list. Written to
+      garrysmod/cfg/server.cfg as sv_setsteamaccount and masked by the panel.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9]*$'
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sv_setsteamaccount }
+
+  - key: lan_only
+    label: LAN server
+    description: >-
+      Runs the server as a LAN server: no heartbeat to Steam, no Steam
+      authentication and clients from outside the local network cannot connect.
+      Written to garrysmod/cfg/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server reports to Steam's server list; -1 claims nothing,
+      0 is US East, 1 US West, 2 South America, 3 Europe, 4 Asia, 5 Australia,
+      6 the Middle East and 7 Africa. Written to garrysmod/cfg/server.cfg as
+      sv_region. The country flag the game's own browser draws is sv_location
+      below, which is a separate key.
+    type: int
+    default: -1
+    group: Server
+    validation: { min: -1, max: 7 }
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sv_region }
+
+  - key: location
+    label: Server location
+    description: >-
+      Country flag the game draws beside the server in its own browser, as an
+      ISO 3166-1 alpha-2 country code in lower case ("gb", "us"), with "eu" for
+      the European Union; empty leaves the value the game ships. Facepunch's
+      server operator rules require it to match the server's real location.
+      Written to garrysmod/cfg/server.cfg as sv_location.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 5
+      pattern: '^(|[A-Za-z0-9_-]{1,5})$'
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sv_location }
+
+  - key: time_limit
+    label: Time limit per map
+    description: >-
+      Minutes a map is played before the server changes to the next one; 0, the
+      game's own value, leaves it to the gamemode and the players. Written to
+      garrysmod/cfg/server.cfg as mp_timelimit.
+    type: int
+    default: 0
+    group: Server
+    validation: { min: 0, max: 1440 }
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: mp_timelimit }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Whether the server accepts spectators; on is the game's own value.
+      Written to garrysmod/cfg/server.cfg as mp_allowspectators.
+    type: bool
+    default: true
+    group: Server
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: mp_allowspectators }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether players can damage their own team, in the gamemodes that have
+      teams at all. Off is the game's own value. Written to
+      garrysmod/cfg/server.cfg as mp_friendlyfire.
+    type: bool
+    default: false
+    group: Server
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice and text from every player to every player instead of to their
+      team only. Off is the game's own value. Written to
+      garrysmod/cfg/server.cfg as sv_alltalk.
+    type: bool
+    default: false
+    group: Server
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sv_alltalk }
+
+  - key: cheats
+    label: Allow cheats
+    description: >-
+      Enables the engine's cheat commands for everyone. Leave it off on a public
+      server: it also keeps the server out of secure mode. Written to
+      garrysmod/cfg/server.cfg as sv_cheats.
+    type: bool
+    default: false
+    group: Server
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sv_cheats }
+
+  # ---------------------------------------------------------------------------
+  # Sandbox limits
+  #
+  # The sandbox gamemode's own caps on what a player may spawn. They are read by
+  # the gamemode rather than by the engine, so they do nothing in another
+  # gamemode; the values here are the sandbox defaults the game ships. The
+  # module declares the limits an operator changes most often, not all of them:
+  # a limit it does not declare keeps whatever the game's own files set.
+  # ---------------------------------------------------------------------------
+  - key: sbox_maxprops
+    label: Props per player
+    description: >-
+      How many props one player may spawn at once. Written to
+      garrysmod/cfg/server.cfg as sbox_maxprops; the game's own value is 200.
+    type: int
+    default: 200
+    group: Sandbox limits
+    validation: { min: 0, max: 5000 }
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sbox_maxprops }
+
+  - key: sbox_maxragdolls
+    label: Ragdolls per player
+    description: >-
+      How many ragdolls one player may spawn at once. Written to
+      garrysmod/cfg/server.cfg as sbox_maxragdolls; the game's own value is 10.
+    type: int
+    default: 10
+    group: Sandbox limits
+    validation: { min: 0, max: 1000 }
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sbox_maxragdolls }
+
+  - key: sbox_maxnpcs
+    label: NPCs per player
+    description: >-
+      How many NPCs one player may spawn at once. Written to
+      garrysmod/cfg/server.cfg as sbox_maxnpcs; the game's own value is 10.
+    type: int
+    default: 10
+    group: Sandbox limits
+    validation: { min: 0, max: 1000 }
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sbox_maxnpcs }
+
+  - key: sbox_maxvehicles
+    label: Vehicles per player
+    description: >-
+      How many vehicles one player may spawn at once. Written to
+      garrysmod/cfg/server.cfg as sbox_maxvehicles; the game's own value is 5.
+    type: int
+    default: 5
+    group: Sandbox limits
+    validation: { min: 0, max: 200 }
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sbox_maxvehicles }
+
+  - key: sbox_maxeffects
+    label: Effects per player
+    description: >-
+      How many effects one player may spawn at once. Written to
+      garrysmod/cfg/server.cfg as sbox_maxeffects; the game's own value is 50.
+    type: int
+    default: 50
+    group: Sandbox limits
+    validation: { min: 0, max: 1000 }
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sbox_maxeffects }
+
+  - key: sbox_maxballoons
+    label: Balloons per player
+    description: >-
+      How many balloons one player may spawn at once. Written to
+      garrysmod/cfg/server.cfg as sbox_maxballoons; the game's own value is 20.
+    type: int
+    default: 20
+    group: Sandbox limits
+    validation: { min: 0, max: 1000 }
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sbox_maxballoons }
+
+  - key: sbox_godmode
+    label: God mode for players
+    description: >-
+      Makes every player unkillable. Off is the game's own value. Written to
+      garrysmod/cfg/server.cfg as sbox_godmode.
+    type: bool
+    default: false
+    group: Sandbox limits
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sbox_godmode }
+
+  - key: sbox_playershurtplayers
+    label: Players can damage each other
+    description: >-
+      Whether a player's tools and weapons can hurt another player. On is the
+      game's own value. Written to garrysmod/cfg/server.cfg as
+      sbox_playershurtplayers.
+    type: bool
+    default: true
+    group: Sandbox limits
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sbox_playershurtplayers }
+
+  - key: sbox_noclip
+    label: Allow noclip
+    description: >-
+      Lets players use noclip. On is the game's own value. Written to
+      garrysmod/cfg/server.cfg as sbox_noclip.
+    type: bool
+    default: true
+    group: Sandbox limits
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sbox_noclip }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: min_rate
+    label: Minimum rate
+    description: >-
+      Smallest bandwidth in bytes per second a client may ask for; 0 means no
+      floor. The engine ships 3500. Written to garrysmod/cfg/server.cfg as
+      sv_minrate.
+    type: int
+    default: 3500
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_rate
+    label: Maximum rate
+    description: >-
+      Largest bandwidth in bytes per second a client may ask for; 0 applies no
+      ceiling, which is the engine's own value. Written to
+      garrysmod/cfg/server.cfg as sv_maxrate.
+    type: int
+    default: 0
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sv_maxrate }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Lets clients fetch custom maps and content from the server itself; on is
+      the game's own value. Written to garrysmod/cfg/server.cfg as
+      sv_allowdownload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address clients download custom content from instead of the game
+      server, the usual FastDL web host. Empty, the game's own value, serves the
+      tree from the server itself. Written to garrysmod/cfg/server.cfg as
+      sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 400
+      pattern: '^(|https?://[^\s"]+)$'
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sv_downloadurl }
+
+  - key: allow_upload
+    label: Allow custom file uploads
+    description: >-
+      Lets clients send their own files (sprays and the like) to the server; on
+      is the game's own value. Written to garrysmod/cfg/server.cfg as
+      sv_allowupload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: sv_allowupload }
+
+  # ---------------------------------------------------------------------------
+  # SourceTV
+  # ---------------------------------------------------------------------------
+  - key: source_tv_enable
+    label: SourceTV broadcast
+    description: >-
+      Starts the server's spectator broadcast on the SourceTV port. Off is the
+      game's own value; the port itself is held either way. Written to
+      garrysmod/cfg/server.cfg as tv_enable.
+    type: bool
+    default: false
+    group: SourceTV
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: tv_enable }
+
+  - key: source_tv_max_clients
+    label: SourceTV spectator slots
+    description: >-
+      How many spectators the broadcast admits at once, written to
+      garrysmod/cfg/server.cfg as tv_maxclients.
+    type: int
+    default: 128
+    group: SourceTV
+    validation: { min: 0, max: 255 }
+    file: { path: garrysmod/cfg/server.cfg, format: source, key: tv_maxclients }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as +maxplayers. The engine reads it once
+      at start and offers no way to raise it at runtime. This game's build takes
+      up to 128, which is the bound the community template's own player limit
+      uses, and sixteen is the game's own default.
+    type: int
+    default: 16
+    group: Launch
+    validation: { min: 1, max: 128 }
+
+  - key: gamemode
+    label: Gamemode
+    description: >-
+      The gamemode the server loads, passed as +gamemode; it names the folder
+      under garrysmod/gamemodes the game reads its Lua from. sandbox is the
+      game's own and the only mode whose files the depot ships; another mode is
+      a Workshop addon or a folder an operator installed, and its name must
+      match that folder.
+    type: string
+    required: true
+    default: sandbox
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map. gm_construct is the depot's own
+      starting map; a Workshop or custom map is named the same way, by its file
+      name without the extension, once its .bsp is in garrysmod/maps.
+    type: string
+    required: true
+    default: gm_construct
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+health:
+  # Readiness is the console line the engine prints once it has registered with
+  # Steam; the sockets are bound before it, so the line is the gate. On Windows
+  # the runtime keeps pipes rather than the pseudo-terminal a stdin-console
+  # module gets on Linux, and this engine block-buffers its console when stdout
+  # is a pipe, so that gate waits out ready_timeout there.
+  type: none
+  log_pattern: '^Connection to Steam servers successful\.$'
+  interval: 1s
+  ready_timeout: 3m
+
+console:
+  # The engine reads console commands from standard input and answers on
+  # standard output when that standard input is a terminal; the runtime attaches
+  # the standard streams of a stdin-console module to a pseudo-terminal.
+  mode: stdin
+
+backup:
+  # The engine and the shipped content come back with app_update 4020, so they
+  # are not in this set. What an operator cannot get back is the configuration
+  # and gamemode Lua in garrysmod/cfg and garrysmod/lua, the bans the game
+  # appends to, and installed addons and custom maps.
+  include:
+    - garrysmod/cfg
+    - garrysmod/lua
+    - garrysmod/addons
+    - garrysmod/data
+    - garrysmod/maps
+    - garrysmod/materials
+    - garrysmod/models
+    - garrysmod/sound
+
+mods:
+  # Garry's Mod mounts its addons from garrysmod/addons: a legacy addon is a
+  # folder there whose top level holds lua/, materials/, models/ and the rest,
+  # and a .gma archive mounts when the file itself sits in that folder. There is
+  # no list and no order, so nothing here is an activation list.
+  #
+  # No Workshop store is declared. A GMod Workshop item downloads as a single
+  # .gma under steamapps/workshop/content/4000/<id>/, and the panel's workshop
+  # deployment copies that content directory to <mod_dir>/<id>/ — one directory
+  # deeper than the game mounts, and still packed. A declared store would
+  # therefore answer every subscription with addons the server never loads, so
+  # the store waits for the workshop service to place or unpack a single-archive
+  # item; the gap is in docs/games/garrys-mod.md and on the board. A collection
+  # is mounted by the game itself from +host_workshop_collection, which an
+  # operator adds to the instance's extra arguments.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload an addon archive

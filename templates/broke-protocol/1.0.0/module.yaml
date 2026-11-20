@@ -1,0 +1,392 @@
+schema: 1
+id: broke-protocol
+name: Broke Protocol
+version: 1.0.0
+homepage: https://brokeprotocol.com/
+description: >-
+  Broke Protocol dedicated server (Steam app 696370). The developer publishes
+  the server as two platform archives rather than a Steam tool: a Windows zip
+  whose BrokeProtocol.exe runs headless from the archive root and a Linux
+  tarball whose bpgameserver.x86_64 runs from the same tree. Both are the same
+  1.44.3 build and carry the same settings.json, a JSONC file with `//`
+  comments, and that file is the operator surface: server name, map, player
+  cap, whitelist, the game port, the restart timer, day length, AI difficulty,
+  simulated packet loss, the announcement interval and the account database
+  path. The launch line is the game's own Server.bat line: `-batchmode -logfile
+  -` puts the Unity log on the panel's stdout, and `-ignorePlugins` must keep
+  excluding the WarSource plugin, which throws on the default map. State worth
+  keeping is the config set beside the server plus the LiteDB account database;
+  the engine tree is the install.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Both published archives carry x86_64 binaries (a Linux ELF server and a
+    Windows PE launcher), and Steam's app metadata for 696370 lists a single
+    x86_64 depot. Nothing was attempted under box64 or Windows-on-arm64, so the
+    module claims no arm64 host.
+
+# SteamCMD is not the install path: app 696370 is the game and its depot is
+# oslist windows, and the Linux server is published only as a tarball from the
+# developer's own download page. The two archives are pinned by digest in the
+# plan below, which is also why install_size_bytes in the catalogue is the
+# Windows archive's 446,395,461 uncompressed bytes rather than the depot figure.
+
+install:
+  # The Windows archive is the whole 1.44.3 client/server build, 228 files and
+  # 446,395,461 bytes uncompressed; Server.bat in its root is what runs
+  # BrokeProtocol.exe as a server. SteamCMD installs a game tree into a
+  # directory, and the panel extracts into server/, so both platforms end up
+  # with the server tree under server/ and the module has one working dir.
+  - type: download
+    platforms: [windows-amd64]
+    url: "https://drive.usercontent.google.com/download?id=1clmGGdK4YRevcCyo5Ti17H21OEk7DLQU&export=download&confirm=t"
+    path: broke-protocol-windows-1.44.3.zip
+    sha256: "3cef5b9b5314a7b23c700c0861a66831cb7f54b2c0d9cbf655be7e3e4ae2d260"
+  - type: extract
+    platforms: [windows-amd64]
+    archive: broke-protocol-windows-1.44.3.zip
+    path: server
+  # The Linux download is the server alone: 62,842,979 bytes packed,
+  # 194,583,822 bytes on disk, 194 entries, and the archive's root is the server
+  # tree itself (no wrapping directory), so it extracts straight into server/.
+  - type: download
+    platforms: [linux-amd64]
+    url: "https://drive.usercontent.google.com/download?id=1iS2gE_stqMcd8eqqtwXjOmWXUc-IkFLy&export=download&confirm=t"
+    path: broke-protocol-linux-1.44.3.tar.gz
+    sha256: "141b4cd0a16199c0a2c60aca9bb8ee7290eefbce09aaa1e6b86dc6f5d954e323"
+  - type: extract
+    platforms: [linux-amd64]
+    archive: broke-protocol-linux-1.44.3.tar.gz
+    path: server
+
+# There is deliberately no update plan. Both archives carry settings.json,
+# groups.json, announcements.txt and whitelist.txt at the paths the operator
+# edits, and an extract step now has an `existing: keep` mode for exactly that
+# shape — but keep leaves every existing member alone, so the new release's
+# binaries would be kept out with the config and the tree would still be the old
+# build. Until the schema has a preserve list, moving to a new release is a
+# module change (new URL, digest and version) followed by a fresh instance; the
+# page says so.
+
+runtime:
+  # The Linux tarball's root is the server tree; the Windows zip's root is the
+  # game tree. Extracting into server/ gives one layout: the executable sits in
+  # server/ beside settings.json and the Maps/ and Plugins/ directories.
+  executable: server/bpgameserver.x86_64
+  windows_executable: server/BrokeProtocol.exe
+  working_dir: server
+  args:
+    # Server.bat's own line, with the log routed to the panel. Measured: a
+    # server started without -logfile - writes to its own console only, so the
+    # panel's console and readiness check would see nothing; with it, the
+    # "[LOG] Ready to serve clients" line arrives on stdout.
+    - -batchmode
+    - -logfile
+    - "-"
+    - -ignorePlugins
+    # The game's default value. Measured: without this argument the WarSource
+    # plugin loads, WarPlayer.Initialize throws a NullReferenceException on the
+    # Default map and the server never opens its port; with it, WarSource is
+    # skipped and the server is ready in under a minute.
+    - "{{ .ignore_plugins }}"
+  stop:
+    # A Unity player with no console to read on stdin in this launch shape: the
+    # panel signals the process it started. Measured twice: SIGTERM ran Unity's
+    # shutdown path, exited 0 in about three seconds and released UDP 5560.
+    signal: SIGTERM
+    timeout: 30s
+
+# The game port comes from settings.json; the master server port is fixed by the
+# game and has no key and no flag. Measured: a server moved to UDP 5560 bound
+# 5560 and an ephemeral outbound socket, and Server.bat's own note still names
+# 5558 beside "your port in settings.json". Two instances on one host therefore
+# contend for 5558, so this module is one instance per host in practice.
+ports:
+  - { key: game, label: Game, default: 5557, protocol: udp }
+  - { key: master, label: Master server (fixed), default: 5558, protocol: udp }
+
+# No query probe. Measured: no A2S reply was obtained on either declared port,
+# and the master connection failed in the test container, so readiness rests on
+# the game's own line rather than on a probe that was never seen to answer.
+health:
+  type: none
+  log_pattern: '^\[LOG\] Ready to serve clients on UDP port: \d+$'
+  # The first start on a map without a NavMesh cache builds one; the developer's
+  # hosting notes measure that at 5-10 minutes, and the line arrives only after
+  # it. Measured here: about 40-50 seconds with the cache already present.
+  ready_timeout: 10m
+  require: all
+
+backup:
+  # The archive is the install; what an operator cannot re-download is the file
+  # set beside the server. The include is the server tree, with the engine
+  # payload excluded: the _Data directories are 126 MiB (Linux) to 400 MiB
+  # (Windows) of engine and assets, and the executables and UnityPlayer library
+  # are the archive's own files. What remains is settings.json, groups.json,
+  # announcements.txt, server_info.txt, whitelist.txt, the LiteDB account
+  # database, Maps/, Plugins/, AssetBundles/ and the content JSON files — about
+  # 30 MiB on disk, dominated by the shipped maps an operator may add to.
+  include:
+    - server
+  exclude:
+    - server/bpgameserver_Data
+    - server/BrokeProtocol_Data
+    - server/UnityPlayer.so
+    - server/UnityPlayer.dll
+    - server/bpgameserver.x86_64
+    - server/BrokeProtocol.exe
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Announcements
+  - name: Database
+  - name: Launch
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the server browser. The game's own file comment
+      gives a 48-character limit and says colour codes are supported; the
+      panel refuses a longer value rather than letting the browser truncate it.
+      It is also the name the master server lists, so keep it to plain text.
+    type: string
+    required: true
+    default: Gamekeeper Broke Protocol server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 48
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: server/settings.json, format: json, key: serverName }
+
+  - key: map
+    label: Map
+    description: >-
+      The map the server loads, named by the file stem in server/Maps. The
+      archive ships Default, DefaultWar, NPC, RoadConnections, TestTrack, Voxel
+      and VoxelWar; any other map is a .bpm file an operator puts in Maps/ (a
+      Steam Workshop map must be subscribed on a client and copied there, the
+      dedicated server does not subscribe). The name must not contain a path
+      separator, so this cannot point outside Maps/.
+    type: string
+    default: Default
+    group: World
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9 ._-]+$'
+    file: { path: server/settings.json, format: json, key: map }
+
+  - key: url
+    label: Server URL
+    description: >-
+      Address the server browser shows beside the name, for a Discord invite or
+      a website. Empty shows nothing. The game's own file comment gives the same
+      48-character limit as the name.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 48
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: server/settings.json, format: json, key: URL }
+
+  - key: players
+    label: Player slots
+    description: >-
+      Maximum number of accounts connected at once. The game's file comment
+      gives 255 as the ceiling and the shipped file asks for 16; the server
+      accepts fewer and starts.
+    type: int
+    default: 16
+    group: Server
+    validation:
+      min: 1
+      max: 255
+    file: { path: server/settings.json, format: json, key: players }
+
+  - key: whitelist
+    label: Whitelist only
+    description: >-
+      Only accounts named in server/whitelist.txt may join. The file ships with
+      one commented-out example line; the name list itself is edited in the
+      file manager, because it is a plain list, not a single value. The game
+      reads this switch at start.
+    type: bool
+    default: false
+    group: Server
+    file: { path: server/settings.json, format: json, key: whitelist }
+
+  - key: host_name
+    label: Bind host name
+    description: >-
+      Host name or address the server binds to. Empty binds every interface,
+      which is what a panel-managed instance on one host wants. The game's own
+      file comment says to leave it blank unless you know why; set it only on a
+      machine with several addresses.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 255
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: server/settings.json, format: json, key: hostName }
+
+  - key: port
+    label: Game port
+    description: >-
+      UDP port the game traffic uses, allocated by the panel for this instance
+      and written into settings.json as the key "port". Read-only in the form:
+      the allocation is the only authority, so the number the firewall lists,
+      the number the conflict check reserved and the number the server binds are
+      one number. Measured: a server with this key at 5560 bound exactly UDP
+      5560.
+    type: int
+    group: Server
+    port: game
+    file: { path: server/settings.json, format: json, key: port }
+
+  - key: nav_mesh
+    label: Generate NavMesh on start
+    description: >-
+      Let the server build the AI navigation mesh when the map has none cached.
+      The first start on a shipped map without a cache takes 5-10 minutes at
+      this step, which is why the readiness window is ten minutes. Off still
+      uses an existing cache, and a map with no cache and this off has no AI
+      paths.
+    type: bool
+    default: true
+    group: World
+    file: { path: server/settings.json, format: json, key: navMesh }
+
+  - key: time_limit
+    label: Restart timer (seconds)
+    description: >-
+      Seconds of uptime before the server restarts itself and asks clients to
+      rejoin. The shipped value is 86400, one day. This is the game's own timer,
+      not the panel's restart action; leave it at the default unless a daily
+      reboot is wanted.
+    type: int
+    default: 86400
+    group: World
+    validation:
+      min: 0
+      max: 31536000
+    file: { path: server/settings.json, format: json, key: timeLimit }
+
+  - key: day_length
+    label: Day length (seconds)
+    description: >-
+      How many real seconds one in-game day lasts. The shipped value is 1440,
+      so a game day is 24 real minutes. The game stores this as a number and
+      reads a whole number here; a fractional day length is left to the file
+      manager.
+    type: int
+    default: 1440
+    group: World
+    validation:
+      min: 1
+      max: 86400
+    file: { path: server/settings.json, format: json, key: dayLength }
+
+  - key: difficulty
+    label: AI difficulty
+    description: >-
+      How strong the AI is. The game's own file comment says higher numbers
+      increase AI strength and names no ceiling, so the form has a floor of
+      zero and no invented maximum; the shipped value is 0.5. A fractional
+      value is what the file carries, and the panel writes it as a number.
+    type: decimal
+    default: 0.5
+    group: World
+    validation:
+      min: 0
+    file: { path: server/settings.json, format: json, key: difficulty }
+
+  - key: packet_loss_rate
+    label: Simulated packet loss
+    description: >-
+      Loss rate the server applies when throttling data sent to players on
+      join: the game's own file comment gives 0.15 as 15%, so the form keeps
+      it between 0 and 1. This is a transfer behaviour, not a measurement of
+      the network; leave it at the shipped 0.15 unless testing a client.
+    type: decimal
+    default: 0.15
+    group: World
+    validation:
+      min: 0
+      max: 1
+    file: { path: server/settings.json, format: json, key: packetLossRate }
+
+  - key: announcements_enabled
+    label: Broadcast announcements
+    description: >-
+      Send the messages in server/announcements.txt to all players on a timer.
+      The file ships with the game's own welcome text; the messages themselves
+      are edited in the file manager. Off leaves the file alone and stops the
+      broadcast.
+    type: bool
+    default: true
+    group: Announcements
+    file: { path: server/settings.json, format: json, section: announcements, key: enabled }
+
+  - key: announcements_interval
+    label: Announcement interval (seconds)
+    description: >-
+      Seconds between announcement broadcasts when they are enabled. The
+      shipped value is 120. A value of zero makes the server broadcast on every
+      tick, which is not a useful server, so the floor here is one second.
+    type: int
+    default: 120
+    group: Announcements
+    validation:
+      min: 1
+      max: 86400
+    file: { path: server/settings.json, format: json, section: announcements, key: interval }
+
+  - key: database_path
+    label: Account database
+    description: >-
+      File the server keeps accounts, money and inventory in, relative to
+      server/ (the process's working directory). The default "users.db" keeps
+      it inside the instance, where the backup reaches it and two instances on
+      one host cannot share accounts. Left blank the game picks its own path
+      under the OS user profile: on Linux
+      ~/.config/unity3d/CylinderStudios/BrokeProtocol/users.db, on Windows
+      %USERPROFILE%\AppData\LocalLow\CylinderStudios\BrokeProtocol\users.db.
+      The file must stay a plain name, not a path.
+    type: string
+    default: users.db
+    group: Database
+    validation:
+      max_length: 128
+      pattern: '^[A-Za-z0-9 ._-]+$'
+    file: { path: server/settings.json, format: json, section: database, key: path }
+
+  - key: ignore_plugins
+    label: Ignored plugins
+    description: >-
+      Colon-separated plugin names the server must not load, passed to the game
+      as -ignorePlugins. The shipped default excludes !WarSource#, the war-mode
+      plugin: measured, a server started without it threw a
+      NullReferenceException in WarPlayer.Initialize on the Default map and
+      never opened its port. The other three tokens are the placeholders the
+      game's own Server.bat carries. Plugin DLLs live in server/Plugins; an
+      empty value loads every plugin there.
+    type: string
+    default: "!WarSource#:Other:Plugins:Here"
+    group: Launch
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+    # No file binding: this value travels on the launch line.
+
+console:
+  # The server reads commands on stdin (measured: stop, restart, reload,
+  # whitelist and exit are in the build's command set), so the panel's console
+  # can pass them to the running process. Output is the same stream the
+  # readiness pattern watches.
+  mode: stdin

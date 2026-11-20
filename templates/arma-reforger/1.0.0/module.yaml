@@ -1,0 +1,578 @@
+schema: 1
+id: arma-reforger
+name: Arma Reforger
+version: 1.0.0
+homepage: https://community.bistudio.com/wiki/Arma_Reforger:Server_Config
+description: >-
+  Arma Reforger dedicated server (SteamCMD app 1874900; the game is app
+  1874880). Bohemia ships the server natively for Linux and Windows, and its
+  whole configuration is one JSON document: the session identity, the scenario,
+  the A2S query block, BattlEye RCON and the gameplay properties all live under
+  nested objects in Configs/serverconfig.json. The launch line carries only the
+  ports, the frame cap and the log level, so the file is the settings surface
+  and the module binds it key by key instead of rendering it whole. Mods are a
+  JSON array of objects inside that same document: the server downloads them
+  from Bohemia's Workshop at start, which the activation block cannot express,
+  so this module offers a manual source and the page says where the list lives.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports the tool app (1874900) as oslist windows,linux with osarch 64
+    and two platform depots, neither arm64. The game's engine and its server
+    binary are x86_64 only, and nothing was attempted under box64.
+
+# The application's files install at the root of the instance directory:
+# SteamCMD's force_install_dir is the instance root, so ArmaReforgerServer lands
+# directly under it. The seed template's "1874900/" prefix is AMP's per-app
+# subdirectory, not SteamCMD's layout.
+steam:
+  app_id: 1874900
+  install_dir: .
+
+runtime:
+  executable: ArmaReforgerServer
+  windows_executable: ArmaReforgerServer.exe
+  args:
+    # The configuration file is the module's own creation: a bound file is
+    # written from the declared keys before the first start, so the server
+    # always finds a document with a scenario in it.
+    - -config
+    - "{{ .install_dir }}/Configs/serverconfig.json"
+    # Both listening ports are documented command-line overrides. -bindPort
+    # overrides the game's bind *and* registration port together, which is what
+    # keeps a panel-allocated port the port the backend hands to clients;
+    # -a2sPort is the Steam query port. Leaving either to the file would let a
+    # create-time allocation drift away from what the server binds.
+    - -bindPort
+    - "{{ .game_port }}"
+    - -a2sPort
+    - "{{ .query_port }}"
+    # The game's own hosting page tells every operator to cap the frame rate:
+    # without it the server takes all the CPU it can. 60 is the documented
+    # starting point for the 60..120 range.
+    - -maxFPS
+    - "{{ .max_fps }}"
+    - -logLevel
+    - "{{ .log_level }}"
+    # The server is a console application; suppress its error dialogs so a
+    # failure is a log line and an exit status instead of a modal window on a
+    # host nobody is watching.
+    - -noThrow
+    # The profile holds logs, downloaded addons and persistence saves. Pointing
+    # it at a directory inside the instance keeps all of that under the file
+    # manager and the backup set; the game otherwise resolves it under the user
+    # profile.
+    - -profile
+    - "{{ .install_dir }}/AReforgerMaster"
+  working_dir: .
+  stop:
+    # Bohemia documents no stop signal for the dedicated server. SIGTERM is
+    # what the supervisor sends by default and what a service stop means; a
+    # server that ignores it is killed after the timeout, and persistence
+    # autosaves on its own interval. Unproven at the rendered tier.
+    signal: SIGTERM
+    timeout: 60s
+  ready_delay: 15s
+
+# The game port and the Steam query port. Both are UDP and both are passed on
+# the command line, so a panel allocation is the port the server binds. RCON is
+# UDP too, but the game takes its port only from the configuration file and has
+# no argument for it, so its number is the rcon_port setting rather than a
+# third declared port: declaring one would give the create wizard and the
+# settings page two authorities for the same number. RCON is off until a
+# password is set, and its protocol is BattlEye's, not the panel console's, so
+# no runtime.rcon block is declared either.
+ports:
+  - { key: game, label: Game, default: 2001, protocol: udp }
+  - { key: query, label: Steam query (A2S), default: 17777, protocol: udp }
+
+queries:
+  - type: a2s
+    port_key: query
+
+health:
+  # A2S is the only readiness signal the game documents: the query socket is
+  # bound once the server has read its configuration and started the session
+  # socket. No log line is declared because none is documented and none was
+  # observed at the rendered tier.
+  type: a2s
+  port_key: query
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 5m
+
+backup:
+  # The install is ~12 GB of read-only game data and needs no backup; the
+  # operator's state is the configuration document and the profile folder,
+  # which holds the persistence saves and the downloaded addons.
+  include:
+    - Configs
+    - AReforgerMaster
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Network
+  - name: Gameplay
+  - name: Mods
+  - name: Operating
+  - name: Persistence
+  - name: Process
+
+variables:
+  # Everything below is file-backed: Configs/serverconfig.json. The keys are
+  # the game's own, and the section is the JSON object path they live under.
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server is listed under in the server browser. The game allows up
+      to 100 characters and does not derive one when it is empty, so the panel
+      always writes a value.
+    type: string
+    required: true
+    default: Gamekeeper Arma Reforger server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 100
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game
+      key: name
+  - key: scenario
+    label: Scenario
+    description: >-
+      The scenario's .conf resource path. The game loads exactly one and does
+      not rotate missions. The default is the official Conflict scenario on
+      Everon; the server's -listScenarios parameter prints the official paths,
+      and a mod's scenario uses the mod's own path.
+    type: string
+    required: true
+    default: "{ECC61978EDCC2B5A}Missions/23_Campaign.conf"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 256
+      pattern: '^\{[0-9A-Fa-f]{16}\}Missions/[A-Za-z0-9_./-]+\.conf$'
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game
+      key: scenarioId
+  - key: max_players
+    label: Maximum players
+    description: >-
+      Player slots the server accepts, 1 to 128. The game's own default is 64;
+      a Conflict server on a small host is usually set lower.
+    type: int
+    default: 32
+    group: Server
+    validation:
+      min: 1
+      max: 128
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game
+      key: maxPlayers
+  - key: visible
+    label: List in the server browser
+    description: >-
+      Whether the server is published in the in-game server browser. A private
+      server is still reachable by direct IP.
+    type: bool
+    default: true
+    group: Server
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game
+      key: visible
+  - key: crossplay
+    label: Allow console players
+    description: >-
+      The game's crossPlatform switch. On accepts PC, Xbox and PlayStation
+      clients; off accepts PC only. The two values are the only combinations
+      the game documents — it converts them to its supportedPlatforms list — so
+      the panel does not expose that list separately.
+    type: bool
+    default: false
+    group: Server
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game
+      key: crossPlatform
+
+  - key: server_password
+    label: Join password
+    description: >-
+      Password a player must enter to join, up to 128 characters. Empty means
+      an open server. The value is written to the configuration file, where
+      anyone with file access can read it, so the panel shows it rather than
+      masking it.
+    type: string
+    default: ""
+    group: Access
+    validation:
+      max_length: 128
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game
+      key: password
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password for the in-game admin login (#login in chat). The game refuses
+      one containing spaces. An empty value leaves the server without an admin
+      login; the file is the only place the game reads it.
+    type: string
+    default: ""
+    group: Access
+    validation:
+      max_length: 128
+      pattern: '^\S*$'
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game
+      key: passwordAdmin
+
+  - key: rcon_address
+    label: RCON bind address
+    description: >-
+      IP address the RCON socket binds to. 0.0.0.0 listens on every interface,
+      which is what a server behind a firewall or port forward needs; the game
+      treats the member as required once the rcon object exists.
+    type: string
+    default: 0.0.0.0
+    group: Network
+    validation:
+      pattern: '^(\d{1,3}\.){3}\d{1,3}$'
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: rcon
+      key: address
+  - key: rcon_port
+    label: RCON port
+    description: >-
+      UDP port BattlEye RCON listens on. The game reads it from the rcon object
+      and has no command-line override, so this setting is the only authority
+      for the number: open it on the host if you turn RCON on. RCON does not
+      start until a password is set.
+    type: int
+    default: 19999
+    group: Network
+    validation:
+      min: 1
+      max: 65535
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: rcon
+      key: port
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password BattlEye RCON clients use. RCON does not start without one, and
+      the game refuses spaces and anything shorter than three characters, so an
+      empty value disables the service. This is BattlEye's RCON protocol, not
+      the panel console's.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      pattern: '^(\S{3,})?$'
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: rcon
+      key: password
+  - key: rcon_permission
+    label: RCON permission
+    description: >-
+      What every RCON client may do: admin can run any command, monitor only
+      commands that do not change the server's state.
+    type: select
+    options: [admin, monitor]
+    default: admin
+    group: Network
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: rcon
+      key: permission
+  - key: rcon_max_clients
+    label: RCON clients
+    description: >-
+      How many RCON clients may be connected at once, 1 to 16. RCON has no
+      disconnect message, so a closed client keeps its slot for another 30
+      seconds.
+    type: int
+    default: 16
+    group: Network
+    validation:
+      min: 1
+      max: 16
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: rcon
+      key: maxClients
+
+  - key: server_max_view_distance
+    label: Maximum view distance
+    description: >-
+      The furthest a client may render the world, in metres, 500 to 10000.
+      Higher values look better and cost the server replication bandwidth.
+    type: int
+    default: 1600
+    group: Gameplay
+    validation:
+      min: 500
+      max: 10000
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game.gameProperties
+      key: serverMaxViewDistance
+  - key: server_min_grass_distance
+    label: Minimum grass distance
+    description: >-
+      Distance at which every client must draw grass, in metres. The game
+      accepts 0 (no distance forced) or 50 to 150; anything between is refused,
+      so the panel's range includes the gap and the description says so.
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+      max: 150
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game.gameProperties
+      key: serverMinGrassDistance
+  - key: network_view_distance
+    label: Network view distance
+    description: >-
+      How far the server replicates entities to clients, in metres, 500 to
+      5000. Lower values reduce bandwidth and pop-in distance.
+    type: int
+    default: 1500
+    group: Gameplay
+    validation:
+      min: 500
+      max: 5000
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game.gameProperties
+      key: networkViewDistance
+  - key: disable_third_person
+    label: Force first person
+    description: Lock every client to the first-person view.
+    type: bool
+    default: false
+    group: Gameplay
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game.gameProperties
+      key: disableThirdPerson
+  - key: von_disable_ui
+    label: Hide voice UI
+    description: Hide the voice-over-network interface on clients.
+    type: bool
+    default: false
+    group: Gameplay
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game.gameProperties
+      key: VONDisableUI
+  - key: von_disable_direct_speech_ui
+    label: Hide direct-speech UI
+    description: Hide the voice-over-network direct-speech indicator on clients.
+    type: bool
+    default: false
+    group: Gameplay
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game.gameProperties
+      key: VONDisableDirectSpeechUI
+  - key: von_can_transmit_cross_faction
+    label: Cross-faction voice
+    description: >-
+      Whether players may transmit on another faction's radio. Off leaves them
+      listen-only on those radios.
+    type: bool
+    default: false
+    group: Gameplay
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game.gameProperties
+      key: VONCanTransmitCrossFaction
+  - key: battleye
+    label: BattlEye anti-cheat
+    description: >-
+      Run BattlEye on the server. The game enables it by default; turning it
+      off is a deliberate choice for a private or modding server.
+    type: bool
+    default: true
+    group: Gameplay
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game.gameProperties
+      key: battlEye
+
+  - key: mods_required_by_default
+    label: Mods are required for clients
+    description: >-
+      Whether a mod in the server's list must be present on a client before it
+      can join. This is the default for every entry in the game's own mod list,
+      which the panel does not edit — see the page for where that list lives.
+    type: bool
+    default: true
+    group: Mods
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game
+      key: modsRequiredByDefault
+
+  - key: lobby_player_synchronise
+    label: Synchronise the player list
+    description: >-
+      Send the list of connected identities with the server heartbeat, so the
+      reported player count matches the real one.
+    type: bool
+    default: true
+    group: Operating
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: operating
+      key: lobbyPlayerSynchronise
+  - key: disable_server_shutdown
+    label: Keep running without the backend
+    description: >-
+      Keep the server running when the connection to Bohemia's backend is lost.
+      Off means a lost backend shuts the server down; a corrupted configuration
+      still stops it.
+    type: bool
+    default: false
+    group: Operating
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: operating
+      key: disableServerShutdown
+  - key: join_queue_max_size
+    label: Join queue size
+    description: >-
+      How many players may wait in the join queue when the server is full, 0 to
+      50. 0 disables the queue.
+    type: int
+    default: 0
+    group: Operating
+    validation:
+      min: 0
+      max: 50
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: operating.joinQueue
+      key: maxSize
+
+  - key: auto_save_interval
+    label: Autosave interval (minutes)
+    description: >-
+      How often the persistence system writes a save, in minutes, 0 to 60. 0
+      disables automatic saves. The game's default is 10.
+    type: int
+    default: 10
+    group: Persistence
+    validation:
+      min: 0
+      max: 60
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game.gameProperties.persistence
+      key: autoSaveInterval
+  - key: save_retention
+    label: Saves to keep
+    description: >-
+      How many save points the persistence system keeps for the current
+      mission, 1 to 128.
+    type: int
+    default: 10
+    group: Persistence
+    validation:
+      min: 1
+      max: 128
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game.gameProperties.persistence
+      key: saveRetention
+  - key: load_session_save
+    label: Load the latest save on start
+    description: >-
+      Load the newest available save point when the server starts, instead of
+      beginning the scenario from its initial state.
+    type: bool
+    default: true
+    group: Persistence
+    file:
+      path: Configs/serverconfig.json
+      format: json
+      section: game.gameProperties.persistence
+      key: loadSessionSave
+
+  - key: max_fps
+    label: Frame rate cap
+    description: >-
+      The server's own frame limit. Bohemia recommends capping it — a server
+      left uncapped takes all the CPU it can — and names 60 to 120 as the
+      useful range.
+    type: int
+    default: 60
+    group: Process
+    flag: -maxFPS
+    validation:
+      min: 30
+      max: 240
+  - key: log_level
+    label: Log level
+    description: >-
+      How much the server writes to its console: normal logs everything, and
+      each level above it keeps only the more serious lines.
+    type: select
+    options: [normal, warning, error, fatal]
+    default: normal
+    group: Process
+    flag: -logLevel
+
+mods:
+  # Reforger's mods come from Bohemia's own Workshop, not Steam's: a mod is a
+  # 16-hex GUID that the server downloads itself when the config's game.mods
+  # array names it. The panel's workshop provider speaks Steam UGC, so naming
+  # it here would offer a store this game does not use; a manual upload of an
+  # unpacked addon into the profile's addons directory is what the panel can
+  # actually do.
+  loader: none
+  sources:
+    - provider: manual
+  # No activation block: the game's list is a JSON array of {modId, name,
+  # version, required} objects at game.mods in the same document the settings
+  # bind, and the activation schema writes one ordered scalar list into one
+  # key. The order is the array's order. See docs/games/arma-reforger.md.

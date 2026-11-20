@@ -1,0 +1,190 @@
+schema: 1
+id: satisfactory
+name: Satisfactory
+version: 1.0.0
+homepage: https://www.satisfactorygame.com/
+description: >-
+  Satisfactory dedicated server, the free Steam Tool app 1690800 for game app
+  526870. The Linux depot carries the Unreal shipping build, started with the
+  project name and the two sockets on the launch line. The settings are Unreal
+  ini keys under [/Script/...] sections in three files, so each one is bound in
+  place. Only the Linux claim is made: the Windows build keeps the same files
+  under Saved/Config/WindowsServer/, one path a binding cannot address for both
+  platforms.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam app 1690800 lists Linux depot 1690802 and Windows depot 1690801, both
+    x86-64, and no arm64 depot. No arm64 host is claimed.
+
+# Read from api.steamcmd.net/v1/info/1690800 on 2026-11-18: type Tool
+# ("Satisfactory Dedicated Server"), freetodownload 1, public build 26281360 and
+# an experimental branch. Depot 1690802 is the Linux build (2,796,485,071 bytes)
+# and 1690801 the Windows one (15,528,180,638); 1006 is the borrowed Linux Steam
+# library depot (111,284,048). A Linux install therefore measures 2,907,769,119
+# bytes, the figure the catalogue row carries. The server authenticates as the
+# game, app 526870.
+steam:
+  app_id: 1690800
+  install_dir: 1690800
+
+install:
+  - { type: steamcmd, app_id: 1690800 }
+update:
+  - { type: steamcmd, app_id: 1690800, validate: true }
+
+runtime:
+  # The Unreal shipping build the depot carries, relative to the instance root.
+  executable: 1690800/Engine/Binaries/Linux/FactoryServer-Linux-Shipping
+  working_dir: 1690800
+  args:
+    # The vendor's own line: the project name first, then the two sockets and
+    # the bind address the engine takes as one token each. -stdout is what puts
+    # the log where the panel reads it.
+    - FactoryGame
+    - "-Port={{ .game_port }}"
+    - "-ReliablePort={{ .reliable_port }}"
+    - -MultiHome=0.0.0.0
+    - -stdout
+    - -FullStdOutLogOutput
+    - -unattended
+  stop:
+    # The server saves and exits on the signal; the timeout covers the save.
+    signal: SIGTERM
+    timeout: 90s
+
+ports:
+  # The game socket is UDP with a TCP side on the same number; a port holds one
+  # protocol, so the UDP side is declared here and the TCP side is left to the
+  # host rule. The reliable port is the engine's own TCP socket.
+  - { key: game, label: Game traffic, protocol: udp, default: 7777 }
+  - { key: reliable, label: Reliable traffic, protocol: tcp, default: 8888 }
+
+variable_groups:
+  - name: Session
+  - name: Autosave
+  - name: Network
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Session
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the session admits, bound to MaxPlayers under
+      [/Script/Engine.GameSession] in Game.ini. The game's own ceiling is four.
+    type: int
+    default: 4
+    group: Session
+    validation: { min: 1, max: 4 }
+    file:
+      path: 1690800/FactoryGame/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/Engine.GameSession
+      key: MaxPlayers
+
+  # ---------------------------------------------------------------------------
+  # Autosave
+  # ---------------------------------------------------------------------------
+  - key: autosave_on_disconnect
+    label: Save when the last player leaves
+    description: >-
+      Write a save when the last player disconnects, bound to
+      mAutoSaveOnDisconnect under [/Script/FactoryGame.FGServerSubsystem] in
+      ServerSettings.ini. The sectioned ini spells its booleans True and False.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Autosave
+    file:
+      path: 1690800/FactoryGame/Saved/Config/LinuxServer/ServerSettings.ini
+      format: ini
+      section: /Script/FactoryGame.FGServerSubsystem
+      key: mAutoSaveOnDisconnect
+
+  - key: auto_pause
+    label: Pause when the server is empty
+    description: >-
+      Stop simulating while nobody is connected, bound to mAutoPause under
+      [/Script/FactoryGame.FGServerSubsystem] in ServerSettings.ini.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: Autosave
+    file:
+      path: 1690800/FactoryGame/Saved/Config/LinuxServer/ServerSettings.ini
+      format: ini
+      section: /Script/FactoryGame.FGServerSubsystem
+      key: mAutoPause
+
+  - key: rotating_autosaves
+    label: Autosaves kept
+    description: >-
+      How many rotating autosaves the server keeps, bound to
+      mNumRotatingAutosaves under [/Script/FactoryGame.FGSaveSession] in
+      Engine.ini.
+    type: int
+    default: 3
+    group: Autosave
+    validation: { min: 0, max: 50 }
+    file:
+      path: 1690800/FactoryGame/Saved/Config/LinuxServer/Engine.ini
+      format: ini
+      section: /Script/FactoryGame.FGSaveSession
+      key: mNumRotatingAutosaves
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: net_tick_rate
+    label: Server tick rate
+    description: >-
+      Ticks per second the network driver runs at, bound to NetServerMaxTickRate
+      under [/Script/OnlineSubsystemUtils.IpNetDriver] in Engine.ini.
+    type: int
+    default: 30
+    group: Network
+    validation: { min: 10, max: 120 }
+    file:
+      path: 1690800/FactoryGame/Saved/Config/LinuxServer/Engine.ini
+      format: ini
+      section: /Script/OnlineSubsystemUtils.IpNetDriver
+      key: NetServerMaxTickRate
+
+  - key: connection_timeout
+    label: Connection timeout (seconds)
+    description: >-
+      Seconds the driver waits on a silent client, bound to ConnectionTimeout
+      under [/Script/OnlineSubsystemUtils.IpNetDriver] in Engine.ini.
+    type: int
+    default: 20
+    group: Network
+    validation: { min: 5, max: 300 }
+    unit: seconds
+    file:
+      path: 1690800/FactoryGame/Saved/Config/LinuxServer/Engine.ini
+      format: ini
+      section: /Script/OnlineSubsystemUtils.IpNetDriver
+      key: ConnectionTimeout
+
+health:
+  # The build has no documented readiness line and the panel cannot dial a query
+  # socket it does not declare, so the panel reports the process up.
+  type: none
+
+console:
+  # The server reads no console command surface; the signal is the stop.
+  mode: none
+
+mods:
+  # Satisfactory mods are installed by a third-party loader the depot does not
+  # carry; the module names no store.
+  loader: none
+
+backup:
+  # The save games live beside the config under FactoryGame/Saved.
+  include:
+    - 1690800/FactoryGame/Saved/SaveGames
+    - 1690800/FactoryGame/Saved/Config/LinuxServer

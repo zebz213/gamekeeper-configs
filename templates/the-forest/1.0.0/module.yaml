@@ -1,0 +1,428 @@
+schema: 1
+id: the-forest
+name: "The Forest"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/242760/The_Forest/
+description: >-
+  The Forest's dedicated server (free Steam Tool 556450 beside game 242760).
+  Endnight ships one 64-bit Windows program, TheForestDedicatedServer.exe at
+  the depot root, so the panel runs it natively on Windows and under Wine on
+  Linux with the X display the player opens even in its server mode. The
+  server reads the-forestserver.cfg, one space-separated `key value` line per
+  setting with `//` comments; the module edits each declared key in place, so
+  a comment, an undeclared key and the operator's own lines survive a save.
+  The three sockets, the session name and password, the save slot, the world
+  rules and the frame-rate targets are all in that file. Saves live in saves/
+  inside the instance through -savefolderpath. Readiness is the player's own
+  "GameServer init success" line.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 556450's content depot 556451 carries an x86_64 Windows PE player and
+    no other platform, and the borrowed Steam library depots are x86_64 too.
+    There is no arm64 server build, no arm64 Windows host in the estate, and an
+    arm64 Linux host would need Wine plus an x86_64 emulation layer such as
+    box64 under a build that was never tested that way. No arm64 platform is
+    claimed.
+
+# App 556450 is "The Forest Dedicated Server", type Tool, parent game 242760,
+# freetodownload 1, so an anonymous SteamCMD login installs it and the paid
+# game is never downloaded. api.steamcmd.net/v1/info/556450 read 2026-11-19:
+# content depot 556451 is 1,697,629,777 bytes and the borrowed Windows library
+# depot 1004 is 67,863,136, so a Windows install measures 1,765,492,913 bytes
+# and a host needs about 2.6 GB free by the 1.5x rule.
+steam:
+  app_id: 556450
+  install_dir: .
+install:
+  - { type: steamcmd, force_platform: windows }
+  # The stock settings file. The panel can create a bound file from the module's
+  # declarations, but this format has no spelling for an empty value and the
+  # shipped file spells "no password" as the bare key `serverPassword` with
+  # nothing after it. Downloading the file the game's own distribution carries
+  # keeps those lines exactly as the vendor wrote them; the module then edits
+  # only the keys it declares. The digest pins the 2,105-byte file read on
+  # 2026-11-19, so a changed vendor copy fails the install instead of silently
+  # shipping different defaults.
+  - type: download
+    url: "https://cdn-repo.c7rs.com/AMPTemplates/the-forestserver.cfg"
+    path: the-forestserver.cfg
+    sha256: "c6838b9687ff5f78e33d81e522edba57c396de2ac5a2409516b53d08d751002d"
+update:
+  # The settings file is not re-downloaded: an update that replaced it would
+  # reset every value the operator chose in it.
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# The depot is the Windows player, so both steps force the platform. Wine is
+# the host's own package (the panel probes `wine --version` and refuses a start
+# without it); the display is seated by the supervisor, not by an argv wrapper,
+# because a wrapper would own the process the panel signals. The community
+# template wraps the same binary in `/usr/bin/xvfb-run`; this module names the
+# player instead and declares the display it needs.
+runtimes:
+  - kind: wine
+    display: xvfb
+    platforms: [linux-amd64]
+
+runtime:
+  executable: TheForestDedicatedServer.exe
+  windows_executable: TheForestDedicatedServer.exe
+  working_dir: .
+  env:
+    # Steamworks registers the server as the game, not as the Tool that carries
+    # the depot. The community template sets the same id.
+    SteamAppId: "242760"
+  args:
+    # The player's own switches. The settings file and the save directory are
+    # relative to the working directory, which is the install root: without
+    # -savefolderpath the saves resolve against the OS user profile, outside
+    # the instance and outside every backup.
+    - "-showlogs"
+    - "-batchmode"
+    - "-configfilepath"
+    - "the-forestserver.cfg"
+    - "-savefolderpath"
+    - "saves"
+  stop:
+    # A Unity player takes the panel's stop as a console close or a signal; the
+    # panel follows SIGTERM with `wineserver -k` for the instance prefix. The
+    # game saves on its own interval, so a stop is not a save.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The game socket and Steam's two sockets. A port declaration names one
+  # protocol, so each is declared UDP; the community template opens TCP on the
+  # same numbers as well, which the panel records here rather than reserving a
+  # second number that could drift from the first.
+  - { key: game, label: Game, default: 27015, protocol: udp }
+  - { key: steam, label: Steam (UDP and TCP), default: 8766, protocol: udp }
+  - { key: query, label: Steam query, default: 27016, protocol: udp }
+
+# The player prints this line once the server socket is up and the world has
+# loaded. It is the community template's ready expression; the server's own
+# self-test failure line is not part of the pattern.
+health:
+  type: none
+  log_pattern: '^GameServer init success'
+  ready_timeout: 10m
+
+console:
+  # The player reads console commands on standard input; the community
+  # template's admin method is STDIO with a writable console.
+  mode: stdin
+
+backup:
+  # The save slots and the settings they ran under. Logs are not part of a
+  # restore.
+  include:
+    - saves
+    - the-forestserver.cfg
+  exclude:
+    - saves/Logs
+
+variable_groups:
+  - name: Network
+  - name: Server
+  - name: Administration
+  - name: World
+  - name: Performance
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The interface the server's sockets bind to, written to serverIP. 0.0.0.0
+      is every interface, which is what a host with one address wants; a host
+      with several can name the one its forwarding points at.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    validation:
+      max_length: 45
+      pattern: '^[0-9A-Fa-f:.]{7,45}$'
+    file:
+      path: the-forestserver.cfg
+      format: space
+      key: serverIP
+  - key: server_port
+    label: Game port
+    description: >-
+      The game socket the panel allocates for this instance, written to
+      serverGamePort.
+    type: int
+    group: Network
+    port: game
+    file: { path: the-forestserver.cfg, format: space, key: serverGamePort }
+  - key: steam_socket
+    label: Steam port
+    description: >-
+      Steam's session socket, written to serverSteamPort.
+    type: int
+    group: Network
+    port: steam
+    file: { path: the-forestserver.cfg, format: space, key: serverSteamPort }
+  - key: query_socket
+    label: Steam query port
+    description: >-
+      The socket the server browser queries, written to serverQueryPort.
+    type: int
+    group: Network
+    port: query
+    file: { path: the-forestserver.cfg, format: space, key: serverQueryPort }
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the session advertises, written to serverName. The value is
+      written bare, exactly as it reads: spaces are part of the name either
+      way, and the panel refuses a value whose `#` or `//` the file's reader
+      would cut.
+    type: string
+    required: true
+    default: "The Forest Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^#\x00\r\n]+$'
+    file: { path: the-forestserver.cfg, format: space, key: serverName }
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must type to connect, written to serverPassword. An
+      empty value leaves the session open, which is what the shipped file
+      says. The panel masks the field and never echoes the stored value.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: the-forestserver.cfg, format: space, key: serverPassword }
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be in the session at once, written to serverPlayers.
+      The game's co-op ceiling is eight; the shipped file carries four.
+    type: int
+    default: 4
+    group: Server
+    validation:
+      min: 1
+      max: 8
+    file: { path: the-forestserver.cfg, format: space, key: serverPlayers }
+  - key: save_slot
+    label: Save slot
+    description: >-
+      The slot the world is stored under, written to slot. The game accepts
+      slots 1 to 5.
+    type: int
+    default: 1
+    group: Server
+    validation:
+      min: 1
+      max: 5
+    file: { path: the-forestserver.cfg, format: space, key: slot }
+  - key: init_type
+    label: Start a new world
+    description: >-
+      Whether the first start creates a world in the slot or continues the one
+      already there, written to initType. New overwrites the slot's world;
+      Continue keeps it. The shipped file carries Continue.
+    type: select
+    default: Continue
+    options: [Continue, New]
+    group: Server
+    file: { path: the-forestserver.cfg, format: space, key: initType }
+  - key: auto_save_interval
+    label: Auto-save interval
+    description: >-
+      Minutes between automatic saves, written to serverAutoSaveInterval. The
+      game's minimum is 15 and the shipped value is 30.
+    type: int
+    default: 30
+    group: Server
+    validation:
+      min: 15
+      max: 1440
+    file: { path: the-forestserver.cfg, format: space, key: serverAutoSaveInterval }
+  - key: vac
+    label: VAC
+    description: >-
+      Whether Valve's anti-cheat runs on the server, written to enableVAC. The
+      file spells it on or off, not a number.
+    type: select
+    default: "off"
+    options: ["on", "off"]
+    group: Server
+    file: { path: the-forestserver.cfg, format: space, key: enableVAC }
+  - key: show_logs
+    label: Show event log
+    description: >-
+      Whether the server prints its event log, written to showLogs. The launch
+      line also passes -showlogs, which is how the panel reads the console.
+    type: select
+    default: "off"
+    options: ["on", "off"]
+    group: Server
+    file: { path: the-forestserver.cfg, format: space, key: showLogs }
+
+  # ---------------------------------------------------------------------------
+  # Administration
+  # ---------------------------------------------------------------------------
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password that unlocks the server's own administration commands,
+      written to serverPasswordAdmin. An empty value leaves them locked open,
+      which is what the shipped file says. The panel masks the field and never
+      echoes the stored value.
+    type: password
+    group: Administration
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: the-forestserver.cfg, format: space, key: serverPasswordAdmin }
+  - key: steam_account
+    label: Steam server token
+    description: >-
+      The Steam Game Server Login Token from
+      steamcommunity.com/dev/managegameservers for game 242760, written to
+      serverSteamAccount. Empty means the server logs in anonymously, which is
+      what the shipped file does. The value is a credential: the panel stores
+      it sealed and never echoes it.
+    type: string
+    secret: true
+    group: Administration
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n ]*$'
+    file: { path: the-forestserver.cfg, format: space, key: serverSteamAccount }
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      The world's difficulty mode, written to difficulty. Peaceful, Normal or
+      Hard; the file accepts those three words.
+    type: select
+    default: Normal
+    options: [Peaceful, Normal, Hard]
+    group: World
+    file: { path: the-forestserver.cfg, format: space, key: difficulty }
+  - key: vegan_mode
+    label: No enemies at all
+    description: >-
+      Removes every enemy from the world, written to veganMode.
+    type: select
+    default: "off"
+    options: ["on", "off"]
+    group: World
+    file: { path: the-forestserver.cfg, format: space, key: veganMode }
+  - key: vegetarian_mode
+    label: No enemies during the day
+    description: >-
+      Keeps enemies out of the world while the sun is up, written to
+      vegetarianMode.
+    type: select
+    default: "off"
+    options: ["on", "off"]
+    group: World
+    file: { path: the-forestserver.cfg, format: space, key: vegetarianMode }
+  - key: building_destruction
+    label: Structures take damage
+    description: >-
+      Whether built structures can be destroyed, written to
+      allowBuildingDestruction. The shipped file turns it on.
+    type: select
+    default: "on"
+    options: ["on", "off"]
+    group: World
+    file: { path: the-forestserver.cfg, format: space, key: allowBuildingDestruction }
+  - key: tree_regrowth
+    label: Trees regrow
+    description: >-
+      Whether felled trees grow back when players sleep, written to
+      treeRegrowMode.
+    type: select
+    default: "off"
+    options: ["on", "off"]
+    group: World
+    file: { path: the-forestserver.cfg, format: space, key: treeRegrowMode }
+  - key: reset_holes
+    label: Reset structure holes on load
+    description: >-
+      Repairs the holes structures accumulate when a save is loaded, written to
+      resetHolesMode.
+    type: select
+    default: "off"
+    options: ["on", "off"]
+    group: World
+    file: { path: the-forestserver.cfg, format: space, key: resetHolesMode }
+  - key: enemies_creative
+    label: Enemies in creative games
+    description: >-
+      Whether a creative world spawns enemies, written to
+      allowEnemiesCreativeMode.
+    type: select
+    default: "off"
+    options: ["on", "off"]
+    group: World
+    file: { path: the-forestserver.cfg, format: space, key: allowEnemiesCreativeMode }
+  - key: realistic_damage
+    label: Full weapon damage on players
+    description: >-
+      Uses the game's full weapon damage values against other players, written
+      to realisticPlayerDamage.
+    type: select
+    default: "off"
+    options: ["on", "off"]
+    group: World
+    file: { path: the-forestserver.cfg, format: space, key: realisticPlayerDamage }
+  - key: cheats
+    label: Allow the debug console
+    description: >-
+      Lets clients use the game's built-in debug console, written to
+      allowCheats.
+    type: select
+    default: "off"
+    options: ["on", "off"]
+    group: World
+    file: { path: the-forestserver.cfg, format: space, key: allowCheats }
+
+  # ---------------------------------------------------------------------------
+  # Performance
+  # ---------------------------------------------------------------------------
+  - key: idle_fps
+    label: Idle frame rate
+    description: >-
+      The frame rate the server holds when nobody is connected, written to
+      targetFpsIdle. The shipped value is 5.
+    type: int
+    default: 5
+    group: Performance
+    validation:
+      min: 1
+      max: 240
+    file: { path: the-forestserver.cfg, format: space, key: targetFpsIdle }
+  - key: active_fps
+    label: Active frame rate
+    description: >-
+      The frame rate the server holds while players are connected, written to
+      targetFpsActive. The shipped value is 60.
+    type: int
+    default: 60
+    group: Performance
+    validation:
+      min: 1
+      max: 240
+    file: { path: the-forestserver.cfg, format: space, key: targetFpsActive }

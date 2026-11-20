@@ -1,0 +1,514 @@
+schema: 1
+id: black-mesa
+name: Black Mesa
+version: 1.1.0
+homepage: https://www.blackmesasource.com/
+description: >-
+  Black Mesa dedicated server (SteamCMD app 346680, a free server tool of its
+  own whose content depots are shared with the game, app 362890). It is a
+  Source-engine deathmatch server: srcds with -game bms, one UDP game port that
+  also answers Steam queries, TCP RCON on the same number, a SourceTV port and a
+  client port. The Linux build is a 32-bit x86 program, so an amd64 host runs it
+  only with the i386 C and C++ runtime installed, and the ncurses 5 library it
+  also wants is no longer in Debian 13's archive at all. Every operator setting
+  that lives in bms/cfg/server.cfg is bound to the command that sets it: the
+  panel edits that console script in place, changing only the values it
+  declares, because the game re-executes it on every map load and a value there
+  overrides the same value on the command line. A command the module does not
+  declare, a comment and the file's own order are left as they are. The
+  deathmatch map rotation is the game's mapcycle.txt, and a Workshop map is
+  usable only after its VPK is listed in bms/addonlist.txt.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The Linux depot ships a 32-bit x86 ELF (LinuxGSM records the server binary
+    as 32-bit and needs libncurses5:i386 beside lib32gcc-s1). It runs on an
+    amd64 host through the i386 loader, but an arm64 host would need an x86
+    emulation layer this module does not declare. Nothing was attempted under
+    box86 or FEX, and no platform is claimed that was not rendered.
+
+steam:
+  app_id: 346680
+  install_dir: .
+
+# One SteamCMD application installs everything: the 33.6 GB content depot
+# (346681) is shared with the game, 346683 carries the Linux binaries, 346682
+# the Windows ones, and 221145 the English voice and sound files it borrows from
+# app 221140. About 32 GiB uncompressed, so a host needs roughly 52 GB free and
+# a Steam account that owns Black Mesa: an anonymous login answers "No
+# subscription" for this app (measured on CT201 with SteamCMD, 2026-11-17).
+install:
+  - { type: steamcmd, app_id: 346680 }
+update:
+  - { type: steamcmd, app_id: 346680, validate: true }
+
+runtime:
+  # srcds_linux directly, not the depot's srcds_run wrapper: the wrapper is a
+  # shell script that starts the engine as a child, and the panel signals the
+  # process it started. srcds.exe is the Windows binary under the same flags.
+  executable: srcds_linux
+  windows_executable: srcds.exe
+  # The game resolves -game bms, bms/cfg/server.cfg and the addon folders
+  # against the directory it starts in, which is the install root.
+  working_dir: .
+  args:
+    - "-console"
+    # The game folder, never a setting: -game names the directory the server
+    # reads bms/cfg from, so it cannot live inside that config.
+    - "-game"
+    - "bms"
+    # Accept an RCON connection on the game port. The panel's console uses it.
+    - "-usercon"
+    - "-nobreakpad"
+    # The game port. Source carries RCON on TCP and the game and A2S query on
+    # UDP under the same number, so the rcon port declared below must keep the
+    # same value.
+    - "-port"
+    - "{{ .game_port }}"
+    - "+clientport"
+    - "{{ .client_port }}"
+    - "+tv_port"
+    - "{{ .source_tv_port }}"
+    - "-maxplayers"
+    - "{{ .max_players }}"
+    - "-tickrate"
+    - "{{ .tickrate }}"
+    # Executed before the first map so the rules are in force for it; the engine
+    # runs it again on every map change.
+    - "+exec"
+    - "server.cfg"
+    - "+map"
+    - "{{ .start_map }}"
+  stop:
+    # SIGINT is what Ctrl+C sends to an srcds running in a terminal. This title
+    # was not started — the install needs a Steam account that owns Black Mesa —
+    # so the signal is the documented console shutdown path, not a measurement;
+    # the timeout leaves room for the log file to flush.
+    signal: SIGINT
+    timeout: 30s
+
+ports:
+  # The game port answers the game protocol and Steam queries on UDP; the same
+  # number answers RCON on TCP, which is why rcon's default is identical. An
+  # operator who moves one must move both, because the server opens RCON on its
+  # own -port number and nothing tells it otherwise.
+  - { key: game, label: Game and Steam query, default: 27015, protocol: udp }
+  - { key: rcon, label: RCON (same number as the game port), default: 27015, protocol: tcp }
+  - { key: source_tv, label: SourceTV, default: 27020, protocol: udp }
+  - { key: client, label: Client port, default: 27005, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: SourceTV
+  - name: Logging
+  - name: Launch
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in Black Mesa's server browser and in Steam's
+      server list. Written to server.cfg as hostname, which the game executes on
+      every map load.
+    type: string
+    required: true
+    default: Black Mesa dedicated server
+    group: Server
+    file: { path: bms/cfg/server.cfg, format: source, key: hostname }
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must enter to join; empty leaves the server open.
+      Black Mesa stores it as plain text in server.cfg, so this is an ordinary
+      field and not a masked secret. Not the RCON password: that one controls
+      the console.
+    type: string
+    default: ""
+    group: Server
+    file: { path: bms/cfg/server.cfg, format: source, key: sv_password }
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the panel's console and any external RCON client send. The game
+      stores it in server.cfg in plain text and disables remote console access
+      when it is empty, so the field is required. It is a secret variable: the
+      panel redacts it everywhere it reports a value, writes it into the file on
+      every save and start, and never reads that line back, so a hand edit to it
+      is replaced rather than shown.
+    type: password
+    required: true
+    group: Server
+    file: { path: bms/cfg/server.cfg, format: source, key: rcon_password }
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server reports itself in. Source's codes are -1 for none,
+      0 East Coast US, 1 West Coast US, 2 South America, 3 Europe, 4 Asia,
+      5 Australia, 6 Middle East, 7 Africa and 255 the whole world.
+    type: int
+    default: -1
+    group: Server
+    file: { path: bms/cfg/server.cfg, format: source, key: sv_region }
+    validation:
+      min: -1
+      max: 255
+
+  - key: tags
+    label: Server tags
+    description: >-
+      Comma-separated words the server browser can filter on. Empty leaves the
+      server untagged. The browser shows the first few only.
+    type: string
+    default: ""
+    group: Server
+    file: { path: bms/cfg/server.cfg, format: source, key: sv_tags }
+    validation:
+      max_length: 128
+      pattern: '^[^"\x00\r\n]*$'
+
+  - key: lan
+    label: LAN server
+    description: >-
+      Run as a LAN server: no heartbeat to Steam, no authentication and no
+      listing. Turn it off for a server players reach over the internet.
+    type: bool
+    default: false
+    group: Server
+    file: { path: bms/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: team_play
+    label: Team deathmatch
+    description: >-
+      Group players into the two teams instead of a free-for-all. The game's own
+      deathmatch rules count team scores only in this mode.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: bms/cfg/server.cfg, format: source, key: mp_teamplay }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Let teammates damage each other. Read by the game's team rules, so it
+      matters only with team deathmatch on.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: bms/cfg/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: force_respawn
+    label: Respawn without asking
+    description: >-
+      Respawn a dead player automatically instead of waiting for them to pick a
+      spawn point. On is the usual choice for a public deathmatch server.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: bms/cfg/server.cfg, format: source, key: mp_forcerespawn }
+
+  - key: frag_limit
+    label: Frag limit
+    description: >-
+      Kills that end the map and move the rotation on. 0 disables it, which is
+      what a server that changes maps on time instead wants.
+    type: int
+    default: 0
+    group: Gameplay
+    file: { path: bms/cfg/server.cfg, format: source, key: mp_fraglimit }
+    validation:
+      min: 0
+      max: 10000
+
+  - key: time_limit
+    label: Map time limit
+    description: >-
+      Time on one map before the rotation moves on, in SECONDS: Black Mesa's
+      game rules count this value in seconds, unlike most Source games, so 900
+      is fifteen minutes. 0 disables it. The game's own server.cfg ships 900.
+    type: int
+    default: 900
+    group: Gameplay
+    file: { path: bms/cfg/server.cfg, format: source, key: mp_timelimit }
+    validation:
+      min: 0
+      max: 86400
+    unit: seconds
+
+  - key: warmup_time
+    label: Warmup time
+    description: >-
+      Seconds the round spends in warmup before it starts for real. The game's
+      own server.cfg ships 30.
+    type: int
+    default: 30
+    group: Gameplay
+    file: { path: bms/cfg/server.cfg, format: source, key: mp_warmup_time }
+    validation:
+      min: 0
+      max: 3600
+    unit: seconds
+
+  - key: chat_time
+    label: End-of-map chat time
+    description: >-
+      Seconds players may still talk after the map has ended and before the next
+      one loads. The game's own value is 10.
+    type: int
+    default: 10
+    group: Gameplay
+    file: { path: bms/cfg/server.cfg, format: source, key: mp_chattime }
+    validation:
+      min: 0
+      max: 300
+    unit: seconds
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Let a dead or joining player watch the match from the spectator camera
+      instead of waiting for a spawn.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: bms/cfg/server.cfg, format: source, key: mp_allowspectators }
+
+  - key: all_talk
+    label: All talk
+    description: >-
+      Voice chat reaches every player rather than the player's own team. On is
+      common on a free-for-all server and confusing on a team one.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: bms/cfg/server.cfg, format: source, key: sv_alltalk }
+
+  - key: cheats
+    label: Cheats
+    description: >-
+      Allow the engine's cheat commands. Off on any server other players join:
+      it is what enables noclip, god mode and the rest.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: bms/cfg/server.cfg, format: source, key: sv_cheats }
+
+  - key: download_url
+    label: Fast download URL
+    description: >-
+      HTTP address clients fetch custom maps and content from instead of pulling
+      them through the game port. Empty disables it and leaves clients on the
+      server's own slow download. The address must serve the game's file layout.
+    type: string
+    default: ""
+    group: Network
+    file: { path: bms/cfg/server.cfg, format: source, key: sv_downloadurl }
+    validation:
+      max_length: 256
+      pattern: '^(|https?://[^"\x00\r\n ]+)$'
+
+  - key: allow_download
+    label: Allow clients to download
+    description: >-
+      Let clients download the maps, models and sounds the server has and they
+      lack. Without it a player who does not own a custom map cannot join.
+    type: bool
+    default: true
+    group: Network
+    file: { path: bms/cfg/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: allow_upload
+    label: Allow clients to upload
+    description: >-
+      Accept the customisation files clients offer to upload, sprays among them.
+      Off keeps an unknown client from adding a file to the server.
+    type: bool
+    default: true
+    group: Network
+    file: { path: bms/cfg/server.cfg, format: source, key: sv_allowupload }
+
+  - key: source_tv
+    label: SourceTV
+    description: >-
+      Run the SourceTV relay so spectators can watch on the declared SourceTV
+      port. Off leaves the port unused.
+    type: bool
+    default: false
+    group: SourceTV
+    file: { path: bms/cfg/server.cfg, format: source, key: tv_enable }
+
+  - key: tv_maxclients
+    label: SourceTV viewers
+    description: >-
+      How many spectators may watch through SourceTV at once. 0 keeps the relay
+      recording without admitting any viewer. Only read when SourceTV is on.
+    type: int
+    default: 128
+    group: SourceTV
+    file: { path: bms/cfg/server.cfg, format: source, key: tv_maxclients }
+    validation:
+      min: 0
+      max: 255
+
+  - key: log_file
+    label: Write a log file
+    description: >-
+      Write the server's console output to a file under bms/logs. The panel
+      keeps its own console log, so this is for an operator who wants the
+      server's copy with its timestamps.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: bms/cfg/server.cfg, format: source, key: sv_logfile }
+
+  - key: log_echo
+    label: Echo log lines to the console
+    description: >-
+      Repeat each logged line in the console as well as the file. It costs
+      nothing on a small server and makes the panel's console show what is being
+      written.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: bms/cfg/server.cfg, format: source, key: sv_logecho }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Player slots the server admits. Passed to the game as -maxplayers, which
+      is the engine's own slot count rather than a rule the game mode can raise.
+    type: int
+    default: 16
+    group: Launch
+    flag: "-maxplayers"
+    validation:
+      min: 1
+      max: 128
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map; the rotation in
+      bms/cfg/mapcycle.txt takes over from there. The official deathmatch maps
+      are dm_bounce, dm_chopper,
+      dm_crossfire, dm_gasworks, dm_lambdabunker, dm_power, dm_stack,
+      dm_stalkyard, dm_subtransit and dm_undertow. A Workshop or custom map is
+      named the same way, by its file name without the extension, once its VPK
+      is listed in bms/addonlist.txt.
+    type: string
+    required: true
+    default: dm_crossfire
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+  - key: tickrate
+    label: Tick rate
+    description: >-
+      Simulation updates per second the server runs at, passed as -tickrate. The
+      game's own value is 64; raising it costs CPU on every connected slot.
+    type: int
+    default: 64
+    group: Launch
+    flag: "-tickrate"
+    validation:
+      min: 1
+      max: 128
+
+# server.cfg is the game's own console script, so nothing renders it: every cvar
+# setting above is bound to the command it sets and the panel edits that one
+# value in place. Hand-written commands, comments and the file's order therefore
+# survive a save by construction, and a command this module does not declare is
+# never touched. Two facts force the file to be the settings store: the depot
+# installs a server.cfg of its own, and the engine re-executes it on every map
+# load, so a value there overrides the same value passed on the command line — a
+# +hostname would be silently undone.
+
+# Source answers A2S on the game port; that is how the game's own server browser
+# lists a server, so a server that answers nothing fails its start here instead
+# of sitting "running" with no way to join.
+health:
+  type: a2s
+  port_key: game
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 5m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # The server reads nothing from standard input when the panel starts it, and
+  # RCON answers on the game port's TCP side once -usercon is passed.
+  mode: rcon
+  rcon:
+    port_key: rcon
+    password_variable: rcon_password
+
+backup:
+  # The install is re-downloadable and the official maps come with it. What an
+  # operator cannot get back is the configuration the panel and the game wrote
+  # (server.cfg, mapcycle.txt, ban lists) and the addons: VPKs, Metamod and
+  # SourceMod plugins, Workshop content. A loose custom map dropped into
+  # bms/maps is outside this set on purpose — bms/maps holds the whole official
+  # map set, and copying several gigabytes on every backup to save one file is
+  # the wrong trade. Install a custom map as a VPK under bms/addons and it is
+  # covered.
+  include:
+    - bms/cfg
+    - bms/addons
+
+mods:
+  # Black Mesa has no mod loader of ours: addons are VPK files under bms/addons
+  # that the game mounts only when bms/addonlist.txt names them, and server
+  # plugins arrive through Metamod:Source in bms/addons/metamod. The list is a
+  # KeyValues set keyed by VPK path, so the module declares the set: the block
+  # name, the path a Workshop item's published id produces, and the mount flag.
+  # There is no order, so the panel offers enable/disable rather than a load
+  # order. See docs/games/black-mesa.md.
+  loader: none
+  sources:
+    - provider: workshop
+      app_id: 362890
+      label: Steam Workshop
+    - provider: manual
+      label: Upload an addon
+  activation:
+    mode: set
+    file: bms/addonlist.txt
+    format: keyvalues
+    entry: workshop
+    set:
+      # The KeyValues block the game reads, the directory its keys are relative
+      # to, and the path a Workshop item's published id produces when it is
+      # copied into bms/addons/workshop/. The backslashes are the game's own,
+      # not escapes: Valve's reader has escape sequences off.
+      block: AddonList
+      dir: bms/addons
+      template: 'workshop\<id>.vpk'
+      # 1 mounts the VPK and 0 leaves the pair in the file unmounted, which is
+      # how the Source addon reader writes a disabled entry (docs/games/black-mesa.md).
+      enabled: "1"
+      disabled: "0"
+workshop:
+  enabled: true
+  app_id: 362890
+  mod_dir: bms/addons/workshop

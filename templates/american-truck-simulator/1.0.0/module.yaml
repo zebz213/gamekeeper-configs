@@ -1,0 +1,384 @@
+schema: 1
+id: american-truck-simulator
+name: American Truck Simulator
+version: 1.0.0
+description: >-
+  American Truck Simulator dedicated server (SteamCMD app 2239530; the game is
+  app 270880). SCS ships the tool as a headless build of the game engine for
+  Linux and Windows, and every session setting lives in one SiiNunit file in the
+  game's user directory: name, password, the two ports and the Steam logon token
+  included. The map, DLC and mod set come from two files the player's own game
+  exports, so the server reports a missing package and stops until they are in
+  place. This module reads and writes the settings file key by key, and its two
+  port numbers are declared ports whose allocation the panel writes into that
+  file, because the game takes both numbers from the file and there is no launch
+  argument for them.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    SCS publishes x86_64 Linux and Windows depots for this tool (Steam reports
+    the app as oslist windows,macos,linux with no arm64 arch) and ships no arm64
+    binary. Nothing was attempted with box64 or an arm64 Windows host.
+
+# The depot carries the server binary, the engine and the base map packs; the
+# game's own install directory name is "American Truck Simulator Dedicated
+# Server", and the panel installs into the instance root.
+steam:
+  app_id: 2239530
+  install_dir: .
+
+runtime:
+  executable: bin/linux_x64/amtrucks_server
+  windows_executable: bin/win_x64/amtrucks_server.exe
+  args:
+    # The tool refuses a second instance without this; SCS says it becomes the
+    # default in a later patch, so passing it now costs nothing.
+    - -nosingle
+    # The working directory stays the instance root: the engine resolves its
+    # .scs packs from the executable's own directory, which was measured by
+    # running the binary from the install root.
+  windows_args:
+    # Windows has no XDG_DATA_HOME, so the user directory is redirected with
+    # -homedir. Measured on Windows 11 with the 1.62.0.0 build: -homedir names
+    # the base directory and the engine appends the game's folder name to it,
+    # exactly as it does to XDG_DATA_HOME on Linux, so the same relative path
+    # holds the settings file on both platforms.
+    - -nosingle
+    - -homedir
+    - "{{ .install_dir }}"
+  env:
+    # The shipped server_launch.sh sets exactly this: the Steam client library
+    # sits in linux64 beside bin/, not next to the binary. $ORIGIN is expanded
+    # by the loader against the executable's own path.
+    LD_LIBRARY_PATH: "$ORIGIN/../../linux64"
+    # Linux reads the game user directory from XDG_DATA_HOME, and the engine
+    # appends the game's folder name to it. With the instance root as the base,
+    # both platforms keep the settings file at the same relative path.
+    XDG_DATA_HOME: "{{ .install_dir }}"
+    # The logon token is issued for the game app, not the tool's app id, and
+    # the Steam game-server API is initialised for that account.
+    SteamAppId: "270880"
+  stop:
+    # SCS documents Ctrl+C as the way to close a session, which is SIGINT. The
+    # server writes its settings file as it starts, so a stop leaves nothing
+    # buffered.
+    signal: SIGINT
+    timeout: 60s
+  ready_delay: 5s
+
+# The server takes connection_dedicated_port and query_dedicated_port from
+# server_config.sii and has no launch argument for either, so both are declared
+# ports whose numbers the file carries: the panel allocates each one, writes it
+# into the SiiNunit unit, and opens that same number. SCS wants both rules (UDP
+# and TCP) for each. The two virtual ports are not declared: they are advertised
+# through Steam rather than bound to a socket, so a panel allocation would open a
+# firewall row for a number nothing listens on. They stay ordinary settings in
+# 100-200.
+ports:
+  - { key: game, label: Session (UDP and TCP), default: 27015, protocol: udp }
+  - { key: query, label: Query (UDP and TCP), default: 27016, protocol: udp }
+
+variable_groups:
+  - name: Session
+  - name: Traffic and damage
+  - name: Collision and tags
+  # Marked risky: a virtual port outside 100-200, or two virtual ports that match,
+  # is refused by the game and the session never starts.
+  - name: Ports
+    risky: true
+
+variables:
+  # Everything below is file-backed: server_config.sii, unit server_config.
+  - key: lobby_name
+    label: Session name
+    description: >-
+      Name the session is listed under in the in-game browser. SCS limits it to
+      63 characters.
+    type: string
+    required: true
+    default: American Truck Simulator server
+    group: Session
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: lobby_name }
+    validation:
+      min_length: 1
+      max_length: 63
+      pattern: '^[^\x00\r\n]+$'
+  - key: description
+    label: Description
+    description: >-
+      Second line the browser shows under the session name. Empty leaves it
+      blank. SCS limits it to 63 characters.
+    type: string
+    default: ""
+    group: Session
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: description }
+    validation:
+      max_length: 63
+      pattern: '^[^\x00\r\n]*$'
+  - key: welcome_message
+    label: Welcome message
+    description: >-
+      Text shown to a driver as the session loads. SCS limits it to 127
+      characters.
+    type: string
+    default: ""
+    group: Session
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: welcome_message }
+    validation:
+      max_length: 127
+      pattern: '^[^\x00\r\n]*$'
+  - key: password
+    label: Join password
+    description: >-
+      Password a driver must enter to join. Empty means anyone can join. The
+      game keeps this value in its settings file in plain text, so the panel
+      cannot store it as a secret: it is written to that file and read back from
+      it like any other string.
+    type: string
+    default: ""
+    group: Session
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: password }
+    validation:
+      max_length: 63
+      pattern: '^[^\x00\r\n]*$'
+  - key: max_players
+    label: Maximum players
+    description: >-
+      Drivers the session accepts at once. SCS documents eight as the limit for
+      this game; values above it are refused by the game or by its browser.
+    type: int
+    default: 8
+    group: Session
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: max_players }
+    validation:
+      min: 1
+      max: 8
+  - key: server_logon_token
+    label: Steam logon token
+    description: >-
+      Server logon token from https://steamcommunity.com/dev/managegameservers,
+      generated with the game's app id 270880 and not the tool's 2239530. With a
+      token the session keeps one stable search id; empty runs anonymously and
+      the id changes every start.
+    type: string
+    default: ""
+    group: Session
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: server_logon_token }
+    validation:
+      max_length: 64
+      pattern: '^[A-Fa-f0-9]*$'
+
+  - key: traffic
+    label: AI traffic
+    description: >-
+      Spawn the game's own traffic. Turning it off empties the roads for
+      everyone in the session and costs the host less CPU.
+    type: bool
+    default: true
+    group: Traffic and damage
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: traffic }
+  - key: max_vehicles_total
+    label: Vehicle slots
+    description: >-
+      Vehicles the session keeps around, drivers' trucks and spawned traffic
+      together. The game's generated file starts at 100.
+    type: int
+    default: 100
+    group: Traffic and damage
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: max_vehicles_total }
+    validation:
+      min: 0
+      max: 10000
+  - key: max_ai_vehicles_player
+    label: AI vehicles around each driver
+    description: >-
+      Upper bound on the AI vehicles the session keeps near every driver. The
+      game's generated file starts at 50.
+    type: int
+    default: 50
+    group: Traffic and damage
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: max_ai_vehicles_player }
+    validation:
+      min: 0
+      max: 1000
+  - key: max_ai_vehicles_player_spawn
+    label: AI vehicles spawned per driver
+    description: >-
+      How many of those AI vehicles may be spawned in one go when a driver
+      enters an area. The game's generated file starts at 50.
+    type: int
+    default: 50
+    group: Traffic and damage
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: max_ai_vehicles_player_spawn }
+    validation:
+      min: 0
+      max: 1000
+  - key: player_damage
+    label: Player damage
+    description: >-
+      Whether a driver can take damage from another driver's vehicle.
+    type: bool
+    default: true
+    group: Traffic and damage
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: player_damage }
+  - key: force_speed_limiter
+    label: Force speed limiter
+    description: >-
+      Apply each truck's own speed limiter to every driver in the session,
+      including drivers who switched theirs off.
+    type: bool
+    default: false
+    group: Traffic and damage
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: force_speed_limiter }
+  - key: mods_optioning
+    label: Allow optional mods
+    description: >-
+      Let a driver join without the mods whose authors marked them optional.
+      Everything exported into the server packages is mandatory while this is
+      off.
+    type: bool
+    default: false
+    group: Traffic and damage
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: mods_optioning }
+
+  - key: hide_in_company
+    label: Hide drivers in company yards
+    description: >-
+      Hide the other drivers' trucks while they are inside a company yard.
+    type: bool
+    default: false
+    group: Collision and tags
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: hide_in_company }
+  - key: hide_colliding
+    label: Hide colliding trucks
+    description: >-
+      Hide a truck that would intersect another one until the collision is
+      resolved, usually right after a teleport.
+    type: bool
+    default: true
+    group: Collision and tags
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: hide_colliding }
+  - key: service_no_collision
+    label: No collision in service areas
+    description: >-
+      Turn collisions off inside service areas, so trucks can pass through each
+      other while being repaired or refuelled.
+    type: bool
+    default: false
+    group: Collision and tags
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: service_no_collision }
+  - key: in_menu_ghosting
+    label: Ghost paused drivers
+    description: >-
+      Let a truck pass through the others while its driver has the game paused
+      or a menu open.
+    type: bool
+    default: false
+    group: Collision and tags
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: in_menu_ghosting }
+  - key: name_tags
+    label: Player name tags
+    description: >-
+      Show each driver's name above their truck.
+    type: bool
+    default: true
+    group: Collision and tags
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: name_tags }
+  - key: timezones
+    label: Timezone shaping
+    description: >-
+      How the session's clock follows the timezone a driver is in. The SCS
+      reference lists 0 to 2 and says nothing about what each value means; the
+      dedicated server's own generated file starts at 0, which is the default
+      here.
+    type: int
+    default: 0
+    group: Collision and tags
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: timezones }
+    validation:
+      min: 0
+      max: 2
+
+  - key: connection_dedicated_port
+    label: Session port
+    description: >-
+      Port the session's game traffic uses, allocated by the panel for this
+      server and written into server_config.sii. SCS requires it open
+      for TCP as well as UDP, and it always differs from the query port because
+      the panel allocates both.
+    type: int
+    group: Ports
+    port: game
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: connection_dedicated_port }
+  - key: query_dedicated_port
+    label: Query port
+    description: >-
+      Port the Steam session browser queries, allocated by the panel and written
+      into server_config.sii. SCS asks for TCP too, and for a game on the same
+      LAN as the drivers it has to sit in 27015-27020 — an allocation outside
+      that range still serves players over the internet but not a LAN browser.
+    type: int
+    group: Ports
+    port: query
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: query_dedicated_port }
+  - key: connection_virtual_port
+    label: Session virtual port
+    description: >-
+      Virtual port the session advertises through Steam. SCS allows 100-200 and
+      no forwarding for it; it must differ from the query's virtual port.
+    type: int
+    default: 100
+    group: Ports
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: connection_virtual_port }
+    validation:
+      min: 100
+      max: 200
+  - key: query_virtual_port
+    label: Query virtual port
+    description: >-
+      Virtual port the session's browser entry uses. SCS allows 100-200.
+    type: int
+    default: 101
+    group: Ports
+    file: { path: "American Truck Simulator/server_config.sii", format: sii, section: server_config, key: query_virtual_port }
+    validation:
+      min: 100
+      max: 200
+
+install:
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  # The server writes its log to the console and reads nothing from standard
+  # input: SCS documents Ctrl+C as the only way to close it, and the tool has no
+  # RCON.
+  mode: none
+
+backup:
+  # The user directory holds server_config.sii and the two server package files
+  # a restore cannot regenerate from the release.
+  include: ["American Truck Simulator"]
+
+health:
+  # The two ports are declared and allocated, but neither speaks a protocol the
+  # panel can dial (the game answers no A2S), so there is no probe to run. The
+  # session line is what the engine prints once it is serving drivers; without
+  # it, a start that cannot load its packages (or a port it cannot bind) exits
+  # instead.
+  type: none
+  log_pattern: '\[MP\] Session running\.[[:space:]]*$'
+  ready_timeout: 5m
+
+mods:
+  # The dedicated server never sees the Workshop: SCS says the tool does not use
+  # the Steam client, so the map, DLC and mod set arrive as server_packages.sii
+  # and server_packages.dat, exported from the player's own game. There is no
+  # ordered activation list to edit and no store this panel could offer.
+  loader: none
+
+workshop:
+  enabled: false

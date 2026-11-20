@@ -1,0 +1,341 @@
+schema: 1
+id: the-front
+name: The Front
+version: 1.0.0
+homepage: https://store.steampowered.com/app/2285150/The_Front/
+description: >-
+  The Front dedicated server, whose Linux and Windows builds are two separate
+  Steam Tools (2334200 and 2612550) that both install into server/. The Unreal
+  shipping binary sits under server/ProjectWar/Binaries/, takes the map token
+  `ProjectWar_Start?DedicatedServer?MaxPlayers=<n>` as its first positional
+  argument and every socket as a `-Key=value` switch. The operator surface is
+  an ini the vendor itself authors rather than a file the depot ships —
+  TheFrontManager/ServerConfig_<profile>.ini, selected with -ConfigServerName —
+  and the panel edits the keys it declares in that file in place.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Both Tools list one content depot each, marked windows,linux and carrying
+    x86-64 Unreal binaries, and no arm64 depot. No card has tried this build
+    under an emulator, so this module claims no arm64 host.
+steam:
+  # Two applications, one install target: 2334200 is the Linux dedicated
+  # server and 2612550 the Windows one, and both write into server/. The module
+  # carries the Linux Tool as its app id and overrides it per platform in the
+  # install plan.
+  app_id: 2334200
+  install_dir: server
+
+# Read from api.steamcmd.net/v1/info on 2026-11-18. 2334200 (Tool, "The Front
+# Linux Dedicated Server", freetodownload 1, public build 21612623) carries
+# depot 2334201, oslist windows,linux, 3,260,254,221 bytes; 2612550 (Tool,
+# "The Front Dedicated Server", public build 21612269) carries 2612551,
+# 3,309,124,308 bytes. Both list the borrowed library depots 1004 (Windows,
+# 67,863,136) and 1006 (Linux, 111,284,048) from app 1007. A Linux install is
+# 2334201 + 1006 = 3,371,538,269 bytes and a Windows install 2612551 + 1004 =
+# 3,376,987,444; the catalogue row carries the Linux figure.
+#
+# The vendor template also installs app 1007 itself into
+# ProjectWar/Binaries/{Linux,Win64}. That is the Steamworks redistributable, a
+# second Steam application with its own install target, which one module's
+# single install_dir cannot express; the borrowed 1006/1004 depot already puts
+# the Steam runtime library beside the binary, and the page records the
+# omission.
+install:
+  - { type: steamcmd, app_id: 2334200, platforms: [linux-amd64] }
+  - { type: steamcmd, app_id: 2612550, platforms: [windows-amd64] }
+  # The panel writes ServerConfig_Gamekeeper.ini before the server has ever
+  # run, so the directory the vendor's own updater creates is made here.
+  - { type: mkdir, path: server/TheFrontManager }
+update:
+  - { type: steamcmd, app_id: 2334200, platforms: [linux-amd64], validate: true }
+  - { type: steamcmd, app_id: 2612550, platforms: [windows-amd64], validate: true }
+
+runtime:
+  # The Unreal shipping binary, started from the directory it ships in.
+  executable: server/ProjectWar/Binaries/Linux/TheFrontServer
+  windows_executable: server/ProjectWar/Binaries/Win64/TheFrontServer.exe
+  working_dir: server
+  env:
+    # The engine loads its bundled .so files from beside the binary and from
+    # the tree's linux64 directory; a Linux loader does not search the working
+    # directory. Windows resolves the same DLLs from the binary's folder.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/server/ProjectWar/Binaries/Linux:{{ .install_dir }}/server/linux64"
+    # The Tool is not a game: the process joins Steam's session as the game it
+    # serves, app 2285150.
+    SteamAppId: "2285150"
+  args:
+    # The project name, then the server travel URL. The vendor's own line puts
+    # `?` between the URL's keys rather than `&`; the engine reads it that way.
+    - ProjectWar
+    - "ProjectWar_Start?DedicatedServer?MaxPlayers={{ .max_players }}"
+    - -server
+    - -game
+    # The profile name selects TheFrontManager/ServerConfig_<name>.ini. Fixed
+    # here so the launch line and the bound file cannot disagree.
+    - -ConfigServerName=Gamekeeper
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    - "-BeaconPort={{ .beacon_port }}"
+    - "-ShutDownServicePort={{ .shutdown_port }}"
+    # The queue admits at most this many players while the match is full.
+    - "-QueueThreshold={{ .max_players }}"
+    - "-UseEAC={{ .use_eac }}"
+    - "-Game.MaxFrameRate={{ .max_frame_rate }}"
+    # Engine logging on standard output, which the panel captures. The Windows
+    # line adds -FullStdOutLogOutput for unsuppressed detail, which is what
+    # windows_args carries.
+    - -stdout
+  windows_args:
+    - ProjectWar
+    - "ProjectWar_Start?DedicatedServer?MaxPlayers={{ .max_players }}"
+    - -server
+    - -game
+    - -ConfigServerName=Gamekeeper
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    - "-BeaconPort={{ .beacon_port }}"
+    - "-ShutDownServicePort={{ .shutdown_port }}"
+    - "-QueueThreshold={{ .max_players }}"
+    - "-UseEAC={{ .use_eac }}"
+    - "-Game.MaxFrameRate={{ .max_frame_rate }}"
+    - -stdout
+    - -FullStdOutLogOutput
+  stop:
+    # The vendor's exit method is a console `stop` command on standard input
+    # with a 30 s grace; a server that has stopped reading is terminated, so
+    # the timeout only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  - key: game
+    label: Game (UDP)
+    default: 5001
+    protocol: udp
+  - key: query
+    label: Steam query (UDP)
+    default: 27015
+    protocol: udp
+  - key: beacon
+    label: Lobby beacon (UDP)
+    default: 5002
+    protocol: udp
+  - key: shutdown
+    label: Shutdown service (TCP)
+    default: 5003
+    protocol: tcp
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Administration
+  - name: Launch
+
+variables:
+  # Every key in Server, Gameplay and Administration is one member of the
+  # [BaseServerConfig] section of TheFrontManager/ServerConfig_Gamekeeper.ini.
+  # The depot ships no such file; the panel writes it from these declarations,
+  # and the game's manager owns it from then on.
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server lists under in the game's browser. Written to
+      TheFrontManager/ServerConfig_Gamekeeper.ini as ServerName.
+    type: string
+    required: true
+    default: The Front Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 60
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: server/TheFrontManager/ServerConfig_Gamekeeper.ini, format: ini, section: BaseServerConfig, key: ServerName }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to join; an empty value leaves the server
+      open. Written to the file as ServerPassword, so the process table never
+      shows it. It is not an administrator password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: server/TheFrontManager/ServerConfig_Gamekeeper.ini, format: ini, section: BaseServerConfig, key: ServerPassword }
+
+  - key: fight_mode
+    label: Player combat
+    description: >-
+      PvE disables player-versus-player damage and PvP enables it. The file
+      spells the two modes 1 and 0. 1 is the game's own value.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Gameplay
+    file: { path: server/TheFrontManager/ServerConfig_Gamekeeper.ini, format: ini, section: BaseServerConfig, key: ServerFightModeType }
+
+  - key: self_damage
+    label: Players can damage themselves
+    description: >-
+      Whether a player's own weapons and falls hurt them. The file spells the
+      values 1 and 0; 0 is the game's own value.
+    type: select
+    default: "0"
+    options: ["0", "1"]
+    group: Gameplay
+    file: { path: server/TheFrontManager/ServerConfig_Gamekeeper.ini, format: ini, section: BaseServerConfig, key: IsCanSelfDamage }
+
+  - key: friendly_fire
+    label: Players damage their own side
+    description: >-
+      Whether players on the same side damage each other's characters and
+      structures. The file spells the values 1 and 0; 0 is the game's own
+      value.
+    type: select
+    default: "0"
+    options: ["0", "1"]
+    group: Gameplay
+    file: { path: server/TheFrontManager/ServerConfig_Gamekeeper.ini, format: ini, section: BaseServerConfig, key: IsCanFriendDamage }
+
+  - key: autosave_seconds
+    label: Autosave interval (seconds)
+    description: >-
+      How often the world is written to disk. The game's own value is 300.
+      Written to the file as SaveWorldInterval.
+    type: int
+    default: 300
+    group: Server
+    validation: { min: 30, max: 3600 }
+    file: { path: server/TheFrontManager/ServerConfig_Gamekeeper.ini, format: ini, section: BaseServerConfig, key: SaveWorldInterval }
+
+  - key: chat_enabled
+    label: Global chat
+    description: >-
+      Whether players may use the server's chat channels. The file spells the
+      values 1 and 0; 1 is the game's own value.
+    type: select
+    default: "1"
+    options: ["0", "1"]
+    group: Gameplay
+    file: { path: server/TheFrontManager/ServerConfig_Gamekeeper.ini, format: ini, section: BaseServerConfig, key: IsCanChat }
+
+  - key: show_blood
+    label: Blood effects
+    description: >-
+      Whether the server sends blood and gore effects to clients. The file
+      spells the values 1 and 0; 1 is the game's own value.
+    type: select
+    default: "1"
+    options: ["0", "1"]
+    group: Gameplay
+    file: { path: server/TheFrontManager/ServerConfig_Gamekeeper.ini, format: ini, section: BaseServerConfig, key: IsShowBlood }
+
+  - key: admin_accounts
+    label: Administrator accounts
+    description: >-
+      Comma-separated account names that hold administrator rights on the
+      server; empty means nobody holds them. Written to the file as
+      ServerAdminAccounts.
+    type: string
+    default: ""
+    group: Administration
+    validation:
+      max_length: 400
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: server/TheFrontManager/ServerConfig_Gamekeeper.ini, format: ini, section: BaseServerConfig, key: ServerAdminAccounts }
+
+  - key: backup_times_per_day
+    label: Backups per day
+    description: >-
+      How many world backups the server takes in a day. The game's own value is
+      6. Written to the file as BackupTimesPerDay.
+    type: int
+    default: 6
+    group: Server
+    validation: { min: 1, max: 48 }
+    file: { path: server/TheFrontManager/ServerConfig_Gamekeeper.ini, format: ini, section: BaseServerConfig, key: BackupTimesPerDay }
+
+  - key: backup_retained_days
+    label: Days a backup is kept
+    description: >-
+      Age in days after which a world backup is deleted. The game's own value
+      is 7. Written to the file as BackupRetainedDays.
+    type: int
+    default: 7
+    group: Server
+    validation: { min: 1, max: 365 }
+    file: { path: server/TheFrontManager/ServerConfig_Gamekeeper.ini, format: ini, section: BaseServerConfig, key: BackupRetainedDays }
+
+  - key: guild_member_max
+    label: Guild member limit
+    description: >-
+      Most players one guild may hold. The game's own value is 6. Written to
+      the file as GuildMemberMax.
+    type: int
+    default: 6
+    group: Gameplay
+    validation: { min: 1, max: 200 }
+    file: { path: server/TheFrontManager/ServerConfig_Gamekeeper.ini, format: ini, section: BaseServerConfig, key: GuildMemberMax }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed twice: inside the travel URL's MaxPlayers
+      key and as the queue threshold, which is the number of players that may
+      wait while every slot is taken. The vendor's own cap is 40.
+    type: int
+    default: 40
+    group: Launch
+    validation: { min: 1, max: 200 }
+
+  - key: max_frame_rate
+    label: Server frame rate ceiling
+    description: >-
+      Frames per second the engine may simulate. The vendor's own value is 35;
+      raising it costs CPU on every connected player.
+    type: int
+    default: 35
+    group: Launch
+    validation: { min: 10, max: 240 }
+
+  - key: use_eac
+    label: Easy Anti-Cheat
+    description: >-
+      Whether the server runs the game's anticheat. The vendor's own value is
+      on, and a client that only accepts anticheat-protected servers will not
+      join without it.
+    type: bool
+    default: true
+    group: Launch
+
+health:
+  # The engine's own initialisation line, printed once the world is up. No
+  # probe: the shutdown service socket exists for the manager, and A2S answers
+  # only after the map has loaded, which the log line already proves.
+  type: none
+  log_pattern: 'LogLoad: \(Engine Initialization\) Total time: \d+\.\d+ seconds$'
+  ready_timeout: 5m
+
+console:
+  # The engine reads commands from standard input and answers on standard
+  # output; the vendor template's admin method is STDIO.
+  mode: stdin
+
+backup:
+  # Both builds come back with app_update, so the binaries are not in this
+  # set. What an operator cannot get back is the settings file the manager
+  # rewrites and the world the server saves beside it.
+  include:
+    - server/TheFrontManager
+    - server/ProjectWar/Saved
+
+mods:
+  # The Front has no Workshop of its own and no folder loader this schema can
+  # name; the module declares the manual source only.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a server-side mod archive

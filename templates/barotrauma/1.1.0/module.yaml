@@ -1,0 +1,1047 @@
+schema: 1
+id: barotrauma
+name: Barotrauma
+version: 1.1.0
+homepage: https://barotraumagame.com/
+description: >-
+  Barotrauma dedicated server (Steam tool 1026340; the game is app 602960). The
+  app ships native Linux and Windows builds of the dedicated server, which is a
+  self-contained .NET 8 program: no .NET runtime is installed on the host. Its
+  whole configuration lives in two XML files it writes beside the executable on
+  its first start — serversettings.xml holds the session, rules and the two UDP
+  ports as attributes, config_player.xml holds the language and the ordered mod
+  list — while the user-data directory it derives from XDG_DATA_HOME (Linux) or
+  %LocalAppData% (Windows) holds the installed Workshop mods and the campaign
+  saves. The settings page binds serversettings.xml attribute by attribute, so a
+  value the page never saw survives every save.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports app 1026340 as oslist windows,linux with osarch 64 and two
+    content depots, 1026342 (Linux, 155,928,583 bytes) and 1026341 (Windows,
+    145,101,459 bytes); neither carries an arm64 target. The Linux build is a
+    self-contained .NET 8 apphost carrying an x86_64 libcoreclr, so it is not
+    portable with a runtime swap either. Running the Windows depot under Wine
+    with box64 was not attempted and is not claimed.
+
+# SteamCMD installs the tool straight into the instance root: both content
+# depots put DedicatedServer (Linux) and DedicatedServer.exe (Windows) at the top
+# of the directory, beside Content/, Data/, LocalMods/ and the app's own
+# linux64/ library directory.
+steam:
+  app_id: 1026340
+  install_dir: .
+
+# The install plan is SteamCMD plus one Windows-only step, because the game's
+# user-data tree is not a directory the module can point anywhere: it asks the
+# Windows known-folder API for %LocalAppData% and appends its own path, and that
+# API ignores an environment variable. The redirect step makes
+# %LocalAppData%\Daedalic Entertainment GmbH\Barotrauma a junction to
+# <instance>/Daedalic Entertainment GmbH/Barotrauma, which is the same directory
+# XDG_DATA_HOME puts the tree in on Linux, so the campaign saves and installed
+# Workshop items land inside the instance on both platforms and one backup
+# covers them. The step is idempotent (an update reruns it), refuses a link it
+# did not create, and creates the instance side of the tree if it is missing.
+install:
+  - type: steamcmd
+  - type: redirect
+    path: Daedalic Entertainment GmbH/Barotrauma
+    known_folder: local_app_data
+    subpath: Daedalic Entertainment GmbH/Barotrauma
+    platforms: [windows-amd64]
+update:
+  # A repair update reruns the redirect too: a Windows install whose junction an
+  # operator deleted (or a restore that put the tree back without it) is
+  # repaired by the same plan that updates the game files.
+  - type: steamcmd
+    validate: true
+  - type: redirect
+    path: Daedalic Entertainment GmbH/Barotrauma
+    known_folder: local_app_data
+    subpath: Daedalic Entertainment GmbH/Barotrauma
+    platforms: [windows-amd64]
+
+runtime:
+  # The retail install carries one executable per platform. The Linux depot also
+  # ships a file called DedicatedServer.exe, but it is a 73-byte shell wrapper
+  # (`export LD_LIBRARY_PATH=$PWD/linux64; exec ./DedicatedServer`) that exists so
+  # a Windows-shaped launch line works on Linux; the module starts the ELF itself,
+  # so the process the supervisor signals is the one that holds the world.
+  executable: DedicatedServer
+  windows_executable: DedicatedServer.exe
+  env:
+    # The shipped Steam client library sits in linux64/, not beside the binary:
+    # without this path the loader cannot find steamclient.so and the server
+    # skips its Steam registration ("Failed to load module"). Measured on
+    # 1.13.5.0, both as an absolute path and as this relative form, which
+    # resolves against the instance directory the runtime starts the process in,
+    # so an instance keeps working after a move or a restore. The variable is
+    # meaningless on Windows, where the loader finds the DLLs beside the
+    # executable.
+    LD_LIBRARY_PATH: "./linux64"
+    # The dedicated server keeps its user data — installed Workshop mods and the
+    # campaign saves — under $XDG_DATA_HOME/Daedalic Entertainment GmbH/Barotrauma.
+    # Pointing the base at the instance directory keeps that tree inside the
+    # instance, where the backup can reach it and a deletion takes it. The game
+    # creates the tree itself, so no install step has to make the directory. On
+    # Windows the variable is not read: the game asks the shell for
+    # %LocalAppData%, and the install plan's redirect step links that directory
+    # into the instance instead.
+    XDG_DATA_HOME: "{{ .install_dir }}"
+    # The tool app's Steam integration registers as the game it serves, and the
+    # game's own app id is what the server list expects.
+    SteamAppId: "602960"
+  stop:
+    # SIGTERM ends the process immediately (measured: status 143, under a second,
+    # no shutdown line) and the server does not run its own exit path: the
+    # settings file was not rewritten after a stop, so a value saved from the
+    # panel is not overwritten by stopping the server. The cost is that a
+    # campaign's progress since its last save is not flushed by a stop, which the
+    # instance page says rather than implying a graceful save.
+    signal: SIGTERM
+    timeout: 30s
+
+# The game takes both numbers from serversettings.xml and ignores them on the
+# command line (measured on 1.13.5.0: `-port=27017 -queryport=27018` left the
+# server on 27015/27016, and the community template hides both from its launch
+# line for the same reason). They are declared ports whose number the file
+# carries: the panel allocates each one, writes it into the file the game reads,
+# and opens that same number in the firewall. Without a declaration the panel
+# would neither allocate a free number nor see the collision when a second
+# instance on the host was given the same value by hand.
+ports:
+  - { key: game, label: Game, default: 27015, protocol: udp }
+  - { key: steam_query, label: Query, default: 27016, protocol: udp }
+
+console:
+  # The dedicated server refuses redirected input outright — it prints
+  # "Redirected input is detected but is not supported by this application.
+  # Input will be ignored." — so the panel's stdin box would send lines the
+  # process never reads. Its interactive console exists only on a terminal, which
+  # a supervised process does not have.
+  mode: none
+
+backup:
+  # Everything a rebuild cannot reproduce: the two files the panel edits, the
+  # mods the operator installed, and the campaign saves and installed Workshop
+  # items under the game's user-data tree. Content/ and Data/ are Steam content
+  # and come back with a validate update.
+  include:
+    - serversettings.xml
+    - config_player.xml
+    - LocalMods
+    - Daedalic Entertainment GmbH
+  # The server logs a stop cannot be waited for are still worth keeping out of an
+  # archive that must be small enough to restore.
+  exclude:
+    - "*.pdb"
+    - "DedicatedServer_Data/StreamingAssets"
+
+health:
+  # Readiness is the line the server prints once it is listening. It is the same
+  # line the community template matches, and it appeared about ten seconds after
+  # launch on an idle host. There is no probe to add: the game port is Lidgren on
+  # UDP and answers no A2S query, and the query port is only used once the server
+  # registers with Steam's master server.
+  log_pattern: '^\s*Server started\s*$'
+  ready_timeout: 3m
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Round
+  - name: Bots and players
+  - name: Rules
+  - name: Campaign
+  - name: Network
+  - name: Performance
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server shows in the server list and in the server browser's
+      detail pane. The game's own file ships the value "Server".
+    type: string
+    required: true
+    default: Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 120
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: ServerName
+  - key: server_message
+    label: Welcome message
+    description: >-
+      Text shown to a player who joins, in the chat log. Empty disables it. The
+      message is stored as an XML attribute, so it is one line and quotes or
+      ampersands are escaped when the panel writes it.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 500
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: ServerMessageText
+  - key: public_server
+    label: List publicly
+    description: >-
+      Registers the server with Steam's master server so it appears in the
+      in-game server list. Off keeps it reachable only by address, which is what
+      a private crew usually wants. The game writes its own default as False.
+    type: bool
+    default: false
+    group: Server
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: IsPublic
+  - key: language
+    label: Language
+    description: >-
+      Language the server uses for the text it generates itself — bot dialogue,
+      outpost names and its own log lines. The list is the one the install's
+      Data/languageoptions.xml declares.
+    type: select
+    default: English
+    options:
+      - Brazilian Portuguese
+      - Chinese
+      - Czech
+      - Danish
+      - Dutch
+      - English
+      - Finnish
+      - French
+      - German
+      - Italian
+      - Japanese
+      - Korean
+      - Norwegian
+      - Polish
+      - European Portuguese
+      - Russian
+      - Spanish
+      - Swedish
+      - Turkish
+      - Ukrainian
+    group: Server
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: Language
+  - key: play_style
+    label: Play style
+    description: >-
+      Preset the game uses to colour its own advice and to set the tone of the
+      session: Serious, Casual (the default), Roleplay, Rampage or Something
+      Different. It does not change any rule by itself.
+    type: select
+    default: Casual
+    options: [Serious, Casual, Roleplay, Rampage, SomethingDifferent]
+    group: Server
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: PlayStyle
+  - key: max_players
+    label: Maximum players
+    description: >-
+      How many players the server accepts at once. The game's own default is 10;
+      its interface does not cap the value, but the host has to carry the extra
+      crew and bots.
+    type: int
+    default: 10
+    group: Server
+    validation:
+      min: 1
+      max: 64
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: MaxPlayers
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must enter before the server accepts them. Empty leaves
+      the server open to anyone who has the address. It is stored in the settings
+      file as plain text, which is why the panel shows it rather than masking it:
+      a masked field would hide only the input box.
+    type: string
+    default: ""
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: password
+  - key: require_authentication
+    label: Require Steam authentication
+    description: >-
+      Only accepts players whose Steam identity the server can verify. Turning it
+      off lets a client without Steam in — a cracked copy — and the game's own
+      file ships it on.
+    type: bool
+    default: true
+    group: Access
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: RequireAuthentication
+  - key: ban_after_wrong_password
+    label: Ban after wrong password
+    description: >-
+      Bans the address after too many wrong join passwords instead of only
+      refusing the attempts. Off is for a server whose players keep mistyping a
+      shared password.
+    type: bool
+    default: true
+    group: Access
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: BanAfterWrongPassword
+  - key: password_retries
+    label: Wrong passwords before a ban
+    description: >-
+      How many wrong passwords one address may try before the server applies the
+      ban above. The game ships 3.
+    type: int
+    default: 3
+    group: Access
+    validation:
+      min: 1
+      max: 100
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: MaxPasswordRetriesBeforeBan
+  - key: auto_ban_time
+    label: Ban length
+    description: >-
+      How long a ban applied automatically lasts, in seconds. The game ships
+      3,600 (one hour).
+    type: int
+    default: 3600
+    unit: seconds
+    group: Access
+    validation:
+      min: 0
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: AutoBanTime
+  - key: max_auto_ban_time
+    label: Longest automatic ban
+    description: >-
+      Ceiling on the ban time above, in seconds. The game ships 86,400 (one day),
+      so repeated offences can never produce a longer ban than that.
+    type: int
+    default: 86400
+    unit: seconds
+    group: Access
+    validation:
+      min: 0
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: MaxAutoBanTime
+
+  # ---------------------------------------------------------------------------
+  # Round
+  # ---------------------------------------------------------------------------
+  - key: game_mode
+    label: Game mode
+    description: >-
+      The mode a new round starts in: Sandbox, Mission, PvP, or Campaign (the
+      game's identifier multiplayercampaign). A campaign keeps its own save file,
+      which is what the backup's user-data tree holds.
+    type: select
+    default: sandbox
+    options: [sandbox, mission, pvp, multiplayercampaign]
+    group: Round
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: GameModeIdentifier
+  - key: randomize_seed
+    label: Randomise the level seed
+    description: >-
+      Generates a new seed for each round instead of reusing the campaign's. Off
+      makes a campaign's levels repeatable.
+    type: bool
+    default: true
+    group: Round
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: RandomizeSeed
+  - key: auto_restart
+    label: Restart rounds automatically
+    description: >-
+      Ends a round and starts the next one without an operator's command.
+    type: bool
+    default: false
+    group: Round
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: AutoRestart
+  - key: auto_restart_interval
+    label: Automatic restart delay
+    description: >-
+      How long the server waits between the end of a round and the start of the
+      next one when automatic restarts are on, in seconds. The game ships 60.
+    type: int
+    default: 60
+    unit: seconds
+    group: Round
+    validation:
+      min: 0
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: AutoRestartInterval
+  - key: start_when_clients_ready
+    label: Start when the crew is ready
+    description: >-
+      Starts the round as soon as the players who are connected say they are
+      ready, instead of waiting for an operator to begin it.
+    type: bool
+    default: false
+    group: Round
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: StartWhenClientsReady
+  - key: start_when_clients_ready_ratio
+    label: Fraction of the crew that must be ready
+    description: >-
+      How much of the connected crew has to be ready before a vote-driven start
+      begins, as a decimal between 0 and 1. The game ships 0.8.
+    type: string
+    default: "0.8"
+    group: Round
+    validation:
+      pattern: '^(0(\.[0-9]+)?|1(\.0+)?)$'
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: StartWhenClientsReadyRatio
+  - key: respawn_interval
+    label: Respawn interval
+    description: >-
+      Seconds between respawn waves, so a dead crew member knows how long the
+      wait is. The game ships 30.
+    type: int
+    default: 30
+    unit: seconds
+    group: Round
+    validation:
+      min: 0
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: RespawnInterval
+  - key: max_transport_time
+    label: Respawn shuttle travel time
+    description: >-
+      Upper bound, in seconds, on how long the respawn shuttle takes to reach the
+      submarine. The game ships 180.
+    type: int
+    default: 180
+    unit: seconds
+    group: Round
+    validation:
+      min: 0
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: MaxTransportTime
+  - key: use_respawn_shuttle
+    label: Use the respawn shuttle
+    description: >-
+      Spawns dead crew back at the submarine by shuttle rather than directly on
+      board. Off is the faster, less atmospheric option.
+    type: bool
+    default: true
+    group: Round
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: UseRespawnShuttle
+  - key: min_respawn_ratio
+    label: Minimum respawn ratio
+    description: >-
+      Share of the players who died that must be waiting before a respawn wave
+      launches, as a decimal between 0 and 1. The game ships 0.2.
+    type: string
+    default: "0.2"
+    group: Round
+    validation:
+      pattern: '^(0(\.[0-9]+)?|1(\.0+)?)$'
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: MinRespawnRatio
+
+  # ---------------------------------------------------------------------------
+  # Bots and players
+  # ---------------------------------------------------------------------------
+  - key: bot_count
+    label: Bots on the crew
+    description: >-
+      Crew bots the server adds at the start of a round so a small crew can sail
+      a full submarine. The game ships 0.
+    type: int
+    default: 0
+    group: Bots and players
+    validation:
+      min: 0
+      max: 16
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: BotCount
+  - key: max_bot_count
+    label: Bot ceiling
+    description: >-
+      How many bots the crew may add through the game's own controls. The game
+      ships 16.
+    type: int
+    default: 16
+    group: Bots and players
+    validation:
+      min: 0
+      max: 16
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: MaxBotCount
+  - key: bot_spawn_mode
+    label: How bots fill the crew
+    description: >-
+      Normal adds only the bots configured above; Fill tops the crew up to the
+      player limit with bots, which is how a server stays playable when only one
+      person is online.
+    type: select
+    default: Normal
+    options: [Normal, Fill]
+    group: Bots and players
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: BotSpawnMode
+  - key: disable_bot_conversations
+    label: Silence bot chatter
+    description: >-
+      Stops crew bots from talking to each other. The dialogue is part of the
+      game's atmosphere, so the game ships it on.
+    type: bool
+    default: false
+    group: Bots and players
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: DisableBotConversations
+  - key: allow_spectating
+    label: Allow spectating
+    description: >-
+      Lets a player who has died watch the rest of the round instead of leaving
+      the server.
+    type: bool
+    default: true
+    group: Bots and players
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: AllowSpectating
+  - key: allow_afk
+    label: Allow idle players
+    description: >-
+      Keeps a player who stops giving input on the server instead of kicking
+      them, bounded by the idleness limit below.
+    type: bool
+    default: true
+    group: Bots and players
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: AllowAFK
+  - key: kick_afk_time
+    label: Idle time before a kick
+    description: >-
+      How long a player may go without input before being kicked, in seconds. The
+      game ships 600.
+    type: int
+    default: 600
+    unit: seconds
+    group: Bots and players
+    validation:
+      min: 0
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: KickAFKTime
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: allow_friendly_fire
+    label: Allow friendly fire
+    description: >-
+      Lets damage from one crew member land on another. Off makes the crew safe
+      from each other but also disables harpoon and weapon accidents on board.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: AllowFriendlyFire
+  - key: allow_rewiring
+    label: Allow rewiring
+    description: >-
+      Lets players rewire the submarine's electrical system. It is both the
+      game's main engineering play and its main way to break a submarine, so it
+      can be turned off.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: AllowRewiring
+  - key: allow_disguises
+    label: Allow disguises
+    description: >-
+      Lets players wear another character's identity, which the traitor game mode
+      depends on.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: AllowDisguises
+  - key: allow_vote_kick
+    label: Allow vote kicks
+    description: >-
+      Lets the crew start a vote to remove a player without an operator.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: AllowVoteKick
+  - key: allow_end_voting
+    label: Allow ending the round by vote
+    description: >-
+      Lets the crew vote to end the round early instead of waiting for the
+      submarine to reach its destination.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: AllowEndVoting
+  - key: allow_file_transfers
+    label: Allow file transfers
+    description: >-
+      Lets clients send files the server accepts as part of joining, which is how
+      a player receives a submarine the server hosts.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: AllowFileTransfers
+  - key: allow_mod_downloads
+    label: Let players download the server's mods
+    description: >-
+      Serves the server's installed mods to joining players. Off means every
+      player has to install the same mods before connecting.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: AllowModDownloads
+  - key: allow_immediate_item_delivery
+    label: Immediate item delivery
+    description: >-
+      Items bought at an outpost arrive at once instead of travelling with the
+      next supply shuttle.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: AllowImmediateItemDelivery
+  - key: destructible_outposts
+    label: Destructible outposts
+    description: >-
+      Lets weapons damage outposts. It is a griefing surface on a public server
+      and off in the game's own file.
+    type: bool
+    default: false
+    group: Rules
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: DestructibleOutposts
+  - key: killable_npcs
+    label: Killable NPCs
+    description: >-
+      Lets outpost staff and other non-player characters be killed rather than
+      only knocked out.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: KillableNPCs
+  - key: lock_default_wires
+    label: Lock the prewired connections
+    description: >-
+      Prevents players from changing the wiring the submarine ships with, while
+      still allowing new connections. The game ships it off.
+    type: bool
+    default: false
+    group: Rules
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: LockAllDefaultWires
+  - key: voice_chat
+    label: In-game voice chat
+    description: >-
+      Enables the game's own positional voice chat. Off moves the crew to an
+      external voice server.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: VoiceChatEnabled
+  - key: save_server_logs
+    label: Write server log files
+    description: >-
+      Keeps the server's chat and event log on disk beside the saves. Off keeps
+      only what the panel captures for the console.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: SaveServerLogs
+  - key: lines_per_log_file
+    label: Lines per log file
+    description: >-
+      How many lines one server log file holds before the game starts the next
+      one. The game ships 800.
+    type: int
+    default: 800
+    group: Rules
+    validation:
+      min: 100
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: LinesPerLogFile
+
+  # ---------------------------------------------------------------------------
+  # Campaign — the nested <campaignsettings> element
+  # ---------------------------------------------------------------------------
+  - key: campaign_preset
+    label: Campaign difficulty preset
+    description: >-
+      The preset name the campaign's difficulty settings were generated from. The
+      game's own file ships Normal; the individual values below override what the
+      preset set.
+    type: select
+    default: Normal
+    options: [Easy, Normal, Hard]
+    group: Campaign
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings/campaignsettings
+      key: PresetName
+  - key: tutorial_enabled
+    label: Campaign tutorial
+    description: >-
+      Runs the game's tutorial for a new campaign. Turning it off suits a crew
+      that has played before.
+    type: bool
+    default: true
+    group: Campaign
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings/campaignsettings
+      key: TutorialEnabled
+  - key: radiation_enabled
+    label: Radiation in the campaign
+    description: >-
+      Makes the campaign's map carry radiation, which forces the crew to route
+      around it. Off keeps every path open.
+    type: bool
+    default: false
+    group: Campaign
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings/campaignsettings
+      key: RadiationEnabled
+  - key: max_mission_count
+    label: Missions per round
+    description: >-
+      Upper bound on how many missions the campaign offers at once. The game
+      ships 2.
+    type: int
+    default: 2
+    group: Campaign
+    validation:
+      min: 1
+      max: 10
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings/campaignsettings
+      key: MaxMissionCount
+  - key: oxygen_multiplier
+    label: Oxygen use multiplier
+    description: >-
+      Multiplies how fast the crew uses oxygen. 1 is the game's own value; above
+      1 drains the submarine's tanks faster.
+    type: string
+    default: "1"
+    group: Campaign
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings/campaignsettings
+      key: OxygenMultiplier
+  - key: fuel_multiplier
+    label: Fuel use multiplier
+    description: >-
+      Multiplies how fast the submarine burns fuel. 1 is the game's own value;
+      above 1 makes a route cost more fuel.
+    type: string
+    default: "1"
+    group: Campaign
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings/campaignsettings
+      key: FuelMultiplier
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: port
+    label: Game port
+    description: >-
+      UDP port the server listens on for game traffic. The number is the one the
+      panel allocated for this server and wrote into serversettings.xml; the game
+      reads it from that file and ignores a port on its command line (measured on
+      1.13.5.0). It is shown read-only because a second copy of the number here
+      could disagree with the allocation, the firewall rule and the join address.
+    type: int
+    group: Network
+    port: game
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: port
+  - key: query_port
+    label: Query port
+    description: >-
+      UDP port the server registers with Steam's master server, used for the
+      server list and for the player count a query returns; it is not an A2S
+      endpoint, so a generic A2S query against it answers nothing. Like the game
+      port, its number is the panel's allocation, written into
+      serversettings.xml and shown here read-only.
+    type: int
+    group: Network
+    port: steam_query
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: queryport
+  - key: enable_upnp
+    label: Open the ports with UPnP
+    description: >-
+      Asks the router to forward both ports with UPnP. Off is what the game ships
+      and what a host behind a managed router wants, because the forward is made
+      once by hand.
+    type: bool
+    default: false
+    group: Network
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: enableupnp
+  - key: dos_protection
+    label: DoS protection
+    description: >-
+      Drops packets from a client that floods the server, using the packet budget
+      below. The game ships it on.
+    type: bool
+    default: true
+    group: Network
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: EnableDoSProtection
+  - key: max_packet_amount
+    label: Packets per second per client
+    description: >-
+      How many packets one client may send per second before the protection above
+      drops the excess. The game ships 4,000.
+    type: int
+    default: 4000
+    group: Network
+    validation:
+      min: 100
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: MaxPacketAmount
+
+  # ---------------------------------------------------------------------------
+  # Performance
+  # ---------------------------------------------------------------------------
+  - key: tick_rate
+    label: Simulation ticks per second
+    description: >-
+      How often the server steps the simulation. The game ships 20. Raising it
+      costs host CPU and does not raise a client's frame rate; lowering it makes
+      the game feel slower for everyone.
+    type: int
+    default: 20
+    group: Performance
+    validation:
+      min: 5
+      max: 60
+    file:
+      path: serversettings.xml
+      format: xml
+      section: serversettings
+      key: TickRate
+
+# Mods. The dedicated server loads whatever is installed under LocalMods and
+# whatever config_player.xml's <contentpackages><regularpackages> lists, in that
+# order; there is no loader to install. Workshop items are published under the
+# game's app id and SteamCMD deploys one directory per published id, which is
+# exactly the folder name a mod's own filelist.xml expects.
+#
+# The order is an element list, not one key's separated value: one <package
+# element per mod inside <regularpackages>, the first one loaded first, and the
+# folder name inside the entry's path attribute. The panel rewrites only those
+# <package> children; the vanilla <corepackage> beside the list and any child it
+# does not own are left exactly as the game wrote them. A config_player.xml that
+# no longer parses is refused rather than rewritten from a partial reading.
+mods:
+  loader: none
+  sources:
+    - provider: workshop
+      app_id: 602960
+      label: Steam Workshop
+    - provider: manual
+      label: Upload a mod folder
+  activation:
+    mode: list
+    file: config_player.xml
+    format: xml
+    # The value the operator chooses is the Workshop published id, which is
+    # also the folder SteamCMD deploys the item into, so the list holds ids and
+    # needs no second key to map them.
+    entry: workshop
+    elements:
+      parent: config/contentpackages/regularpackages
+      element: package
+      attribute: path
+      template: "LocalMods/<id>/filelist.xml"
+workshop:
+  enabled: true
+  app_id: 602960
+  mod_dir: LocalMods

@@ -1,0 +1,663 @@
+schema: 1
+id: avorion
+name: Avorion
+version: 1.0.0
+homepage: https://www.avorion.net/
+description: >-
+  Avorion dedicated server (SteamCMD app 565060; app 445220 is the game the
+  server belongs to and the Workshop it draws mods from). Boxelware ships a
+  native x86_64 server for both Linux and Windows, launched as
+  bin/AvorionServer with the galaxy name, the data path and the three socket
+  ports on the command line. Everything else an operator changes lives in the
+  galaxy's own server.ini, which the game writes on its first start together
+  with a file documenting every key it knows. This module binds the keys whose
+  defaults are the game's constants, leaves the ones the game derives from the
+  host or the difficulty alone, and never passes a setting on the command line
+  that the file also carries, because the launch line wins silently when both
+  are set. Players reach the server through Steam networking, which is why the
+  depot's own steamclient.so must be on the loader path and why the module
+  declares the three sockets the server really binds rather than the five the
+  documentation still lists.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 565060's content depots carry x86_64 ELF and PE binaries (565063 Linux,
+    565062 Windows) and the app metadata states no arm64 architecture and no
+    arm64 depot. Nothing was attempted under box64 on an arm64 host, and the
+    module claims no platform it did not render.
+
+steam:
+  app_id: 565060
+  install_dir: .
+
+# One SteamCMD application installs the whole server: the Linux depot also
+# carries Steam's client library (depot 1006 borrowed from app 1007), which the
+# game needs on LD_LIBRARY_PATH. Nothing else is fetched, unlike the sibling
+# titles whose server depots ship no steamclient.so.
+install:
+  - { type: steamcmd, app_id: 565060 }
+update:
+  - { type: steamcmd, app_id: 565060, validate: true }
+
+runtime:
+  # The depot's server.sh is a three-line wrapper that changes directory, sets
+  # LD_LIBRARY_PATH and runs ./bin/AvorionServer as a child without exec. The
+  # panel signals the process it started, so naming the wrapper would deliver a
+  # stop signal to a shell that never forwards it; bin/ServerRunner, the
+  # executable Steam's own launch entry names, is a runner around the same
+  # server. The module starts the server itself and passes what server.sh
+  # passes: the same galaxy name and, here, an explicit data path.
+  executable: bin/AvorionServer
+  windows_executable: bin/AvorionServer.exe
+  args:
+    # The galaxy folder the game creates and reads. It is not a variable: a
+    # file binding carries one static path, so a configurable galaxy name would
+    # silently point the settings form at a folder the running server does not
+    # use. One instance hosts one galaxy, and avorion_galaxy is the name the
+    # depot's own server.sh passes and the game's own default.
+    - "--galaxy-name=avorion_galaxy"
+    # Where the galaxy folder lives, relative to the working directory, which is
+    # the instance root. Without it the game writes into the service account's
+    # home (~/.avorion/galaxies, measured), outside the instance and outside
+    # every backup and restore.
+    - "--datapath=galaxies"
+    # The three sockets the server really opens. Each is a panel allocation so
+    # two instances on one host cannot collide. Measured on 2.5.13: the process
+    # holds UDP 27003 (game query), UDP 27020 (Steam query) and TCP 27015
+    # (RCON) and nothing else.
+    - "--query-port={{ .query_port }}"
+    - "--steam-query-port={{ .steam_query_port }}"
+    - "--rcon-port={{ .rcon_port }}"
+    # RCON has no file binding of its own in this schema: a secret variable is
+    # kept in the variable store precisely so the panel never reads it back in
+    # plain text. The launch line is where it reaches the game, and the game
+    # copies it into the galaxy file itself on the next shutdown.
+    - "--rcon-password={{ .rcon_password }}"
+  env:
+    # The server dlopen()s steamclient.so from its own linux64/ directory. The
+    # game's server.sh exports this path, and the difference is measurable:
+    # without it SteamGameServer_Init fails, the server falls back to the
+    # deprecated direct TCP/UDP protocols, stops being listed and binds the game
+    # port instead of the Steam ports. Relative to the instance root, which is
+    # the working directory, so a moved or restored instance keeps working.
+    LD_LIBRARY_PATH: "./linux64"
+  working_dir: .
+  stop:
+    # Measured on 2.5.13: SIGTERM to the AvorionServer process shuts the galaxy,
+    # the faction and the sector databases down and exits in one to two seconds
+    # with "Server shutdown successful." The same shutdown runs from RCON's
+    # /stop; the panel's stop path is the signal, because it does not need a
+    # console session to be up. Twenty seconds leaves room for a large save.
+    signal: SIGTERM
+    timeout: 20s
+
+# The three sockets measured in the supported configuration. The command line
+# also documents a game port (27000) and a Steam master port (27021); on
+# 2.5.13 nothing listens on either while Steam networking works, and a server
+# started without steamclient.so binds 27000 in the deprecated fallback
+# instead. Declaring a port the supported server never holds would open a
+# firewall hole for nothing, so the page explains both numbers and the module
+# declares the ones that answer.
+ports:
+  - { key: query, label: Game query, default: 27003, protocol: udp }
+  - { key: steam_query, label: Steam query, default: 27020, protocol: udp }
+  - { key: rcon, label: RCON, default: 27015, protocol: tcp }
+
+# No query protocol is declared. Avorion's query sockets speak the game's own
+# protocol, not A2S: an A2S_INFO packet to either port measured no reply at all,
+# so a7s would report a healthy server as unreadable. Player counts are in the
+# RCON console instead (/status prints "N players online").
+health:
+  # Two independent signals: the RCON listener accepts a TCP connection, and the
+  # game prints the line it uses to mark itself ready. Either alone would be
+  # weak — RCON binds before the galaxy is loaded, and the log line is not a
+  # socket.
+  type: tcp
+  port_key: rcon
+  interval: 10s
+  timeout: 5s
+  log_pattern: '^Server startup complete\.$'
+  ready_timeout: 5m
+
+backup:
+  # The install is replaced by an update; what an operator cannot re-download is
+  # the galaxy: sectors, factions, players, alliances, admin.xml and the
+  # server.ini the game rewrote. The game's own hourly backups land in the
+  # service account's ~/.avorion/backups, outside the instance, so this set is
+  # the one the panel owns.
+  include:
+    - galaxies
+
+variable_groups:
+  - name: Server
+  - name: Galaxy
+  - name: Gameplay
+  - name: Limits
+  - name: Network
+  - name: System
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the in-game server browser and in Steam's server
+      list. Written to the galaxy file, not passed on the command line, so the
+      panel and the game agree on one value. Takes effect on the next start.
+    type: string
+    required: true
+    default: Gamekeeper Avorion server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Administration
+      key: name
+
+  - key: server_description
+    label: Description
+    description: >-
+      One line shown under the server name in the browser. The game's own default
+      is "An Avorion Server", which is what the module writes when an operator
+      leaves it alone.
+    type: string
+    default: An Avorion Server
+    group: Server
+    validation:
+      max_length: 256
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Administration
+      key: description
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to join; empty leaves the server open. Avorion
+      stores it as plain text in the galaxy file, where anyone with file access
+      can read it, so this is an ordinary field and not a masked secret: a secret
+      variable cannot be file-backed, because the value read back would no longer
+      be redacted. Not the RCON password below: that one controls the console.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Administration
+      key: password
+
+  - key: max_players
+    label: Maximum players
+    description: >-
+      Player slots. The game allows one extra administrator on top of this
+      number, and its own documentation warns that Avorion is not an MMO: raising
+      the cap multiplies simulation load per sector.
+    type: int
+    default: 10
+    group: Server
+    validation:
+      min: 1
+      max: 50
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Administration
+      key: maxPlayers
+
+  - key: pausable
+    label: Admins may pause
+    description: >-
+      Let the server be paused while at most one player is online, by an
+      administrator with the right to run /pause. Off on a public server.
+    type: bool
+    default: false
+    group: Server
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Administration
+      key: pausable
+
+  - key: access_list_mode
+    label: Access list
+    description: >-
+      Whether the names in the galaxy's whitelist.txt and blacklist.txt files
+      keep players out or let them in. The game writes the chosen word
+      capitalised into its file; an entry in the wrong list does nothing.
+    type: select
+    default: Blacklist
+    options: [Blacklist, Whitelist]
+    group: Server
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Administration
+      key: accessListMode
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      Sent as a chat line to every player at login. Empty sends nothing. The
+      game keeps this key in its game section rather than its administration
+      section, which is where the module writes it.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: motd
+
+  - key: seed
+    label: Galaxy seed
+    description: >-
+      Text the galaxy is generated from. The same seed gives the same galaxy, so
+      two servers with the same value are the same universe. It is required
+      because of a measured default: when the key is absent the game writes 0,
+      which is a value and not a request for a random one, so an instance created
+      without a seed would share its universe with every other instance that did
+      the same. It only matters before the galaxy exists; changing it on a galaxy
+      that already has players can break the save.
+    type: string
+    required: true
+    group: Galaxy
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: Seed
+
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      -3 beginner to 3 insane, with 0 the normal (veteran) setting the game
+      starts from. Difficulty is chosen when the galaxy is generated: it seeds a
+      bundle of its own values, so changing it on a galaxy that already has
+      players gives an inconsistent mix rather than the preset.
+    type: int
+    default: 0
+    group: Galaxy
+    validation:
+      min: -3
+      max: 3
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: Difficulty
+
+  - key: same_start_sector
+    label: Start everyone in one sector
+    description: >-
+      All players begin in the same sector instead of scattered across the
+      galaxy. Worth it for a co-op group; the game discourages it on large
+      public servers because one crowded sector is one simulation.
+    type: bool
+    default: true
+    group: Galaxy
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: sameStartSector
+
+  - key: infinite_resources
+    label: Infinite resources
+    description: >-
+      Every player builds without mining. The game sets this automatically when
+      the galaxy's scenario is creative, so leaving it off keeps a normal
+      galaxy normal.
+    type: bool
+    default: false
+    group: Galaxy
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: InfiniteResources
+
+  - key: barrier
+    label: Barrier to the centre
+    description: >-
+      Keep the impassable barrier around the centre of the galaxy. Turning it off
+      is how a server is opened to the centre early; the game's own progression
+      assumes it is on.
+    type: bool
+    default: true
+    group: Galaxy
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: Barrier
+
+  - key: storyline
+    label: Guided storyline
+    description: >-
+      Show the tutorial-style guidance through the story. Off hides the guidance
+      only: artifacts and progression still work, which is what a returning
+      group wants.
+    type: bool
+    default: true
+    group: Galaxy
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: Storyline
+
+  - key: behemoth_events
+    label: Behemoth events
+    description: >-
+      Run the events from the free Behemoths DLC. Off leaves the DLC's content
+      but not its scripted attacks, which is the quieter choice for a small
+      server.
+    type: bool
+    default: false
+    group: Galaxy
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: BehemothEvents
+
+  - key: player_to_player_damage
+    label: Players damage each other
+    description: >-
+      Allow player ships and stations to damage each other anywhere, not only in
+      declared war. Off is the co-op setting.
+    type: bool
+    default: true
+    group: Gameplay
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: PlayerToPlayerDamage
+
+  - key: collision_damage
+    label: Collision damage
+    description: >-
+      How much damage a collision does, as a decimal from 0 (none) to 1 (full).
+      A string rather than a number because the module schema has no decimal
+      type; the game writes and reads the same digits.
+    type: string
+    default: "1"
+    group: Gameplay
+    validation:
+      max_length: 8
+      pattern: '^(0(\.\d+)?|1(\.0+)?)$'
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: CollisionDamage
+
+  - key: logout_invincibility
+    label: Invincible after logout
+    description: >-
+      A player's ships become invincible a short time after the player
+      disconnects, so a fleet cannot be wiped while its owner is asleep.
+    type: bool
+    default: true
+    group: Gameplay
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: LogoutInvincibility
+
+  - key: logout_invincibility_delay
+    label: Logout invincibility delay (seconds)
+    description: >-
+      How long after a disconnect the ships turn invincible. Only read when the
+      switch above is on; the game's own value is 30 seconds.
+    type: int
+    default: 30
+    group: Gameplay
+    validation:
+      min: 0
+      max: 600
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: LogoutInvincibilityDelay
+
+  - key: perma_destruction
+    label: Permanent ship loss
+    description: >-
+      Destroyed ships cannot be reconstructed and their turrets and upgrades are
+      gone with them. Off keeps the ordinary insurance-style recovery.
+    type: bool
+    default: false
+    group: Gameplay
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: PermaDestruction
+
+  - key: max_player_ships
+    label: Maximum ships per player
+    description: >-
+      How many ships one player may own, or -1 for no limit, which is the game's
+      default. A cap is the usual remedy for a server whose sector simulation
+      cannot keep up with a large fleet.
+    type: int
+    default: -1
+    group: Limits
+    validation:
+      min: -1
+      max: 1000
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: MaximumPlayerShips
+
+  - key: max_blocks_per_craft
+    label: Maximum blocks per craft
+    description: >-
+      How many blocks one ship or station design may hold, or -1 for no limit
+      (the game's default). Also a performance lever: block count drives the
+      per-sector simulation cost.
+    type: int
+    default: -1
+    group: Limits
+    validation:
+      min: -1
+      max: 10000
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: MaximumBlocksPerCraft
+
+  - key: player_inventory_slots
+    label: Inventory slots per player
+    description: >-
+      How many inventory slots a player has; the game's default is 1000, which
+      is generous by design. Lowering it is a storage-pressure setting, not a
+      difficulty one.
+    type: int
+    default: 1000
+    group: Limits
+    validation:
+      min: 1
+      max: 10000
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Game
+      key: PlayerInventorySlots
+
+  - key: is_listed
+    label: List publicly
+    description: >-
+      Publish the server to the public server lists. Needs Steam networking,
+      which this module always provides; a server whose Steam login failed
+      cannot appear in the list however this key reads.
+    type: bool
+    default: false
+    group: Network
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Networking
+      key: isListed
+
+  - key: vac_secure
+    label: VAC protection
+    description: >-
+      Run Valve's anti-cheat checks on connecting players. Only works with Steam
+      networking, which is the only mode this module runs.
+    type: bool
+    default: true
+    group: Network
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: Networking
+      key: vacSecure
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password for the console the panel opens and for any external RCON client.
+      The game disables RCON entirely when this is empty, and the module's
+      readiness probe reads the RCON port, so the field is required. It reaches
+      the server on the launch line, which is the only way a secret stays in the
+      variable store: a file-backed value is read back in plain text. Avorion
+      speaks the Source RCON dialect as well as its own.
+    type: password
+    required: true
+    group: Network
+    flag: --rcon-password
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: generator_threads
+    label: Sector generator threads
+    description: >-
+      Threads that load sectors from disk and generate new ones while players
+      explore. The game's own recommendation is 2; raise it when jumps take
+      noticeably long, which is the symptom the game's documentation names.
+    type: int
+    default: 2
+    group: System
+    validation:
+      min: 1
+      max: 32
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: System
+      key: generatorThreads
+
+  - key: alive_sectors_per_player
+    label: Extra live sectors per player
+    description: >-
+      Sectors beyond a player's own that stay in memory while that player is
+      online. The game's default is 5; more keeps a jump route warm at the cost
+      of simulation time.
+    type: int
+    default: 5
+    group: System
+    validation:
+      min: 0
+      max: 50
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: System
+      key: aliveSectorsPerPlayer
+
+  - key: save_interval
+    label: Save interval (seconds)
+    description: >-
+      Seconds between automatic saves. This is the bound on how much progress a
+      crash can lose, because a stop saves on the way out but a crash does not.
+      The game's own value is 600.
+    type: int
+    default: 600
+    group: System
+    validation:
+      min: 30
+      max: 86400
+    unit: seconds
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: System
+      key: saveInterval
+
+  - key: backups
+    label: Hourly backups
+    description: >-
+      Let the game write its own hourly backup of the galaxy's key data. Off
+      makes the panel's backup the only copy. The game saves those files under
+      the service account's home directory (~/.avorion/backups) unless the
+      galaxy file names another path, so they are not part of this module's
+      backup set.
+    type: bool
+    default: true
+    group: System
+    file:
+      path: galaxies/avorion_galaxy/server.ini
+      format: ini
+      section: System
+      key: backups
+
+console:
+  # The server reads commands from the console it runs in, but the panel starts
+  # it without a terminal to write to. Its RCON interface on the rcon port
+  # answers the Source dialect, measured with /status and /save, and the
+  # password lives in the galaxy file the variable above binds.
+  mode: rcon
+  rcon:
+    port_key: rcon
+    password_variable: rcon_password
+
+mods:
+  # Avorion has a Steam Workshop (app 445220) and its server downloads the
+  # items it is told to load by itself. What it loads is decided by
+  # modconfig.lua in the galaxy folder: a Lua table of {workshopid = "..."} and
+  # {path = ...} entries, with a second table for the client-side mods it will
+  # accept. The activation schema has no Lua format, and every other format
+  # rewriting a Lua table would corrupt it, so the module declares no activation
+  # list and the file stays the game's. The Mods view therefore offers a manual
+  # store: an operator uploads a mod and names it in modconfig.lua, and the
+  # server fetches Workshop items from that same list. See docs/games/avorion.md.
+  loader: none
+  sources:
+    - provider: workshop
+      app_id: 445220
+    - provider: manual
+
+workshop:
+  # The server downloads Workshop content itself into
+  # galaxies/avorion_galaxy/workshop/content/445220/, so the panel's own
+  # deployment has nothing to add: what it would deploy would not be the copy
+  # the game reads.
+  enabled: false

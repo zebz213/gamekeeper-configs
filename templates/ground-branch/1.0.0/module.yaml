@@ -1,0 +1,400 @@
+schema: 1
+id: ground-branch
+name: "Ground Branch"
+version: 1.0.0
+homepage: https://www.groundbranch.com/
+description: >-
+  Ground Branch dedicated server (Steam app 476400, a free Tool beside the game,
+  16900). BlackFoot Studios ships it as a 64-bit Windows build only, so the
+  module claims both platforms from one launch line: it runs natively on Windows
+  and under the panel's Wine wrapper on Linux. The server takes its settings from
+  the ini files in GroundBranch/ServerConfig beside the executables — the name,
+  MOTD, banner, passwords, slot counts and the eight game rules live in
+  Server.ini — while the ports, the bind address and the AI cap go on the launch
+  line and the map rotation is MapList.ini's. Every operator setting this module
+  exposes is a key in Server.ini or one documented launch option; nothing is a
+  per-game React form.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 476400 lists oslist windows and one content depot, 476401, which carries
+    a Windows x86_64 build; there is no Linux or arm64 server build. An arm64
+    Windows host cannot run an x86_64 binary, and an arm64 Linux host would need
+    Wine plus an x86_64 emulation layer such as box64, which was neither
+    attempted nor claimed.
+
+# App 476400 is "GROUND BRANCH Dedicated Server", type Tool, freetodownload=1,
+# oslist windows, so an anonymous SteamCMD login installs it. api.steamcmd.net
+# read 2026-11-18 (change 41214220): the content depot is 476401 — public
+# manifest gid 5057655287152385980, 1,256,903,088 bytes compressed and
+# 1,816,546,275 bytes installed — and the app's depot list also carries depot
+# 1004 (67,863,136 bytes installed) of Valve's "Steamworks SDK Redist" app 1007,
+# the Windows redistributables it stages beside the content. Depots 228983-229007
+# are Steamworks shared depots borrowed from app 228980. 1.5x the install is
+# about 2.83 GB free.
+steam:
+  app_id: 476400
+  install_dir: .
+
+install:
+  # The app is Windows-only and its content depot is too, so every step forces
+  # the Windows depots: SteamCMD otherwise picks the host's own platform and, on
+  # Linux, stages the Linux Steamworks redistributables and no game content. The
+  # community template carries the same instruction as ForceDownloadPlatform on
+  # its download stage; this module declares it per step because it has an
+  # explicit plan, and steam.force_platform only feeds the default step.
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# Wine on Linux only: the same Windows build runs natively on Windows, so the
+# panel adds no wrapper there. Wine itself is the host's package — the panel
+# probes `wine --version` after install and before every start, reports
+# `apt install wine` when the host lacks it, and runs `wineserver -k` for the
+# instance prefix after a stop.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # The shipping server binary, named by Steam's own launch entry and by the
+  # developer's setup guide. The guide's easier route is the DedicatedServer.bat
+  # that ships with the game client install; it finds the binary and restarts it,
+  # and the panel supervises one process, so the module names the binary itself.
+  executable: GroundBranch/Binaries/Win64/GroundBranchServer-Win64-Shipping.exe
+  windows_executable: GroundBranch/Binaries/Win64/GroundBranchServer-Win64-Shipping.exe
+  # The instance root. SteamCMD's install root is the instance directory, so
+  # GroundBranch/ sits directly beneath it, which is where the launch line, the
+  # ServerConfig tree and MapList.ini are all resolved from.
+  working_dir: .
+  env:
+    # The server registers with Steam as the game, not as the dedicated-server
+    # tool app. The community template sets the same variable for its Wine lane;
+    # Steamworks reads it on either platform.
+    SteamAppId: "16900"
+    # Wine prints a fixme line per unimplemented call, and the panel's console
+    # and readiness gate read the same stream as the game's log. Suppressing
+    # them keeps a real line visible; Windows ignores the variable.
+    WINEDEBUG: "-all"
+  args:
+    # The game and query numbers go on the launch line as "key=value" tokens
+    # rather than flags: the developer's setup guide documents `Port=`,
+    # `QueryPort=` and `MultiHome=` as the engine settings, and a hand-run
+    # server passes exactly these. The panel allocates both numbers per
+    # instance, so both are declared as ports and neither is written into a
+    # file.
+    - "Port={{ .game_port }}"
+    - "QueryPort={{ .query_port }}"
+    - "MultiHome={{ .bind_address }}"
+    # The absolute AI cap is a launch option the game does not store in any
+    # config file. The developer's recommended line carries it with the same
+    # leading "?" the map options use; the guide notes a command-line value is
+    # applied globally, whatever an admin or a vote sets later.
+    - "?MaxAI={{ .max_ai }}"
+    # -nohomedir keeps Unreal's engine configuration inside the install tree
+    # instead of a user profile, which on the Wine lane would be a prefix
+    # directory outside anyone's view; it comes from the community template's
+    # recipe and is unmeasured here, like the rest of the Wine lane.
+    # -stdout and -FullStdOutLogOutput are what put the engine's log on the
+    # stream the panel captures; without them the process writes its own log
+    # file and a panel console goes quiet.
+    - "-nohomedir"
+    - "-stdout"
+    - "-FullStdOutLogOutput"
+  stop:
+    # The reference server recipes stop this title with a console interrupt
+    # (Pterodactyl's stop command is ^C), which is the engine's own
+    # close-the-console path; SIGINT is that signal on the Linux lane, and the
+    # supervisor delivers CTRL_BREAK to the process group on Windows. Nothing in
+    # the game's documentation describes a save on shutdown — the server holds no
+    # world state between rounds — so the timeout only bounds how long the
+    # process is given before it is killed.
+    signal: SIGINT
+    timeout: 30s
+
+ports:
+  # Both UDP. The developer's guide lists 7777 for the game and 27015 for the
+  # query port; nothing in the game documents a TCP listener.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+
+# Readiness is the engine's own level-load line, the same one the community
+# template's ready regex and the Pterodactyl egg's done marker match. No probe is
+# declared: the query port answers Steam's server browser in a normal
+# deployment, but nobody has watched this module's instance answer an A2S query
+# on loopback, and a probe that never answers would hold a healthy server in
+# starting. The timeout is generous because a first start writes the ServerConfig
+# tree and loads a level.
+health:
+  type: none
+  log_pattern: 'LogWorld: Bringing up level for play took'
+  ready_timeout: 10m
+
+console:
+  # The server reads console commands on standard input; the community template
+  # declares its admin method as STDIO with a writeable console, and the game's
+  # console commands (`admin motd`, `admin setup`) are what an operator types
+  # there. The in-game admin menu remains the fuller admin surface.
+  mode: stdin
+
+backup:
+  # The server keeps no world between rounds: what a restore needs is the
+  # operator's own configuration and the mods folder. The engine's own logs and
+  # crash dumps are rewritten by the game and are not part of it.
+  include:
+    - GroundBranch/ServerConfig
+    - GroundBranch/Mods
+
+# No mods block. Ground Branch stages mods into GroundBranch/Mods and shows them
+# as "Mod ID #" in its in-game modding menu, but the enabled set is chosen there
+# rather than in a file this schema can name, the game app declares no Steam
+# Workshop depot (app 16900 lists only 16901 and the shared 228980 depots), and
+# `loader: none` refuses a provider list. So the module offers no store and no
+# load order; the Mods folder is the Files tab's business. The page says so.
+
+variable_groups:
+  - name: Server
+  - name: Matches
+  - name: Rules
+  - name: Network
+
+variables:
+  # Everything below with a `file` binding is a key in
+  # GroundBranch/ServerConfig/Server.ini, whose only section is the server class
+  # `/Script/RBZooKeeper.ZKServer`. The game writes that file with these defaults
+  # on the first start and reads it on every start; the panel only ever writes
+  # the keys it declares here, so a hand edit, a comment and every key the module
+  # does not expose survive a save.
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server shows in Ground Branch's server browser. The game
+      documents a 64-character limit, so the field refuses anything longer
+      rather than letting the browser truncate it.
+    type: string
+    required: true
+    default: "Ground Branch Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: GroundBranch/ServerConfig/Server.ini, format: ini, section: /Script/RBZooKeeper.ZKServer, key: ServerName }
+
+  - key: server_motd
+    label: Message of the day
+    description: >-
+      The welcome text the server shows players. It is one line in the file and
+      the game renders a small amount of markup inside it: <br> is a line break,
+      <b> is bold and <h1>..<h3> are headings. The file holds the game's own
+      default until you change it here.
+    type: string
+    default: "<h1>Welcome!<br>This is my Ground Branch server.<br><b>Enjoy!"
+    group: Server
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: GroundBranch/ServerConfig/Server.ini, format: ini, section: /Script/RBZooKeeper.ZKServer, key: ServerMOTD }
+
+  - key: server_web_banner
+    label: Server banner image URL
+    description: >-
+      Address of a JPG the game shows as the server's banner where it can. The
+      game's own note gives 788x386 as the size the banner is drawn at. Empty
+      means no banner.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: GroundBranch/ServerConfig/Server.ini, format: ini, section: /Script/RBZooKeeper.ZKServer, key: ServerWebBanner }
+
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player must type to join. Empty leaves the server open. The
+      game stores it in clear text in Server.ini on the host, and the panel masks
+      the field and writes it without reading it back, so a hand edit to that
+      line is corrected on the next save rather than shown.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: GroundBranch/ServerConfig/Server.ini, format: ini, section: /Script/RBZooKeeper.ZKServer, key: ServerPassword }
+
+  - key: spectator_password
+    label: Spectator password
+    description: >-
+      The password that lets a player join only as a permanent spectator, which
+      is how a caster or a referee watches without taking a slot. Empty means
+      spectating needs no separate password.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: GroundBranch/ServerConfig/Server.ini, format: ini, section: /Script/RBZooKeeper.ZKServer, key: SpectatorOnlyPassword }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may be on the server at once. The developer's guide
+      documents 8-16 with a hard limit of 16 and recommends 8 or fewer for co-op
+      against AI and 16 for 8v8 PvP. The field refuses anything above the game's
+      16; a lower cap is allowed for a small squad, because a slot count is a cap
+      rather than a requirement.
+    type: int
+    default: 16
+    group: Server
+    validation:
+      min: 1
+      max: 16
+    file: { path: GroundBranch/ServerConfig/Server.ini, format: ini, section: /Script/RBZooKeeper.ZKServer, key: MaxPlayers }
+
+  - key: max_spectators
+    label: Spectator slots
+    description: >-
+      Extra slots that may only watch, counted separately from the player slots.
+      0 means spectators take a player slot or cannot join; the game publishes no
+      cap of its own and the field's 16 is the panel's sanity guard.
+    type: int
+    default: 0
+    group: Server
+    validation:
+      min: 0
+      max: 16
+    file: { path: GroundBranch/ServerConfig/Server.ini, format: ini, section: /Script/RBZooKeeper.ZKServer, key: MaxSpectators }
+
+  # ---------------------------------------------------------------------------
+  # Matches
+  # ---------------------------------------------------------------------------
+  - key: pve_match_type
+    label: Co-op match type
+    description: >-
+      How a co-op (PvE) match ends. Continuous keeps playing; BestOf, FirstTo and
+      PlayUntilWin stop after a set number of rounds or wins; Play is a single
+      run; TimeLimit stops on the clock, and the round limit below is then
+      minutes rather than rounds.
+    type: select
+    options: [Continuous, BestOf, FirstTo, Play, PlayUntilWin, TimeLimit]
+    default: Continuous
+    group: Matches
+    file: { path: GroundBranch/ServerConfig/Server.ini, format: ini, section: /Script/RBZooKeeper.ZKServer, key: PVEMatchType }
+
+  - key: pve_round_limit
+    label: Co-op round limit
+    description: >-
+      The co-op match's limit, read together with the match type above: rounds,
+      except under the TimeLimit match type where the game counts minutes.
+    type: int
+    default: 2
+    group: Matches
+    validation:
+      min: 1
+      max: 999
+    file: { path: GroundBranch/ServerConfig/Server.ini, format: ini, section: /Script/RBZooKeeper.ZKServer, key: PVERoundLimit }
+
+  - key: pvp_match_type
+    label: PvP match type
+    description: >-
+      The same choice for team PvP, which the game keeps apart from co-op because
+      the two modes end differently.
+    type: select
+    options: [Continuous, BestOf, FirstTo, Play, PlayUntilWin, TimeLimit]
+    default: Continuous
+    group: Matches
+    file: { path: GroundBranch/ServerConfig/Server.ini, format: ini, section: /Script/RBZooKeeper.ZKServer, key: PVPMatchType }
+
+  - key: pvp_round_limit
+    label: PvP round limit
+    description: >-
+      Rounds for a team PvP match, or minutes under the TimeLimit match type.
+    type: int
+    default: 3
+    group: Matches
+    validation:
+      min: 1
+      max: 999
+    file: { path: GroundBranch/ServerConfig/Server.ini, format: ini, section: /Script/RBZooKeeper.ZKServer, key: PVPRoundLimit }
+
+  - key: pvp_ffa_match_type
+    label: Free-for-all match type
+    description: >-
+      The same choice again for free-for-all, which the game stores separately
+      from team PvP.
+    type: select
+    options: [Continuous, BestOf, FirstTo, Play, PlayUntilWin, TimeLimit]
+    default: Continuous
+    group: Matches
+    file: { path: GroundBranch/ServerConfig/Server.ini, format: ini, section: /Script/RBZooKeeper.ZKServer, key: PVPFFAMatchType }
+
+  - key: pvp_ffa_round_limit
+    label: Free-for-all round limit
+    description: >-
+      Rounds for a free-for-all match, or minutes under the TimeLimit match type.
+    type: int
+    default: 1
+    group: Matches
+    validation:
+      min: 1
+      max: 999
+    file: { path: GroundBranch/ServerConfig/Server.ini, format: ini, section: /Script/RBZooKeeper.ZKServer, key: PVPFFARoundLimit }
+
+  - key: max_ai
+    label: AI limit
+    description: >-
+      The absolute cap on AI on the server at once, whatever a mission asks for.
+      The developer's guide documents 0-50 and its own recommended launch line
+      uses 30. 0 stops the co-op missions that need enemies from working at all,
+      because there is nothing to spawn.
+    type: int
+    default: 30
+    group: Matches
+    validation:
+      min: 0
+      max: 50
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: game_rules
+    label: Game rules
+    description: >-
+      The server's eight game rules as the game stores them: one Unreal array of
+      (name, True/False) pairs. The names are AllowCheats, AllowDeadChat,
+      AllowUnrestrictedRadio, AllowUnrestrictedVoice, SpectateEnemies,
+      SpectateForceFirstPerson, SpectateFreeCam and UseTeamRestrictions, and the
+      default below is the game's own set. Flip a rule by changing its True or
+      False; the in-game admin menu is the safer place to change these, and it
+      rewrites this same line.
+    type: string
+    default: '(("AllowCheats", False),("AllowDeadChat", True),("AllowUnrestrictedRadio", False),("AllowUnrestrictedVoice", False),("SpectateEnemies", True),("SpectateForceFirstPerson", False),("SpectateFreeCam", True),("UseTeamRestrictions", False))'
+    group: Rules
+    validation:
+      max_length: 1024
+      pattern: '^\(\(.+\)\)$'
+    file: { path: GroundBranch/ServerConfig/Server.ini, format: ini, section: /Script/RBZooKeeper.ZKServer, key: GameRules }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The address the server binds and advertises on, passed to the engine as
+      MultiHome on the launch line rather than written into a file. 0.0.0.0 is
+      every interface, which is what a host with one address wants; a machine
+      with several can name the one its port forwarding points at.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    validation:
+      max_length: 15
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'

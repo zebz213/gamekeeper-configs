@@ -1,0 +1,355 @@
+schema: 1
+id: nebulous-fleet-command
+name: "NEBULOUS: Fleet Command"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/887570/NEBULOUS_Fleet_Command/
+description: >-
+  NEBULOUS: Fleet Command dedicated server, the free Steam Tool app 2353090
+  beside the game app 887570. SteamCMD writes the Unity build
+  (NebulousDedicatedServer and its data directory) into the install root, and
+  the server starts headless with -nographics -batchmode, the configuration
+  file, and its log on standard output. The whole server surface is one XML
+  document, ServerConfig.xml: the server name, password, slots, both ports, the
+  scenario, the map rotation and the admin and mod lists are rendered from the
+  declarations below, so the operator edits them in the panel rather than by
+  hand. Readiness is the line the server writes once it has started. Linux
+  only: the application ships no Windows build.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 2353090 lists one content depot, 2353091 (4,072,393,793 bytes, oslist
+    linux, an x86-64 Unity build), and borrows three depots from Steamworks SDK
+    Redist (app 1007), of which only the Linux one (1006) installs; the other
+    two are Windows and macOS. It lists no arm64 depot and no card has attempted
+    a Unity build under an emulator, so this module claims no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/2353090 on 2026-11-18: type Tool,
+# freetodownload 1, public build 25104649, depot 2353091 the Linux build and
+# 1006 the borrowed Steam library depot (111,284,048, oslist linux), so a Linux
+# install measures 4,183,677,841 bytes - the figure the catalogue row carries.
+# The game itself is app 887570: the server initialises its Steam session as it.
+steam:
+  app_id: 2353090
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 2353090 }
+update:
+  - { type: steamcmd, app_id: 2353090, validate: true }
+
+runtime:
+  # The depot's own binary at the install root, beside its data directory.
+  executable: NebulousDedicatedServer
+  working_dir: .
+  env:
+    # The application's own depots include 1006, the Linux depot of Steamworks
+    # SDK Redist (app 1007), which SteamCMD writes to the install root and into
+    # linux64/. A server that cannot open steamclient.so from one of those two
+    # starts and never reaches Steam, so both are named. The Unity player
+    # resolves the libraries beside its own data directory itself.
+    LD_LIBRARY_PATH: "{{ .install_dir }}:{{ .install_dir }}/linux64"
+    # The server initialises the Steam client as the game, not as the Tool it
+    # was installed from.
+    SteamAppId: "887570"
+  args:
+    # A dedicated server runs without a window or a graphics device.
+    - "-nographics"
+    - "-batchmode"
+    # The configuration document this module renders; relative to the working
+    # directory, which is the install root.
+    - "-serverConfig"
+    - "./ServerConfig.xml"
+    # The Unity log goes to standard output rather than a local file, which is
+    # what the panel's console reads.
+    - "-logFile"
+    - "-"
+  stop:
+    # A signal is the stop this server's own panel template performs (its exit
+    # method is OS_CLOSE); the timeout only covers a process that stopped
+    # answering, and the console's "exit" is the other way out.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # Two sockets, two protocols: the game session is TCP and Steam's query
+  # socket is UDP. Both numbers are written into ServerConfig.xml from the
+  # allocations below, so the file and the firewall list cannot disagree.
+  - { key: game, label: Game traffic, protocol: tcp, default: 7777 }
+  - { key: query, label: Steam query, protocol: udp, default: 27016 }
+
+variable_groups:
+  - name: Server
+  - name: Rules
+  - name: Lists
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every setting below is an element of ServerConfig.xml, the document the
+  # server reads at start. The panel renders the whole file, so a value the
+  # panel does not declare is set here once and kept; a hand edit to the file
+  # is replaced on the next start.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the in-game browser. Written to ServerConfig.xml
+      as ServerName.
+    type: string
+    required: true
+    default: "NEBULOUS Dedicated Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      # XML element text: a name holds no markup characters.
+      pattern: '^[^<>&\x00\r\n]+$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to join; empty leaves the server open. Written
+      to ServerConfig.xml as Password, which the server keeps in clear text on
+      the host; the panel masks the field.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^<>&\x00\r\n]*$'
+
+  - key: max_players
+    label: Player limit
+    description: >-
+      Players that may connect at once. Written to ServerConfig.xml as
+      MaxPlayers; the teams a map divides them into do not change.
+    type: int
+    default: 10
+    group: Server
+    validation: { min: 1, max: 64 }
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      Message a player sees on joining. Written to ServerConfig.xml as MOTD; a
+      single line, because the element is rendered on one.
+    type: string
+    default: "-- Welcome to N:FC! -- Play by the rules!"
+    group: Server
+    validation:
+      max_length: 400
+      pattern: '^[^<>&\x00\r\n]*$'
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: scenario
+    label: Scenario
+    description: >-
+      Scenario a match plays. Written to ServerConfig.xml as Scenario. A modded
+      scenario is not selectable here: add its name to the file through a
+      module of your own, because the panel renders the document whole.
+    type: select
+    default: Control
+    group: Rules
+    options: [Deathmatch, "Two Flags", "Center Flag", Control, "Station Capture", "Tug Of War"]
+
+  - key: team_size_to_start
+    label: Team size to start
+    description: >-
+      Players each team needs before a match can start. Written to
+      ServerConfig.xml as TeamSizeToStart.
+    type: int
+    default: 2
+    group: Rules
+    validation: { min: 1, max: 32 }
+
+  - key: time_limit
+    label: Game time limit (index)
+    description: >-
+      Time limit setting, written to ServerConfig.xml as TimeLimit. This is an
+      index into the game's own list of time options, not a number of minutes,
+      and 0 is unlimited. The game does not document how long that list is, so
+      the panel accepts any index from 0 up.
+    type: int
+    default: 0
+    group: Rules
+    validation: { min: 0 }
+
+  - key: map_rotation
+    label: Map rotation order
+    description: >-
+      Order the map list is played in. Written to ServerConfig.xml as
+      MapRotation.
+    type: select
+    default: Sequential
+    group: Rules
+    options: [Sequential, Random]
+
+  - key: allow_map_voting
+    label: Allow player voting
+    description: >-
+      Lets players vote on maps, scenarios and rules. Written to
+      ServerConfig.xml as AllowMapVoting; the document spells the value true or
+      false, which is what this switch writes.
+    type: bool
+    default: true
+    group: Rules
+
+  - key: require_uniform_teams
+    label: Enforce uniform team factions
+    description: >-
+      Requires each team to field one faction. Written to ServerConfig.xml as
+      RequireUniformTeams.
+    type: bool
+    default: true
+    group: Rules
+
+  - key: allow_modded_fleets
+    label: Allow modded fleets
+    description: >-
+      Permits mods on player fleets and marks the server mod friendly. Written
+      to ServerConfig.xml as AllowModdedFleets; a modded map in the rotation
+      also has to be listed under Mods.
+    type: bool
+    default: false
+    group: Rules
+
+  # ---------------------------------------------------------------------------
+  # Lists
+  # ---------------------------------------------------------------------------
+  - key: maps
+    label: Map rotation
+    description: >-
+      Maps the rotation plays, comma separated, in order. Written to
+      ServerConfig.xml as one <string> per entry under Maps. Pillars is the
+      map the server ships with; a modded map must also be named in Mods.
+    type: string
+    default: Pillars
+    group: Lists
+    validation:
+      min_length: 1
+      max_length: 400
+      pattern: '^[A-Za-z0-9 _.,()\-]+$'
+
+  - key: admins
+    label: Server admins
+    description: >-
+      Comma-separated 64-bit Steam ids that may run ! commands without a vote.
+      Written to ServerConfig.xml as one <unsignedLong> per entry under Admins;
+      empty leaves the list out.
+    type: string
+    default: ""
+    group: Lists
+    validation:
+      max_length: 400
+      pattern: '^[0-9, ]*$'
+
+  - key: mods
+    label: Server mods
+    description: >-
+      Comma-separated Steam Workshop ids of the mods the server permits.
+      Written to ServerConfig.xml as one <unsignedLong> per entry under Mods;
+      empty leaves the list out.
+    type: string
+    default: ""
+    group: Lists
+    validation:
+      max_length: 400
+      pattern: '^[0-9, ]*$'
+
+config:
+  # The server's whole surface is this one document, and the game ships no file
+  # of its own: the panel writes it on create and on every start. The game's
+  # schema is element text rather than attributes, which is why this is a
+  # whole-file template and not a binding: a binding edits an attribute, and
+  # these values are children. Elements the module does not declare — Bots, the
+  # per-scenario ScenarioSettings block — are not written at all, so the server
+  # keeps its own defaults for them; see docs/games/nebulous-fleet-command.md.
+  - path: ServerConfig.xml
+    mode: "0640"
+    template: |
+      <?xml version="1.0" encoding="utf-8"?>
+      <SkirmishDedicatedServerConfig xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+        <ServerName>{{ .server_name }}</ServerName>
+        <Password>{{ .join_password }}</Password>
+        <MaxPlayers>{{ .max_players }}</MaxPlayers>
+        <GamePort>{{ .game_port }}</GamePort>
+        <QueryPort>{{ .query_port }}</QueryPort>
+        <TeamSizeToStart>{{ .team_size_to_start }}</TeamSizeToStart>
+        <MOTD>{{ .motd }}</MOTD>
+        <AllowMapVoting>{{ .allow_map_voting }}</AllowMapVoting>
+        <TimeLimit>{{ .time_limit }}</TimeLimit>
+        <RequireUniformTeams>{{ .require_uniform_teams }}</RequireUniformTeams>
+        <Scenario>{{ .scenario }}</Scenario>
+        <MapRotation>{{ .map_rotation }}</MapRotation>
+        <AllowModdedFleets>{{ .allow_modded_fleets }}</AllowModdedFleets>
+        {{- if .admins }}
+        <Admins>
+        {{- range .admins | split "," }}
+          <unsignedLong>{{ . | trim }}</unsignedLong>
+        {{- end }}
+        </Admins>
+        {{- end }}
+        <Maps>
+        {{- range .maps | split "," }}
+          <string>{{ . | trim }}</string>
+        {{- end }}
+        </Maps>
+        {{- if .mods }}
+        <Mods>
+        {{- range .mods | split "," }}
+          <unsignedLong>{{ . | trim }}</unsignedLong>
+        {{- end }}
+        </Mods>
+        {{- end }}
+      </SkirmishDedicatedServerConfig>
+
+health:
+  # Readiness is the server's own startup line, and a log-only gate names
+  # nothing else. The developer's own server guide warns that a start prints a
+  # wall of shader errors first, so the pattern is the completed line rather
+  # than any error-free output.
+  type: none
+  log_pattern: '- Log - Dedicated server startup completed$'
+  ready_timeout: 5m
+
+queries:
+  # The Steam query port answers A2S for the in-game server browser, which is
+  # what the game's own guide says 27016/udp is for.
+  - { type: a2s, port_key: query, timeout: 3s }
+
+console:
+  # The server takes its admin commands on standard input ("exit" is the one its
+  # own template uses to stop it), so the panel's console writes there too.
+  mode: stdin
+
+backup:
+  # The build comes back with app_update 2353090. What an operator cannot get
+  # back is the configuration the panel rendered.
+  include:
+    - ServerConfig.xml
+
+# The server loads mods itself: <Mods> in ServerConfig.xml is the list of
+# Workshop ids it is allowed to load, and its Steam client keeps the content
+# under steamapps/workshop/content/887570/. The store is declared so the panel
+# can fetch an item into exactly that directory; there is no activation block
+# because the game's list is element text inside the document this module
+# renders whole, which a binding cannot address and a load-order editor may not
+# share a file with.
+workshop:
+  enabled: true
+  # The items belong to the game, not to the dedicated-server Tool, which has no
+  # Workshop of its own.
+  app_id: 887570
+  # One directory per published file id, at the path the game's own downloader
+  # writes to.
+  mod_dir: steamapps/workshop/content/887570
+mods:
+  loader: none
+  sources:
+    - provider: workshop
+      app_id: 887570
+      label: Steam Workshop
+    - provider: manual

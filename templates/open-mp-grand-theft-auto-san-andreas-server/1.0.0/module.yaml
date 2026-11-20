@@ -1,0 +1,439 @@
+schema: 1
+id: open-mp-grand-theft-auto-san-andreas-server
+name: "open.mp - Grand Theft Auto: San Andreas Server"
+version: 1.0.0
+homepage: https://www.open.mp/
+description: >-
+  open.mp is the community continuation of San Andreas Multiplayer: a server
+  for Grand Theft Auto - San Andreas that speaks SA-MP's network protocol and
+  runs the Pawn gamemodes the SA-MP community already writes. The server it
+  publishes is a 32-bit x86 Linux program — no release carries an x86_64
+  asset — so the module declares the host's i386 runtime, the panel reports the
+  missing loader and libraries instead of the kernel's "cannot execute", and
+  every setting lives in config.json, a real JSON document the module edits
+  member by member so keys it does not declare survive a save.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    open.mp publishes only an x86 Linux tarball and an x86 Windows zip; there is
+    no arm64 build of any kind. An arm64 Linux host would need a 32-bit x86
+    emulation layer this module does not declare.
+
+# Facts cross-checked against the community AMP template set (MIT) at
+# 93c2d1da8aeb7e482b41f6d66f67ecaadbf38cd0, 2026-11-17: the release asset, the
+# executable, the working directory, the port and the configuration file.
+# Everything else — the install plan, the archive measurement, the settings
+# surface — is measured from the release and from open.mp's own shipped
+# config.json and source.
+#
+# Measured on 2026-11-19: open.mp-linux-x86.tar.gz at v1.6.7.3218 is
+# 32,109,734 bytes, sha256
+# 0f7bfe70bb68ea780fe24a910b69412046e53d10feb65a9d4a9de8ff1f7f1329; the tarball
+# holds one Server/ tree of 85 files and 121,919,351 bytes, with
+# Server/omp-server an ELF 32-bit LSB i386 program whose interpreter is
+# /lib/ld-linux.so.2 and whose NEEDED list is libatomic.so.1, libgcc_s.so.1,
+# libc.so.6, libm, libdl, librt and libpthread (no C++ library).
+install:
+  - type: download
+    url: "https://github.com/openmultiplayer/open.mp/releases/download/v1.6.7.3218/open.mp-linux-x86.tar.gz"
+    path: .dist/openmp.tar.gz
+    sha256: "0f7bfe70bb68ea780fe24a910b69412046e53d10feb65a9d4a9de8ff1f7f1329"
+  - type: extract
+    archive: .dist/openmp.tar.gz
+    # The tarball's own wrapper directory, so the server lands at the
+    # instance root beside the config.json it reads and the directories its
+    # Pawn scripts live in.
+    path: .
+    strip_components: 1
+    remove_archive: true
+update:
+  # The same two steps against the same pinned release. The server's own data
+  # directories are separate from the files the tarball carries, so an update
+  # replaces the program and its components without touching a gamemode.
+  - type: download
+    url: "https://github.com/openmultiplayer/open.mp/releases/download/v1.6.7.3218/open.mp-linux-x86.tar.gz"
+    path: .dist/openmp.tar.gz
+    sha256: "0f7bfe70bb68ea780fe24a910b69412046e53d10feb65a9d4a9de8ff1f7f1329"
+  - type: extract
+    archive: .dist/openmp.tar.gz
+    path: .
+    strip_components: 1
+    remove_archive: true
+
+runtime:
+  # The tarball's own binary, at the root the extract step flattens to.
+  executable: omp-server
+  # config.json, gamemodes/, filterscripts/, scriptfiles/ and components/ are
+  # all resolved against the working directory, which is the instance root.
+  working_dir: .
+  env:
+    # The AMP template sets this so the process presents itself as the game it
+    # serves; open.mp reads it when a component asks for the Steam app id.
+    SteamAppId: "12120"
+  args: []
+  stop:
+    # The server handles a polite termination and closes its log; the timeout
+    # only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+  # Not measured on a running server. The budget covers loading the Pawn
+  # gamemode and opening the network before the readiness line in health.
+  ready_delay: 10s
+
+# The server is an i386 program and the host has no 32-bit runtime until the
+# module's declaration is satisfied: the panel checks /lib/ld-linux.so.2 plus
+# the i386 libstdc++ and libatomic after an install and before every start, and
+# refuses with the exact package command when one is missing. It adds no launch
+# wrapper; the executable above is the program.
+runtimes:
+  - kind: linux32
+
+ports:
+  # One number, three listeners. Game traffic and the SA-MP query protocol are
+  # UDP on network.port; RCON is TCP on the same number; the artwork web
+  # server is TCP on artwork.port, which the shipped config.json also sets to
+  # 7777. RCON is off until the operator enables it.
+  - { key: game, label: Game and query, protocol: udp, default: 7777 }
+  - { key: rcon, label: RCON on the game port, protocol: tcp, default: 7777 }
+  - { key: artwork, label: Custom models server, protocol: tcp, default: 7777 }
+
+console:
+  # The server reads commands from standard input and prints its console to
+  # stdout; the AMP template drives it the same way. RCON is the other path,
+  # for an operator's own client.
+  mode: stdin
+
+health:
+  # No probe: the query protocol is SA-MP's own, not A2S, and there is no HTTP
+  # endpoint. The readiness line is the one the legacy network component
+  # prints when its socket is up, which is the line the AMP template waits for.
+  type: none
+  log_pattern: '\[Info\] Legacy Network started on '
+  ready_timeout: 2m
+
+backup:
+  # What an operator cannot re-create: the settings, the Pawn gamemodes and
+  # filterscripts, the scriptfiles they write, and the NPC modes. The program,
+  # its components and the stock content come back with the pinned tarball.
+  include:
+    - config.json
+    - bans.json
+    - gamemodes
+    - filterscripts
+    - npcmodes
+    - scriptfiles
+  exclude:
+    - log.txt
+
+# open.mp loads Pawn gamemodes and filterscripts from directories named in
+# config.json, and legacy plugins from a plugins directory; none of them has an
+# ordered activation list this schema binds (the lists are JSON arrays, which a
+# key binding refuses rather than flattens). The module declares the manual
+# store and no activation block.
+mods:
+  loader: none
+  sources:
+    - provider: manual
+
+variable_groups:
+  - name: Server
+  - name: Listing
+  - name: Network
+  - name: Game
+  - name: Administration
+  - name: Logging
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under in the SA-MP launcher and on the
+      open.mp masterlist. Written to config.json's name member.
+    type: string
+    required: true
+    default: open.mp server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 256
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: config.json, format: json, key: name }
+
+  - key: website
+    label: Website
+    description: >-
+      The address shown as the server's website in the launcher and in the
+      server browser. Written to config.json's website member. It is a plain
+      string, not a link the panel validates.
+    type: string
+    default: open.mp
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: config.json, format: json, key: website }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players, bots included, may connect at once. The server allows
+      1 to 1000 and ships 50. Written to config.json's max_players member.
+    type: int
+    default: 50
+    group: Server
+    validation:
+      min: 1
+      max: 1000
+    file: { path: config.json, format: json, key: max_players }
+
+  - key: max_bots
+    label: Bot slots
+    description: >-
+      How many of the player slots NPCs may occupy. 0 is the shipped value and
+      reserves none; a bot that cannot take a slot is not spawned. Written to
+      config.json's max_bots member.
+    type: int
+    default: 0
+    group: Server
+    validation:
+      min: 0
+      max: 1000
+    file: { path: config.json, format: json, key: max_bots }
+
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player must type to connect. Empty leaves the server open
+      and is the shipped value. Written to config.json's password member,
+      which the server keeps in clear text; the panel masks the field but the
+      file on the host is readable.
+    type: password
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: config.json, format: json, key: password }
+
+  # ---------------------------------------------------------------------------
+  # Listing
+  # ---------------------------------------------------------------------------
+  - key: announce
+    label: Announce to the masterlist
+    description: >-
+      Whether the server registers with the open.mp masterlist, where the
+      launcher's server browser finds it. On is the shipped value; Off keeps
+      the server reachable only by address.
+    type: bool
+    default: true
+    group: Listing
+    file: { path: config.json, format: json, key: announce }
+
+  - key: enable_query
+    label: Answer server queries
+    description: >-
+      Whether the server answers the SA-MP query protocol, which is what fills
+      in its listing (hostname, gamemode, player count). On is the shipped
+      value; Off makes the listing show only what the masterlist already
+      knows.
+    type: bool
+    default: true
+    group: Listing
+    file: { path: config.json, format: json, key: enable_query }
+
+  - key: use_lan_mode
+    label: LAN mode
+    description: >-
+      Keeps the server off the masterlist and tunes the network for a local
+      link. Off is the shipped value and the right one for a public server.
+    type: bool
+    default: false
+    group: Listing
+    file: { path: config.json, format: json, section: network, key: use_lan_mode }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: server_port
+    label: Game port
+    description: >-
+      The UDP socket for game traffic and the SA-MP query protocol, and the TCP
+      socket RCON uses when it is enabled. Written to config.json's
+      network.port member; the panel allocates it.
+    type: int
+    group: Network
+    port: game
+    file: { path: config.json, format: json, section: network, key: port }
+
+  - key: models_port
+    label: Custom models port
+    description: >-
+      The TCP socket the server's custom-model web server listens on when
+      custom models are enabled. Written to config.json's artwork.port member;
+      the panel allocates it and the shipped value is the game port.
+    type: int
+    group: Network
+    port: artwork
+    file: { path: config.json, format: json, section: artwork, key: port }
+
+  - key: allow_037_clients
+    label: Accept 0.3.7 clients
+    description: >-
+      Whether players still on the original SA-MP 0.3.7 client may join. On is
+      the shipped value and is what lets the existing player base connect; Off
+      admits only open.mp clients.
+    type: bool
+    default: true
+    group: Network
+    file: { path: config.json, format: json, section: network, key: allow_037_clients }
+
+  - key: player_timeout
+    label: Player timeout (ms)
+    description: >-
+      How long a client may send nothing before the server drops it, in
+      milliseconds. 10000 is the shipped value. Raising it tolerates a lossy
+      link at the cost of holding a dead slot longer.
+    type: int
+    default: 10000
+    group: Network
+    validation:
+      min: 0
+      max: 600000
+    file: { path: config.json, format: json, section: network, key: player_timeout }
+
+  - key: messages_limit
+    label: Messages per second
+    description: >-
+      How many messages one client may send per second before the server acts
+      on the flood. 500 is the shipped value; 0 removes the limit. Raising it
+      is a decision for a server that really needs more chat or sync traffic.
+    type: int
+    default: 500
+    group: Network
+    validation:
+      min: 0
+      max: 100000
+    file: { path: config.json, format: json, section: network, key: messages_limit }
+
+  - key: acks_limit
+    label: Acknowledgement limit
+    description: >-
+      The number of unacknowledged packets a connection may accumulate before
+      it is treated as a flood. 3000 is the shipped value; 0 removes the
+      limit. Lowering it is a decision for a server under attack.
+    type: int
+    default: 3000
+    group: Network
+    validation:
+      min: 0
+      max: 100000
+    file: { path: config.json, format: json, section: network, key: acks_limit }
+
+  # ---------------------------------------------------------------------------
+  # Game
+  # ---------------------------------------------------------------------------
+  - key: game_time
+    label: World time
+    description: >-
+      The in-game hour the server reports and starts the world at, 0 to 23. 12
+      is noon and the shipped value. Written to config.json's game.time member.
+    type: int
+    default: 12
+    group: Game
+    validation:
+      min: 0
+      max: 23
+    file: { path: config.json, format: json, section: game, key: time }
+
+  - key: game_weather
+    label: Weather
+    description: >-
+      The weather id the server reports and uses, 0 to 255. 10 is the shipped
+      value; the game's own weather ids above 22 can produce strange effects.
+    type: int
+    default: 10
+    group: Game
+    validation:
+      min: 0
+      max: 255
+    file: { path: config.json, format: json, section: game, key: weather }
+
+  - key: stream_rate
+    label: Entity streaming interval (ms)
+    description: >-
+      How often the server rechecks which entities each player can see, in
+      milliseconds. The shipped value is 1000; the server's own documentation
+      allows 500 to 5000. Lowering it costs CPU per player.
+    type: int
+    default: 1000
+    group: Game
+    validation:
+      min: 500
+      max: 5000
+    file: { path: config.json, format: json, section: network, key: stream_rate }
+
+  # ---------------------------------------------------------------------------
+  # Administration
+  # ---------------------------------------------------------------------------
+  - key: rcon_enable
+    label: Enable RCON
+    description: >-
+      Opens the server's remote console. Off is the shipped value: the panel's
+      console reaches the process over standard input, and RCON is for an
+      operator's own client.
+    type: bool
+    default: false
+    group: Administration
+    file: { path: config.json, format: json, section: rcon, key: enable }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      The password an RCON client sends. It is only used when RCON is enabled;
+      the shipped file carries a placeholder. Written to config.json's
+      rcon.password member in clear text, so the panel masks the field but the
+      file on the host is readable.
+    type: password
+    group: Administration
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: config.json, format: json, section: rcon, key: password }
+
+  - key: rcon_allow_teleport
+    label: Let RCON teleport
+    description: >-
+      Whether an RCON administrator who sets a waypoint is teleported to it.
+      Off is the shipped value.
+    type: bool
+    default: false
+    group: Administration
+    file: { path: config.json, format: json, section: rcon, key: allow_teleport }
+
+  # ---------------------------------------------------------------------------
+  # Logging
+  # ---------------------------------------------------------------------------
+  - key: log_chat
+    label: Log chat
+    description: >-
+      Whether player chat is written to the server's log file. On is the
+      shipped value and is what makes a report traceable; Off keeps chat out of
+      the file.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: config.json, format: json, section: logging, key: log_chat }
+
+  - key: log_queries
+    label: Log queries
+    description: >-
+      Whether every query a client sends is written to the log. Off is the
+      shipped value; On is a diagnostic that grows the file quickly on a busy
+      server.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: config.json, format: json, section: logging, key: log_queries }

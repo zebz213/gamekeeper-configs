@@ -1,0 +1,1567 @@
+[
+  {
+    "slug": "abiotic-factor",
+    "name": "Abiotic Factor",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "alchemy-factory",
+    "name": "Alchemy Factory",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "american-truck-simulator",
+    "name": "American Truck Simulator",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "archean",
+    "name": "Archean",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "ark-survival-ascended",
+    "name": "ARK: Survival Ascended",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "ark-survival-evolved",
+    "name": "ARK: Survival Evolved",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "arma-3",
+    "name": "Arma 3",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "arma-reforger",
+    "name": "Arma Reforger",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "aska",
+    "name": "ASKA",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "assetto-corsa",
+    "name": "Assetto Corsa",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "assetto-corsa-competizione",
+    "name": "Assetto Corsa Competizione",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "astro-colony",
+    "name": "Astro Colony",
+    "support": "limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "astroneer",
+    "name": "Astroneer",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "avorion",
+    "name": "Avorion",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "barotrauma",
+    "name": "Barotrauma",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "beammp-beamng-drive",
+    "name": "BeamMP (BeamNG.drive)",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "beasts-of-bermuda",
+    "name": "Beasts of Bermuda",
+    "support": "limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "black-mesa",
+    "name": "Black Mesa",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "blackwake",
+    "name": "Blackwake",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "broke-protocol",
+    "name": "Broke Protocol",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "call-of-duty-4-modern-warfare",
+    "name": "Call of Duty 4: Modern Warfare",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "call-of-duty-black-ops-ii-plutonium-mod",
+    "name": "Call of Duty: Black Ops II (Plutonium Mod)",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "call-of-duty-black-ops-plutonium-mod",
+    "name": "Call of Duty: Black Ops (Plutonium Mod)",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "call-of-duty-modern-warfare-2-2009",
+    "name": "Call of Duty: Modern Warfare 2 (2009)",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "call-of-duty-modern-warfare-3-2011",
+    "name": "Call of Duty: Modern Warfare 3 (2011)",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "call-of-duty-modern-warfare-3-2011-plutonium-mod",
+    "name": "Call of Duty: Modern Warfare 3 (2011 - Plutonium Mod)",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "call-of-duty-world-at-war-plutonium-mod",
+    "name": "Call of Duty: World at War (Plutonium Mod)",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "carrier-command-2",
+    "name": "Carrier Command 2",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "chivalry-medieval-warfare",
+    "name": "Chivalry: Medieval Warfare",
+    "support": "limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "clone-hero",
+    "name": "Clone Hero",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "colony-survival",
+    "name": "Colony Survival",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "conan-exiles-enhanced",
+    "name": "Conan Exiles Enhanced",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "conan-exiles-legacy",
+    "name": "Conan Exiles (Legacy)",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "contagion",
+    "name": "Contagion",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "core-keeper",
+    "name": "Core Keeper",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "counter-strike-1-6",
+    "name": "Counter-Strike 1.6",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "counter-strike-2",
+    "name": "Counter-Strike 2",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "counter-strike-condition-zero",
+    "name": "Counter-Strike: Condition Zero",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "counter-strike-global-offensive",
+    "name": "Counter-Strike: Global Offensive",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "counter-strike-source",
+    "name": "Counter-Strike: Source",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "craftopia",
+    "name": "Craftopia",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "creativerse",
+    "name": "Creativerse",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "cryofall",
+    "name": "CryoFall Dedicated Server",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "cubic-odyssey",
+    "name": "Cubic Odyssey",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "day-of-defeat",
+    "name": "Day of Defeat",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "day-of-defeat-source",
+    "name": "Day of Defeat: Source",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "day-of-dragons",
+    "name": "Day of Dragons",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "dayz-experimental",
+    "name": "DayZ (Experimental)",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "dayz-stable",
+    "name": "DayZ (Stable)",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "dead-matter",
+    "name": "Dead Matter",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "deadpoly",
+    "name": "DeadPoly",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "desynced",
+    "name": "Desynced",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "dont-starve-together",
+    "name": "Don't Starve Together",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "doom-ii-zandronum-mod",
+    "name": "DOOM II (Zandronum Mod)",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "dota-2",
+    "name": "Dota 2",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "dr-robotniks-ring-racers",
+    "name": "Dr. Robotnik's Ring Racers",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "draconia",
+    "name": "Draconia",
+    "support": "limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "dune-awakening",
+    "name": "Dune: Awakening",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "e-y-e-divine-cybermancy",
+    "name": "E.Y.E: Divine Cybermancy",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "eco",
+    "name": "Eco",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "empyrion-galactic-survival",
+    "name": "Empyrion - Galactic Survival",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "enshrouded",
+    "name": "Enshrouded",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "et-legacy",
+    "name": "ET: Legacy",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "european-truck-simulator-2",
+    "name": "Euro Truck Simulator 2",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "everlast-undying-tale",
+    "name": "Everlast: Undying Tale",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "exfil",
+    "name": "EXFIL",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "factorio",
+    "name": "Factorio",
+    "support": "limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "farming-simulator-19",
+    "name": "Farming Simulator 19",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "farming-simulator-22",
+    "name": "Farming Simulator 22",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "farming-simulator-25",
+    "name": "Farming Simulator 25",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "fistful-of-frags",
+    "name": "Fistful of Frags",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "fivem",
+    "name": "FiveM",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "foundry",
+    "name": "FOUNDRY",
+    "support": "basic-limited",
+    "platforms": [
+      "windows"
+    ]
+  },
+  {
+    "slug": "frozen-flame",
+    "name": "Frozen Flame",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "garrys-mod",
+    "name": "Garry's Mod",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "ground-branch",
+    "name": "Ground Branch",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "half-life",
+    "name": "Half-Life",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "half-life-2-deathmatch",
+    "name": "Half-Life 2: Deathmatch",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "half-life-deathmatch-source",
+    "name": "Half-Life Deathmatch: Source",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "half-life-opposing-force",
+    "name": "Half-Life: Opposing Force",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "halo-custom-edition",
+    "name": "Halo: Custom Edition",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "humanitz",
+    "name": "HumanitZ",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "hurtworld",
+    "name": "Hurtworld",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "hytale",
+    "name": "Hytale",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "icarus",
+    "name": "Icarus",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "impostor-among-us",
+    "name": "Impostor (Among Us)",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "insurgency-sandstorm",
+    "name": "Insurgency: Sandstorm",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "just-cause-3",
+    "name": "Just Cause 3 Multiplayer",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "kaboom",
+    "name": "Kaboom!",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "killing-floor",
+    "name": "Killing Floor",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "killing-floor-2",
+    "name": "Killing Floor 2",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "last-oasis",
+    "name": "Last Oasis",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "left-4-dead",
+    "name": "Left 4 Dead",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "left-4-dead-2",
+    "name": "Left 4 Dead 2",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "longvinter",
+    "name": "Longvinter",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "mindustry",
+    "name": "Mindustry",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "minecraft-bedrock",
+    "name": "Minecraft Bedrock",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "minecraft-java-edition",
+    "name": "Minecraft Java Edition",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "minetest",
+    "name": "Minetest",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "miscreated",
+    "name": "Miscreated",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "mordhau",
+    "name": "Mordhau",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "motor-town-madness-behind-the-wheel",
+    "name": "Motor Town: Behind The Wheel",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "mount-and-blade-ii-bannerlord",
+    "name": "Mount & Blade II: Bannerlord Dedicated Server",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "multi-theft-auto-san-andreas",
+    "name": "Multi Theft Auto: San Andreas",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "mx-bikes",
+    "name": "MX Bikes",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "myth-of-empires",
+    "name": "Myth of Empires",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "natural-selection-2",
+    "name": "Natural Selection 2",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "nebulous-fleet-command",
+    "name": "NEBULOUS: Fleet Command",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "necesse",
+    "name": "Necesse",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "night-of-the-dead",
+    "name": "Night of the Dead",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "nightingale",
+    "name": "Nightingale",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "no-more-room-in-hell",
+    "name": "No More Room in Hell",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "no-one-survived",
+    "name": "No One Survived",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "nuclear-option",
+    "name": "Nuclear Option",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "open-mp-grand-theft-auto-san-andreas-server",
+    "name": "open.mp - Grand Theft Auto: San Andreas Server",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "open-world-rimworld-server",
+    "name": "Open World - RimWorld Server",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "openra-dune-2000",
+    "name": "OpenRA - Dune 2000",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "openra-red-alert",
+    "name": "OpenRA - Red Alert",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "openra-tiberian-dawn",
+    "name": "OpenRA - Tiberian Dawn",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "openttd",
+    "name": "OpenTTD",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "operation-harsh-doorstop",
+    "name": "Operation: Harsh Doorstop",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "palworld",
+    "name": "Palworld",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "pavlov-vr",
+    "name": "Pavlov VR",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "pixark",
+    "name": "PixARK",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "post-scriptum",
+    "name": "Post Scriptum",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "pre-fortress-2",
+    "name": "Pre-Fortress 2",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "project-5-sightseer",
+    "name": "Project 5: Sightseer Dedicated Server",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "project-zomboid",
+    "name": "Project Zomboid",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "puck",
+    "name": "Puck",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "pumpkin",
+    "name": "Pumpkin",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "quake-live",
+    "name": "Quake Live",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "rising-storm-2-vietnam",
+    "name": "Rising Storm 2: Vietnam",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "rising-world-unity-version",
+    "name": "Rising World (Unity Version)",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "romestead",
+    "name": "Romestead",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "runescape-dragonwilds",
+    "name": "RuneScape: Dragonwilds",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "rust",
+    "name": "Rust",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "san-andreas-multiplayer",
+    "name": "San Andreas Multiplayer",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "sapiens",
+    "name": "Sapiens",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "satisfactory",
+    "name": "Satisfactory",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "scum",
+    "name": "SCUM",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "seven-days-to-die",
+    "name": "7 Days to Die",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "smalland",
+    "name": "Smalland: Survive the Wilds",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "soldat",
+    "name": "Soldat",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "sonic-robo-blast-2-kart",
+    "name": "Sonic Robo Blast 2 Kart",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "sons-of-the-forest",
+    "name": "Sons Of The Forest",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "soulmask",
+    "name": "Soulmask",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "space-station-14",
+    "name": "Space Station 14",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "squad",
+    "name": "Squad",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "starbound",
+    "name": "Starbound",
+    "support": "basic-limited",
+    "platforms": [
+      "linux"
+    ]
+  },
+  {
+    "slug": "starrupture",
+    "name": "StarRupture",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "stationeers",
+    "name": "Stationeers",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "staxel",
+    "name": "Staxel Dedicated Server",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "subnautica-nitrox-mod",
+    "name": "Subnautica (Nitrox Mod) Dedicated Server",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "sven-co-op",
+    "name": "Sven Co-op",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "synergy",
+    "name": "Synergy",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "team-fortress-2",
+    "name": "Team Fortress 2",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "team-fortress-2-classified",
+    "name": "Team Fortress 2 Classified",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "team-fortress-classic",
+    "name": "Team Fortress Classic",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "teeworlds",
+    "name": "Teeworlds",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "terraria",
+    "name": "Terraria",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "the-forest",
+    "name": "The Forest",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "the-front",
+    "name": "The Front",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "the-isle-legacy",
+    "name": "The Isle (Legacy)",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "the-lord-of-the-rings-return-to-moria",
+    "name": "The Lord of the Rings: Return to Moria",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "tmodloader-legacy-and-1-4",
+    "name": "tModLoader",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "tower-unite",
+    "name": "Tower Unite",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "tshock-terraria-server",
+    "name": "TShock (Terraria)",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "turbo-sliders-unlimited",
+    "name": "Turbo Sliders Unlimited",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "unturned",
+    "name": "Unturned",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "valheim",
+    "name": "Valheim",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "vein",
+    "name": "VEIN",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "vintage-story-legacy-and-1-18-8",
+    "name": "Vintage Story",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "voyagers-of-nera",
+    "name": "Voyagers of Nera",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "windward",
+    "name": "Windward Dedicated Server",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "windward-horizon",
+    "name": "Windward Horizon Dedicated Server",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "wolfenstein-enemy-territory",
+    "name": "Wolfenstein: Enemy Territory",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "wreckfest",
+    "name": "Wreckfest",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "xonotic",
+    "name": "Xonotic",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "zombie-panic-source",
+    "name": "Zombie Panic! Source",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  }
+]

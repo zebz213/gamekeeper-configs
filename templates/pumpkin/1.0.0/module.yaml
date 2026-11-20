@@ -1,0 +1,258 @@
+schema: 1
+id: pumpkin
+name: Pumpkin
+version: 1.0.0
+homepage: https://pumpkinmc.org/
+description: >-
+  Pumpkin is a Minecraft server written in Rust and published by the project
+  itself rather than through Steam or Mojang: 0.2.2 ships as one static binary
+  per platform, and it speaks both the Java and the Bedrock protocol from that
+  one process. Every setting lives in pumpkin.toml in the server's working
+  directory, which the server writes in full when it starts and rewrites on
+  every later start, so the module renders that whole file instead of editing
+  keys in a file the server keeps replacing. The Java listener and the Bedrock
+  NetherNet listener are separate addresses in that file, so the panel owns a
+  port for each. The world, the operator and ban lists, and the NetherNet
+  identity key are all created on the first start.
+platforms: [linux-amd64, windows-amd64]
+
+# No arm64 claim. The release does publish pumpkin-ARM64-Linux (124,906,104
+# bytes, sha256 9882aa35…) beside the x86-64 build, but no arm64 host has run it
+# and this module pins its two downloads per platform; adding the arm64 lane is
+# a download step filtered with platforms: [linux-arm64] plus a
+# runtime.executables entry, which a later card can do without touching the
+# launch line.
+arm64:
+  status: unsupported
+  notes: >-
+    Pumpkin publishes pumpkin-ARM64-Linux in the same release; this module pins
+    the x86-64 assets only because no arm64 host has rendered or run one.
+
+# The release is pinned to one tag because the project also publishes a moving
+# "nightly" tag that a module's download step cannot resolve. Both assets were
+# fetched on 2026-11-18 and their digests agree with the release's own
+# checksums.sha256:
+#   pumpkin-X64-Linux          128,961,608 bytes
+#   pumpkin-X64-Windows.exe    111,292,216 bytes
+# A Linux install measures 129,416,601 bytes: the 128,961,608-byte binary plus
+# the world, data/, plugins/, logs/ and nethernet-key.der a first start writes.
+install:
+  - type: download
+    url: "https://github.com/Pumpkin-MC/Pumpkin/releases/download/0.2.2%2B26.3-26.60/pumpkin-X64-Linux"
+    path: server/pumpkin
+    sha256: 3755df414cdece664223388a93421c5c674682f5b9264387416b8a9074cd8d59
+    mode: "0755"
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/Pumpkin-MC/Pumpkin/releases/download/0.2.2%2B26.3-26.60/pumpkin-X64-Windows.exe"
+    path: server/Pumpkin.exe
+    sha256: 9a0370da82dd156b88421e74bc87deebdb13601a79b67ef3de0b64e2baae876d
+    platforms: [windows-amd64]
+update:
+  # A pinned build: an update re-fetches the same two binaries. The world, the
+  # operator lists and pumpkin.toml live beside them and are left alone.
+  - type: download
+    url: "https://github.com/Pumpkin-MC/Pumpkin/releases/download/0.2.2%2B26.3-26.60/pumpkin-X64-Linux"
+    path: server/pumpkin
+    sha256: 3755df414cdece664223388a93421c5c674682f5b9264387416b8a9074cd8d59
+    mode: "0755"
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/Pumpkin-MC/Pumpkin/releases/download/0.2.2%2B26.3-26.60/pumpkin-X64-Windows.exe"
+    path: server/Pumpkin.exe
+    sha256: 9a0370da82dd156b88421e74bc87deebdb13601a79b67ef3de0b64e2baae876d
+    platforms: [windows-amd64]
+
+runtime:
+  executable: server/pumpkin
+  windows_executable: server/Pumpkin.exe
+  # No launch-line arguments. Measured on 0.2.2: `./pumpkin --help` does not print
+  # usage, it starts a server, and the port it binds is the one in pumpkin.toml
+  # under [networking.java] — a run with address 0.0.0.0:25599 logged "Server is
+  # now running. Connect using port: Java Edition: 0.0.0.0:25599". The file is the
+  # only authority for the port, which is why the module renders it whole.
+  #
+  # The server resolves pumpkin.toml, world/, data/, plugins/, logs/ and
+  # nethernet-key.der against the process's working directory (measured), so the
+  # instance's server/ directory is where they belong.
+  working_dir: server
+  stop:
+    # Measured on 0.2.2: SIGTERM starts a save ("Starting save.", "Flushing chunk
+    # data to disk for world...") and ends with "The server has stopped." in under
+    # a second, so a stop keeps the world.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # Two listeners, two numbers. The Java listener declares TCP because that is
+  # what a Minecraft client dials; the Bedrock NetherNet listener is UDP. The
+  # query listener in pumpkin.toml shares the Java number and is off by default,
+  # so it is not declared separately.
+  - { key: game, label: Java Edition, default: 25565, protocol: tcp }
+  - { key: bedrock, label: Bedrock Edition, default: 19132, protocol: udp }
+
+console:
+  # The server reads commands (stop, op, say, whitelist, ...) from standard input
+  # when [commands] use_console is on, which is its default, so the panel's
+  # console box is the game's own console.
+  mode: stdin
+
+health:
+  # No query protocol to poll: Pumpkin answers no A2S and its optional query
+  # listener is off by default. Readiness is the line the server prints once its
+  # listeners are bound, about 20 ms after start on 0.2.2.
+  type: none
+  log_pattern: 'Server is now running.'
+  ready_timeout: 2m
+
+backup:
+  # Everything an operator cannot re-download: the generated world, the operator,
+  # ban and whitelist lists, the plugins directory, the NetherNet identity key and
+  # pumpkin.toml. The binary comes back with an install; logs are disposable.
+  include: [world, data, plugins, pumpkin.toml, nethernet-key.der]
+  exclude: [logs]
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Network
+
+variables:
+  - key: motd
+    label: Message of the day
+    description: >-
+      The line a client shows under the server name in its server list. Pumpkin
+      writes it to [networking.java] motd.
+    type: string
+    default: A Pumpkin server
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+  - key: max_players
+    label: Player limit
+    description: How many players may be connected to the Java listener at once.
+    type: int
+    default: 20
+    group: Server
+    validation:
+      min: 1
+      max: 1000
+  - key: online_mode
+    label: Require a Minecraft account
+    description: >-
+      On, a player must authenticate with a Minecraft account before joining. Off
+      lets a client in without authentication, which is what a proxy or a private
+      test server usually wants.
+    type: bool
+    default: true
+    group: Server
+  - key: default_gamemode
+    label: Default game mode
+    description: Game mode a new player starts in.
+    type: select
+    options: [Survival, Creative, Adventure, Spectator]
+    default: Survival
+    group: Server
+  - key: default_difficulty
+    label: Difficulty
+    description: Difficulty new worlds are created with.
+    type: select
+    options: [Peaceful, Easy, Normal, Hard]
+    default: Normal
+    group: World
+  - key: seed
+    label: World seed
+    description: >-
+      Seed the world generator uses for a new world. It is a string in
+      pumpkin.toml, so a numeric seed is written quoted. An existing world keeps
+      the seed it was generated with.
+    type: string
+    default: ""
+    group: World
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n"]*$'
+  - key: allow_nether
+    label: Allow the Nether
+    description: Generate and allow travel to the Nether.
+    type: bool
+    default: true
+    group: World
+  - key: allow_end
+    label: Allow the End
+    description: Generate and allow travel to the End.
+    type: bool
+    default: true
+    group: World
+  - key: hardcore
+    label: Hardcore
+    description: >-
+      Hardcore mode, where a dead player stays dead. Pumpkin writes it at the
+      root of pumpkin.toml, so it applies to both listeners.
+    type: bool
+    default: false
+    group: World
+  - key: spawn_protection
+    label: Spawn protection
+    description: >-
+      Radius in blocks around the world spawn where players may not build. Zero
+      disables the protection.
+    type: int
+    default: 16
+    group: World
+    validation:
+      min: 0
+      max: 256
+  - key: view_distance
+    label: View distance
+    description: Chunks a Java client is sent, 2 to 32.
+    type: int
+    default: 10
+    group: Network
+    validation:
+      min: 2
+      max: 32
+  - key: bedrock_enabled
+    label: Bedrock Edition listener
+    description: >-
+      Run the Bedrock NetherNet listener beside the Java one. Off leaves the
+      bedrock port closed and serves Java clients only.
+    type: bool
+    default: true
+    group: Network
+
+# The module writes the whole file. Pumpkin rewrites pumpkin.toml from its parsed
+# state on every start — measured, it dropped a key it did not know and filled in
+# every key this file omits — so a key-level editor would be editing a file the
+# server replaces. Every key below is one this module exposes; the rest keep the
+# values a first start wrote. Pumpkin writes no password into this file.
+config:
+  - path: server/pumpkin.toml
+    mode: "0644"
+    template: |
+      # Written by Gamekeeper from this instance's settings. Pumpkin rewrites
+      # this file on every start; change the values in the panel instead.
+      seed = {{ .seed | quote }}
+      default_difficulty = {{ .default_difficulty | quote }}
+      default_gamemode = {{ .default_gamemode | quote }}
+      hardcore = {{ .hardcore }}
+      allow_nether = {{ .allow_nether }}
+      allow_end = {{ .allow_end }}
+      spawn_protection = {{ .spawn_protection }}
+
+      [networking.java]
+      enabled = true
+      address = "0.0.0.0:{{ .game_port }}"
+      online_mode = {{ .online_mode }}
+      max_players = {{ .max_players }}
+      view_distance = {{ .view_distance }}
+      motd = {{ .motd | quote }}
+
+      [networking.bedrock]
+      enabled = {{ .bedrock_enabled }}
+      online_mode = {{ .online_mode }}
+      max_players = {{ .max_players }}
+
+      [networking.bedrock.nethernet]
+      address = "0.0.0.0:{{ .bedrock_port }}"

@@ -1,0 +1,1011 @@
+schema: 1
+id: assetto-corsa-competizione
+name: "Assetto Corsa Competizione"
+version: 1.0.0
+homepage: "https://cdn.g-portal.com/documentation/games/acc/console/ServerAdminHandbook.pdf"
+description: >-
+  Assetto Corsa Competizione dedicated server (Steam app 1430110, a Tool; the
+  game is app 805550). Kunos publishes the server as a Windows depot with no
+  Linux binary, so this module deploys on windows-amd64 only: Linux would need
+  Wine, which this tree does not provision yet, and the module says so rather
+  than offering a host that cannot start it. Community hosting guides agree the
+  tool's download needs a Steam account that owns ACC rather than the anonymous
+  login, so the panel's Steam credential file is usually the first step; that was
+  not measured here, because no host on this side owns the game.
+  accServer.exe takes no launch arguments at all — all five configuration files
+  under server/cfg/ are its whole settings surface, and they are UTF-16LE JSON
+  with a byte-order mark, an encoding the panel now reads and preserves. The
+  files cover the server identity and slots, the entry requirements, the race
+  weekend (track, weather, session timings), the pit and stint rules and the
+  assist limits; the race weekend's session list is a JSON array, so it stays in
+  the file manager and the panel edits everything around it. The server has no
+  Workshop and no mod loader, so the Mods view offers nothing.
+platforms: [windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports the tool app (1430110) as oslist windows with a single x86_64
+    content depot (1430111) and no arm64 platform of any kind. The server is a
+    Windows PE executable, so an arm64 Linux host would need Wine plus an x86_64
+    emulation layer, and neither was attempted.
+
+# The application's own files install at the root of the instance directory:
+# SteamCMD's force_install_dir is the instance root, so the tool's server tree
+# lands directly under it and accServer.exe is at server/accServer.exe. The seed
+# template's "1430110/" prefix is AMP's per-app subdirectory, not SteamCMD's
+# layout.
+# The download is gated: the tool is not free to the anonymous login, so the host
+# needs a SteamCMD credential file for an account that owns ACC (app 805550)
+# before an install — the panel's `steamcmd credentials set` command writes it.
+steam:
+  app_id: 1430110
+  install_dir: .
+
+runtime:
+  # No Linux platform is declared, so there is no runtime.executable: the one
+  # binary this module starts is the Windows one.
+  windows_executable: server/accServer.exe
+  # accServer.exe reads cfg/ and writes log/ and results/ relative to its working
+  # directory, which is why the server folder — not the instance root — is the
+  # directory it runs from. Both the package's own layout and every guide to the
+  # tool put accServer.exe beside cfg/ in server/.
+  working_dir: server
+  # The server takes no command-line arguments. Everything an operator can set is
+  # a key in one of the five JSON files under cfg/, which is why this module
+  # declares no args: an argument list would be a promise the game does not read.
+  args: []
+  stop:
+    # The server is a console program with no shutdown command and nothing on
+    # standard input; closing the window is how an operator stops it, which on
+    # Windows is CTRL_C/CTRL_BREAK and on this runtime is the graceful signal
+    # before an escalation to kill. Each session's result file is written when
+    # the session completes, so a stop mid-session loses that session's result.
+    # Unproven at this card's tier.
+    signal: SIGINT
+    timeout: 30s
+  # The server loads the weekend, opens both sockets and registers with the Kunos
+  # backend before it accepts a driver. The window only has to outlast a bad
+  # configuration, which the server refuses by printing the error and closing.
+  ready_delay: 20s
+
+# The two numbers the server listens on — udpPort and tcpPort — are keys in
+# cfg/configuration.json and there is no launch argument for either, so both are
+# declared ports whose numbers the file carries: the panel allocates each one,
+# writes it into the file the server reads and opens that same number. They are
+# two separate ports, not one number on two protocols: udpPort and tcpPort are
+# separate values (the handbook's own example happens to use 9201 for both, while
+# the files the server ships default to 9231 and 9232), and a per-instance
+# allocation gives each its own so the game socket and the control channel stay
+# distinguishable. LAN discovery also uses UDP 8999, which the
+# protocol fixes and no key configures, so the panel does not allocate it; the
+# server opens it itself when lanDiscovery is 1.
+ports:
+  - { key: game_udp, label: Game (UDP), default: 9231, protocol: udp }
+  - { key: game_tcp, label: Game (TCP), default: 9232, protocol: tcp }
+
+queries: []
+
+health:
+  # No probe and no log pattern. accServer answers nothing this panel can query
+  # (its only protocol is the game's own, and the optional stats socket is off by
+  # default); the two declared ports are the game socket and the control channel,
+  # not an A2S endpoint, so a probe would dial a port that never answers. No
+  # startup line has been observed at the rendered tier either — an invented
+  # pattern would fail every start rather than prove one. Readiness is the ready
+  # delay; the console shows what the server prints, and a configuration it
+  # refuses ends the process instead of leaving a half-started server behind.
+  type: none
+
+backup:
+  # The install is 3.5 MB of program and its own example configuration. The
+  # operator's state is cfg/ (the weekend and the entry list) and results/ (the
+  # result file each finished session writes); log/ is disposable.
+  include:
+    - server/cfg
+    - server/results
+
+console:
+  # The server reads nothing from standard input. Race control is the in-game chat
+  # (/admin <password>, then /next, /restart, /kick, /dq and the rest), which the
+  # panel cannot reach or proxy.
+  mode: none
+
+install:
+  - { type: steamcmd }
+  # dumpLeaderboards writes into a results folder that must already exist, and the
+  # package does not create it. Creating it at install means a league's results
+  # land in the backup set from the first session.
+  - { type: mkdir, path: server/results }
+
+update:
+  - { type: steamcmd, validate: true }
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Entry requirements
+  - name: Network
+  - name: Server list
+  - name: Race weekend
+  - name: Race rules
+  - name: Assists
+  - name: Behaviour
+
+variables:
+  # Every setting below is a key in one of the five files under server/cfg/.
+  # encoding: utf-16le is declared on every binding because that is what the
+  # server writes and what it reads: Kunos's handbook says a UTF-8 file "may seem
+  # to work but will lead to wrong readings". A file the game already wrote is
+  # read in the encoding its own byte-order mark names; the declaration decides
+  # what a file the panel has to create is written as.
+
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server is listed under in the ACC server browser. The server
+      publishes it to the lobby as it finds it, so an empty name is a server
+      nobody can pick out of a list.
+    type: string
+    required: true
+    default: Gamekeeper ACC server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 100
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: serverName
+      encoding: utf-16le
+  - key: track
+    label: Track
+    description: >-
+      The circuit the weekend starts on. These are the game's own track keys,
+      the ones the server's log prints when it cannot find the one it was given;
+      since the 1.8 update the plain key is the current "open" season layout, and
+      the older _2018/_2019/_2020 suffixes address the layouts that update
+      replaced. A wrong key stops the start with the key list in the console.
+    type: select
+    default: monza
+    options:
+      - monza
+      - zolder
+      - brands_hatch
+      - silverstone
+      - paul_ricard
+      - misano
+      - spa
+      - nurburgring
+      - barcelona
+      - hungaroring
+      - zandvoort
+      - kyalami
+      - mount_panorama
+      - suzuka
+      - laguna_seca
+      - imola
+      - oulton_park
+      - donington
+      - snetterton
+      - cota
+      - indianapolis
+      - watkins_glen
+      - valencia
+    group: Server
+    file:
+      path: server/cfg/event.json
+      format: json
+      key: track
+      encoding: utf-16le
+  - key: car_group
+    label: Car group
+    description: >-
+      Which cars may join. FreeForAll lets a driver bring whatever car they set
+      as their primary car; GT3, GT4, GTC and TCX restrict the server to that
+      class, and GTC covers the one-make cup cars (Porsche Cup, Lamborghini
+      Super Trofeo, Ferrari Challenge). This is the handbook's list: it does not
+      name GT2, so a GT2 event is run as FreeForAll or by editing the file rather
+      than guessed here.
+    type: select
+    default: GT3
+    options: [FreeForAll, GT3, GT4, GTC, TCX]
+    group: Server
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: carGroup
+      encoding: utf-16le
+  - key: max_car_slots
+    label: Car slots
+    description: >-
+      How many car slots the server advertises. The circuit's own pit-box count
+      caps it, and a public (lobby-registered) server is capped at 30, so the
+      private-server pit counts are the useful upper end: 82 at Spa, 105 at
+      Suzuka, 50 at most circuits. The gap between this and the connection limit
+      is what spectators and entry-list connections use.
+    type: int
+    default: 30
+    group: Server
+    validation:
+      min: 1
+      max: 110
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: maxCarSlots
+      encoding: utf-16le
+  - key: max_connections
+    label: Connection limit
+    description: >-
+      Total connections the server accepts at once, drivers and spectators
+      together. It must be larger than the car slots or a full grid leaves no
+      room for spectators, and it is the number the host's firewall sees.
+    type: int
+    default: 32
+    group: Server
+    validation:
+      min: 2
+      max: 128
+    file:
+      path: server/cfg/configuration.json
+      format: json
+      key: maxConnections
+      encoding: utf-16le
+
+  - key: password
+    label: Join password
+    description: >-
+      Password a driver must enter to join. Setting one also makes the server a
+      private server, which is what lifts the public restrictions (the 30-car cap
+      and the ignored rules files). Empty leaves it open. The game stores it in
+      clear text in settings.json, so it is an ordinary value here rather than a
+      masked secret.
+    type: string
+    default: ""
+    group: Access
+    validation:
+      max_length: 100
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: password
+      encoding: utf-16le
+  - key: spectator_password
+    label: Spectator password
+    description: >-
+      Password that admits a client as a spectator: no car, no pit slot and no
+      place in the leaderboard, but full chat and the server admin commands. It
+      must differ from the join password when both are set.
+    type: string
+    default: ""
+    group: Access
+    validation:
+      max_length: 100
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: spectatorPassword
+      encoding: utf-16le
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password that elevates a driver or spectator to server admin with /admin in
+      the in-game chat, which is how /next, /restart, /kick, /ban, /dq and the
+      penalty commands are reached. Empty leaves the server without a race
+      director. It is stored in clear text in settings.json like the join
+      password.
+    type: string
+    default: ""
+    group: Access
+    validation:
+      max_length: 100
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: adminPassword
+      encoding: utf-16le
+
+  - key: track_medals_requirement
+    label: Track medals required
+    description: >-
+      Track medals a driver must hold on the weekend's circuit to join: 0, 1, 2 or
+      3. Zero is open to everyone; raising it keeps drivers who have never
+      completed a clean lap of that circuit off the server.
+    type: int
+    default: 0
+    group: Entry requirements
+    validation:
+      min: 0
+      max: 3
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: trackMedalsRequirement
+      encoding: utf-16le
+  - key: safety_rating_requirement
+    label: Safety rating required
+    description: >-
+      Minimum Safety Rating (SA) a driver needs to join, 0 to 99, or -1 for no
+      requirement. On a public server the value also raises the advertised slot
+      cap, so a high requirement buys slots as well as a cleaner field.
+    type: int
+    default: -1
+    group: Entry requirements
+    validation:
+      min: -1
+      max: 99
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: safetyRatingRequirement
+      encoding: utf-16le
+  - key: racecraft_rating_requirement
+    label: Racecraft rating required
+    description: >-
+      Minimum Racecraft Rating (RC) a driver needs to join, 0 to 99, or -1 for no
+      requirement. Unlike the safety rating it does not affect the slot cap.
+    type: int
+    default: -1
+    group: Entry requirements
+    validation:
+      min: -1
+      max: 99
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: racecraftRatingRequirement
+      encoding: utf-16le
+
+  - key: udp_port
+    label: UDP port
+    description: >-
+      Port clients stream car positions to and the port a ping test uses. The
+      panel allocated it for this server and wrote it into
+      cfg/configuration.json; it is shown read-only because the same number is
+      the firewall rule and the address a client joins on. No response on this
+      port is why a server shows no ping in the browser. The game's default is
+      9231.
+    type: int
+    group: Network
+    port: game_udp
+    file:
+      path: server/cfg/configuration.json
+      format: json
+      key: udpPort
+      encoding: utf-16le
+  - key: tcp_port
+    label: TCP port
+    description: >-
+      Port a client uses to establish the connection to the server and to carry
+      the session's control channel. It is a separate port from the UDP game
+      port above, not the same number on another protocol: the handbook ships
+      9232 beside 9231, and the panel allocates each its own so two instances on
+      one host cannot collide on either. The number is the allocation, written
+      into cfg/configuration.json and shown read-only.
+    type: int
+    group: Network
+    port: game_tcp
+    file:
+      path: server/cfg/configuration.json
+      format: json
+      key: tcpPort
+      encoding: utf-16le
+
+  - key: register_to_lobby
+    label: Register with the lobby (1 = yes)
+    description: >-
+      1 publishes the server in the ACC server browser; 0 keeps it off the lobby,
+      which makes it a private server reachable by address or LAN discovery. The
+      value is a number, not true/false: the server reads an integer here.
+    type: int
+    default: 1
+    group: Server list
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/configuration.json
+      format: json
+      key: registerToLobby
+      encoding: utf-16le
+  - key: lan_discovery
+    label: Answer LAN discovery (1 = yes)
+    description: >-
+      1 answers LAN discovery requests on UDP 8999, which is how a client finds a
+      server on its own network without the lobby; 0 closes that responder, which
+      is the right setting for a host that is only reachable over the internet.
+    type: int
+    default: 1
+    group: Server list
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/configuration.json
+      format: json
+      key: lanDiscovery
+      encoding: utf-16le
+  - key: is_race_locked
+    label: Lock joining during a race (1 = locked)
+    description: >-
+      1 refuses a driver who tries to join while the race is running; 0 lets them
+      in. It does nothing on a public server, whose matchmaking ignores a race in
+      progress anyway.
+    type: int
+    default: 1
+    group: Server list
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: isRaceLocked
+      encoding: utf-16le
+  - key: randomize_track_when_empty
+    label: Random track when empty (1 = yes)
+    description: >-
+      1 switches the server to a random circuit, back to the first practice
+      session, once the last driver leaves. The track setting above is then only
+      the state the first session starts in.
+    type: int
+    default: 0
+    group: Server list
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: randomizeTrackWhenEmpty
+      encoding: utf-16le
+
+  - key: pre_race_waiting_time_seconds
+    label: Preparation time before the race
+    description: >-
+      Seconds the server waits between the end of qualifying and the race start.
+      The game refuses a value below 30, because the grid has to be built in that
+      window.
+    type: int
+    default: 60
+    unit: seconds
+    group: Race weekend
+    validation:
+      min: 30
+      max: 600
+    file:
+      path: server/cfg/event.json
+      format: json
+      key: preRaceWaitingTimeSeconds
+      encoding: utf-16le
+  - key: session_over_time_seconds
+    label: Session overtime
+    description: >-
+      Seconds a session keeps running after its clock reaches zero, so a lap
+      already started is not cut off. The handbook recommends about 107% of the
+      expected lap time, and warns that the two-minute default does not properly
+      cover a circuit as long as Spa or Silverstone.
+    type: int
+    default: 120
+    unit: seconds
+    group: Race weekend
+    validation:
+      min: 0
+      max: 900
+    file:
+      path: server/cfg/event.json
+      format: json
+      key: sessionOverTimeSeconds
+      encoding: utf-16le
+  - key: post_qualy_seconds
+    label: Gap after qualifying
+    description: >-
+      Seconds between the end of qualifying and the race start. The handbook says
+      it should not be zero, because the grid spawn is not secure without the
+      pause.
+    type: int
+    default: 80
+    unit: seconds
+    group: Race weekend
+    validation:
+      min: 0
+      max: 600
+    file:
+      path: server/cfg/event.json
+      format: json
+      key: postQualySeconds
+      encoding: utf-16le
+  - key: post_race_seconds
+    label: Gap after the race
+    description: >-
+      Seconds added after the race ends for everyone before the next weekend
+      starts, which is the window in which drivers can read their result.
+    type: int
+    default: 30
+    unit: seconds
+    group: Race weekend
+    validation:
+      min: 0
+      max: 600
+    file:
+      path: server/cfg/event.json
+      format: json
+      key: postRaceSeconds
+      encoding: utf-16le
+  - key: ambient_temp
+    label: Ambient temperature
+    description: >-
+      Baseline air temperature in °C the simulated weekend evolves around. Track
+      temperature is simulated from it rather than set directly, so this one
+      number drives grip, tyre wear and how fast a wet track dries.
+    type: int
+    default: 22
+    group: Race weekend
+    validation:
+      min: -20
+      max: 60
+    file:
+      path: server/cfg/event.json
+      format: json
+      key: ambientTemp
+      encoding: utf-16le
+  - key: weather_randomness
+    label: Weather randomness
+    description: >-
+      0 keeps the weekend's weather static; 1 to 4 gives fairly realistic
+      variation; 5 to 7 is deliberately dramatic. It works with the two levels
+      below: the randomness moves the weather inside the range the cloud level
+      and the rain level set.
+    type: int
+    default: 1
+    group: Race weekend
+    validation:
+      min: 0
+      max: 7
+    file:
+      path: server/cfg/event.json
+      format: json
+      key: weatherRandomness
+      encoding: utf-16le
+  - key: cloud_level
+    label: Cloud level
+    description: >-
+      Fraction of the sky the weekend's baseline has covered, from 0.0 for
+      clear to 1.0 for solid overcast. It is a plain number in the file, not a
+      percentage, and the weather randomness varies around it. The game's own
+      example is 0.3; a guaranteed-sun weekend stays at 0.0-0.4, a static
+      overcast one at 0.6-1.0.
+    type: decimal
+    default: 0.3
+    group: Race weekend
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/event.json
+      format: json
+      key: cloudLevel
+      encoding: utf-16le
+  - key: rain
+    label: Rain level
+    description: >-
+      Fraction of a full rain the weekend's baseline has, from 0.0 for a dry
+      track to 1.0 for the heaviest rain the game simulates. It is the number
+      the server reads, not a percentage: light rain all weekend is 0.1-0.3 and
+      the game's own example is 0.0.
+    type: decimal
+    default: 0.0
+    group: Race weekend
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/event.json
+      format: json
+      key: rain
+      encoding: utf-16le
+
+  - key: mandatory_pitstop_count
+    label: Mandatory pit stops
+    description: >-
+      Pit stops every car must serve during the race; a car that misses one is
+      disqualified at the finish. Zero disables the feature. What a stop must
+      include is set by the three requirements below.
+    type: int
+    default: 0
+    group: Race rules
+    validation:
+      min: 0
+      max: 10
+    file:
+      path: server/cfg/eventRules.json
+      format: json
+      key: mandatoryPitstopCount
+      encoding: utf-16le
+  - key: pit_window_length_sec
+    label: Pit window length
+    description: >-
+      Opens a pit window in the middle of the race, in seconds, for a
+      sprint-format event. -1 disables the window. The handbook pairs it with one
+      mandatory stop.
+    type: int
+    default: -1
+    unit: seconds
+    group: Race rules
+    validation:
+      min: -1
+      max: 7200
+    file:
+      path: server/cfg/eventRules.json
+      format: json
+      key: pitWindowLengthSec
+      encoding: utf-16le
+  - key: driver_stint_time_sec
+    label: Maximum stint time
+    description: >-
+      Longest a driver may stay out before a penalty, in seconds; the timer resets
+      in the pit lane. -1 disables it. It and the total driving time are
+      interdependent — the handbook says to set both or neither.
+    type: int
+    default: -1
+    unit: seconds
+    group: Race rules
+    validation:
+      min: -1
+      max: 14400
+    file:
+      path: server/cfg/eventRules.json
+      format: json
+      key: driverStintTimeSec
+      encoding: utf-16le
+  - key: max_total_driving_time
+    label: Maximum total driving time
+    description: >-
+      Longest a single driver may drive across the whole race, in seconds, which
+      is how an endurance event enforces a fair split between a team's drivers.
+      -1 disables it; when set, the driver count below must be set too.
+    type: int
+    default: -1
+    unit: seconds
+    group: Race rules
+    validation:
+      min: -1
+      max: 14400
+    file:
+      path: server/cfg/eventRules.json
+      format: json
+      key: maxTotalDrivingTime
+      encoding: utf-16le
+  - key: max_drivers_count
+    label: Drivers per car
+    description: >-
+      Largest team a car may enter with. The server compensates the total driving
+      time of a smaller entry so it can still finish, which is why the handbook
+      says to set it together with the driving time.
+    type: int
+    default: 1
+    group: Race rules
+    validation:
+      min: 1
+      max: 6
+    file:
+      path: server/cfg/eventRules.json
+      format: json
+      key: maxDriversCount
+      encoding: utf-16le
+  - key: is_refuelling_allowed_in_race
+    label: Refuelling allowed
+    description: >-
+      Whether a car may take fuel during a race pit stop. This file's values are
+      true/false, so they are switches here rather than 1/0 numbers.
+    type: bool
+    default: true
+    group: Race rules
+    file:
+      path: server/cfg/eventRules.json
+      format: json
+      key: isRefuellingAllowedInRace
+      encoding: utf-16le
+  - key: is_refuelling_time_fixed
+    label: Fixed refuelling time
+    description: >-
+      On, every refuel takes the same time however much fuel is taken; off, the
+      time is proportional to the amount. The handbook names the fixed form as the
+      way to balance cars with very different fuel efficiency.
+    type: bool
+    default: false
+    group: Race rules
+    file:
+      path: server/cfg/eventRules.json
+      format: json
+      key: isRefuellingTimeFixed
+      encoding: utf-16le
+  - key: is_mandatory_pitstop_refuelling_required
+    label: A mandatory stop must refuel
+    description: Count a pit stop towards the mandatory stops only if it takes fuel.
+    type: bool
+    default: false
+    group: Race rules
+    file:
+      path: server/cfg/eventRules.json
+      format: json
+      key: isMandatoryPitstopRefuellingRequired
+      encoding: utf-16le
+  - key: is_mandatory_pitstop_tyre_change_required
+    label: A mandatory stop must change tyres
+    description: Count a pit stop towards the mandatory stops only if it changes tyres.
+    type: bool
+    default: false
+    group: Race rules
+    file:
+      path: server/cfg/eventRules.json
+      format: json
+      key: isMandatoryPitstopTyreChangeRequired
+      encoding: utf-16le
+  - key: is_mandatory_pitstop_swap_driver_required
+    label: A mandatory stop must swap driver
+    description: >-
+      Count a pit stop only if the car changes driver. A car with a single driver
+      is exempt even in a mixed field, so the rule is safe on a sprint server with
+      a few teams.
+    type: bool
+    default: false
+    group: Race rules
+    file:
+      path: server/cfg/eventRules.json
+      format: json
+      key: isMandatoryPitstopSwapDriverRequired
+      encoding: utf-16le
+  - key: tyre_set_count
+    label: Tyre sets per car
+    description: >-
+      Tyre sets a car has for the whole weekend. The handbook marks this
+      experimental: a driver who rejoins the server resets their sets, so it only
+      works when cars are kept on the server for the whole event.
+    type: int
+    default: 50
+    group: Race rules
+    validation:
+      min: 1
+      max: 100
+    file:
+      path: server/cfg/eventRules.json
+      format: json
+      key: tyreSetCount
+      encoding: utf-16le
+  - key: qualify_standing_type
+    label: Qualifying order
+    description: >-
+      1 orders the grid by the fastest lap, which is the only mode the handbook
+      supports. 2 is the average-lap mode for multi-session endurance qualifying
+      and is documented as not officially supported yet.
+    type: int
+    default: 1
+    group: Race rules
+    validation:
+      min: 1
+      max: 2
+    file:
+      path: server/cfg/eventRules.json
+      format: json
+      key: qualifyStandingType
+      encoding: utf-16le
+
+  - key: stability_control_level_max
+    label: Stability control limit
+    description: >-
+      Highest stability-control percentage a client may run, 0 to 100. 100 is the
+      default and lets every driver use their own setting; 0 removes the aid
+      entirely, mouse and keyboard drivers included.
+    type: int
+    default: 100
+    group: Assists
+    validation:
+      min: 0
+      max: 100
+    file:
+      path: server/cfg/assistRules.json
+      format: json
+      key: stabilityControlLevelMax
+      encoding: utf-16le
+  - key: disable_autosteer
+    label: Disable autosteer (1 = disabled)
+    description: >-
+      1 turns off the gamepad steering aid for every car on the server. The
+      handbook's warning about disabling assists applies: a driver who relies on
+      one becomes a hazard rather than slower.
+    type: int
+    default: 0
+    group: Assists
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/assistRules.json
+      format: json
+      key: disableAutosteer
+      encoding: utf-16le
+  - key: disable_ideal_line
+    label: Disable the ideal line (1 = disabled)
+    description: 1 turns off the driving line for every car on the server.
+    type: int
+    default: 0
+    group: Assists
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/assistRules.json
+      format: json
+      key: disableIdealLine
+      encoding: utf-16le
+  - key: disable_auto_gear
+    label: Disable the automatic gearbox (1 = disabled)
+    description: 1 forces every car onto manual gearshifts.
+    type: int
+    default: 0
+    group: Assists
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/assistRules.json
+      format: json
+      key: disableAutoGear
+      encoding: utf-16le
+  - key: disable_auto_clutch
+    label: Disable the automatic clutch (1 = disabled)
+    description: >-
+      1 forces a driver to work the clutch, which for most hardware means mapping
+      a button; the handbook notes an innocent-looking change like this can cost a
+      driver a control they use elsewhere.
+    type: int
+    default: 0
+    group: Assists
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/assistRules.json
+      format: json
+      key: disableAutoClutch
+      encoding: utf-16le
+  - key: disable_auto_lights
+    label: Disable automatic lights (1 = disabled)
+    description: 1 takes the automatic headlight and rain-light switching away from the driver.
+    type: int
+    default: 0
+    group: Assists
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/assistRules.json
+      format: json
+      key: disableAutoLights
+      encoding: utf-16le
+  - key: disable_auto_wiper
+    label: Disable automatic wipers (1 = disabled)
+    description: 1 makes the driver work the wipers themselves, which matters in a wet race.
+    type: int
+    default: 0
+    group: Assists
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/assistRules.json
+      format: json
+      key: disableAutoWiper
+      encoding: utf-16le
+  - key: disable_auto_engine_start
+    label: Disable automatic engine start (1 = disabled)
+    description: 1 makes the driver start the engine by hand at the start and after a stall.
+    type: int
+    default: 0
+    group: Assists
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/assistRules.json
+      format: json
+      key: disableAutoEngineStart
+      encoding: utf-16le
+  - key: disable_auto_pit_limiter
+    label: Disable the automatic pit limiter (1 = disabled)
+    description: 1 makes the pit-lane speed limiter the driver's job.
+    type: int
+    default: 0
+    group: Assists
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/assistRules.json
+      format: json
+      key: disableAutoPitLimiter
+      encoding: utf-16le
+
+  - key: allow_auto_dq
+    label: Disqualify after repeated cuts (1 = yes)
+    description: >-
+      1 disqualifies a driver whose cutting penalties escalate; 0 hands out a
+      30-second stop-and-go instead, which leaves a race director three laps to
+      review the incident and /clear it.
+    type: int
+    default: 1
+    group: Behaviour
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: allowAutoDQ
+      encoding: utf-16le
+  - key: formation_lap_type
+    label: Formation lap type
+    description: >-
+      3 is the standard formation lap with position control and the on-screen
+      guidance; 0 is the old limiter lap; 1 is a free lap, which the game only
+      honours on a private server and otherwise downgrades to 3. The game has no
+      documented meaning for 2.
+    type: int
+    default: 3
+    group: Behaviour
+    validation:
+      min: 0
+      max: 3
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: formationLapType
+      encoding: utf-16le
+  - key: dump_leaderboards
+    label: Write result files (1 = yes)
+    description: >-
+      1 writes the final standings of every finished session into the results
+      folder as a JSON file, which is what a league's results service reads. The
+      panel creates that folder and backs it up here; the game's own example has
+      it off.
+    type: int
+    default: 1
+    group: Behaviour
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: dumpLeaderboards
+      encoding: utf-16le
+  - key: dump_entry_list
+    label: Dump the entry list after qualifying (1 = yes)
+    description: >-
+      1 writes an entry list at the end of every qualifying session, which is the
+      quickest way to collect the Steam ids and grid positions of the drivers who
+      actually turn up, for a weekend with a predefined grid.
+    type: int
+    default: 0
+    group: Behaviour
+    validation:
+      min: 0
+      max: 1
+    file:
+      path: server/cfg/settings.json
+      format: json
+      key: dumpEntryList
+      encoding: utf-16le
+
+mods:
+  # ACC has no mod support: no Steam Workshop, no loader and no activation list,
+  # because the cars and circuits are Kunos's own. Declaring no source is the
+  # honest shape — the Mods view offers no store rather than one the game cannot
+  # fetch from. A team's custom livery is a cars/*.json file referenced by an
+  # entry list, which the page describes.
+  loader: none

@@ -1,0 +1,335 @@
+schema: 1
+id: beammp-beamng-drive
+name: BeamMP (BeamNG.drive)
+version: 1.0.0
+homepage: https://docs.beammp.com/server/create-a-server/
+description: >-
+  BeamMP dedicated server for BeamNG.drive. It is not installed from Steam: the
+  server is a bare binary published on the BeamMP-Server GitHub releases, so the
+  install is a download in the architecture and C library the vendor built for.
+  Every setting lives in one TOML file the server writes into its own working
+  directory, and the server regenerates that file from its parsed state on each
+  start, so the module writes the whole file rather than editing keys in a file
+  the game keeps rewriting. The listening port is the one value the module passes
+  on the launch line as well as writing into the file: --port overrides
+  ServerConfig.toml, so a panel-allocated port is the number the server binds no
+  matter what the file said. The server binds that number on TCP and UDP
+  together (measured), the Lua engine is built in, and there is no world save to
+  lose on a stop.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The vendor publishes arm64 builds of this same server (BeamMP-Server
+    .debian.12.arm64 and the Debian 13 and Ubuntu 22.04/24.04 arm64 assets of
+    release v3.9.3). This module declares no arm64 lane because no arm64 host
+    rendered or ran one, and a dlopen of the wrong Lua or C library would only
+    surface at start. A later card can add an arm64 download step filtered with
+    platforms: [linux-arm64] without touching the launch line, which carries no
+    platform-specific argument.
+
+# Not a Steam title: Meta.SteamAppID is absent from the seed for the same reason.
+# The server comes from https://github.com/BeamMP/BeamMP-Server/releases and is
+# pinned to one tag, because the panel has no version feed to follow and a
+# moving "latest" URL would make an update an unverified download. The Linux
+# build is the Debian 12 one: it links only libc, libstdc++ and libgcc_s
+# (measured with ldd on Debian 13) and so runs on every Debian and Ubuntu the
+# panel packages for, while the Debian 13 build would not run on Debian 12.
+install:
+  - type: download
+    url: "https://github.com/BeamMP/BeamMP-Server/releases/download/v3.9.3/BeamMP-Server.debian.12.x86_64"
+    path: serverfiles/BeamMP-Server
+    sha256: "8d24d463542be2e1d0e38c5eb58a1c168aa8c1a1309170a8bbdcdbdc27e2d6f1"
+    mode: "0755"
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/BeamMP/BeamMP-Server/releases/download/v3.9.3/BeamMP-Server.exe"
+    path: serverfiles/BeamMP-Server.exe
+    sha256: "d090f7b0c55b86127766fd9ce15d9c66d37fbaef0f797d6a4cb237bde09eb87e"
+    platforms: [windows-amd64]
+update:
+  # A pinned build: an update re-fetches the same two artefacts, which is what a
+  # runner that already has them costs. Moving the pin is a module change with a
+  # fresh digest, not an operator setting.
+  - type: download
+    url: "https://github.com/BeamMP/BeamMP-Server/releases/download/v3.9.3/BeamMP-Server.debian.12.x86_64"
+    path: serverfiles/BeamMP-Server
+    sha256: "8d24d463542be2e1d0e38c5eb58a1c168aa8c1a1309170a8bbdcdbdc27e2d6f1"
+    mode: "0755"
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/BeamMP/BeamMP-Server/releases/download/v3.9.3/BeamMP-Server.exe"
+    path: serverfiles/BeamMP-Server.exe
+    sha256: "d090f7b0c55b86127766fd9ce15d9c66d37fbaef0f797d6a4cb237bde09eb87e"
+    platforms: [windows-amd64]
+
+runtime:
+  executable: serverfiles/BeamMP-Server
+  windows_executable: serverfiles/BeamMP-Server.exe
+  args:
+    # The port's own channel. The vendor's own help text says --port "Sets the
+    # server's listening TCP and UDP port. Overrides ENV and ServerConfig", and a
+    # run with --port=30999 on 3.9.3 logged "Custom port requested via
+    # commandline arguments: 30999" then "Listening on :: port 30999". The
+    # config template writes the same number into Port so the file is not stale
+    # when someone starts the binary by hand; the launch line is the authority.
+    - "--port={{ .game_port }}"
+  # The server resolves ServerConfig.toml, Server.log and Resources/ against the
+  # process's working directory and creates them there (measured on 3.9.3), so
+  # the instance's serverfiles/ directory is where they belong. --working-directory
+  # exists but would be a second authority over the same thing.
+  working_dir: serverfiles
+  stop:
+    # Measured on 3.9.3: SIGTERM ends the process with the default disposition
+    # (status 143, no shutdown line in stdout or Server.log), so the stop is a
+    # kill of a server that keeps no world state. The console's `exit` command is
+    # the graceful path and the panel offers it in the console box; a stop does
+    # not need it, because nothing is written on the way down.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, both transports: a run under `ss -lnptu` showed the same process
+  # listening on UDP and TCP 30998. Only the UDP side is declared because the
+  # launch line carries a single --port value for both, and a second declared
+  # port would be a second number the game never reads; the page says the same
+  # number has to be open for TCP as well.
+  - { key: game, label: Game (TCP and UDP), default: 30814, protocol: udp }
+
+console:
+  # The server reads commands from standard input (`help`, `list`, `say <text>`,
+  # `kick <name> [reason]`, `status`, `settings get|set`, `exit`) and writes its
+  # answers to stdout, so the panel's console box is the game's own console.
+  mode: stdin
+
+backup:
+  # Resources/ is the state worth keeping: Resources/Server holds the server-side
+  # Lua plugins and Resources/Client the mod zips the clients download, neither of
+  # which comes back with a re-download. ServerConfig.toml is included so a
+  # restored instance keeps its identity; it holds the AuthKey in clear text, so a
+  # backup target is as sensitive as the instance's own directory. The binary and
+  # Server.log are not state.
+  include:
+    - Resources
+    - ServerConfig.toml
+
+health:
+  # No query protocol to poll — BeamMP answers no A2S, and its HTTP side is a
+  # mod-download server that is not part of the base server. The ready line is the
+  # game's own, printed once the vehicle network, the Lua engine and the plugin
+  # monitor are up (measured 5 s after start on 3.9.3, with the heartbeat already
+  # answered as "Server up-to-date!").
+  type: none
+  log_pattern: 'ALL SYSTEMS STARTED SUCCESSFULLY, EVERYTHING IS OKAY'
+  ready_timeout: 2m
+
+variable_groups:
+  - name: Server
+  - name: Listing
+  - name: Access
+  - name: Players
+  - name: Updates
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under and the name players see. The game's
+      own default file carries "BeamMP Server".
+    type: string
+    required: true
+    default: BeamMP Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: server_description
+    label: Description
+    description: >-
+      The text the server list shows under the name. One line: the file is TOML
+      and the panel writes the value as a quoted string, so a line break would
+      land inside that string.
+    type: string
+    default: BeamMP Default Description
+    group: Server
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: map
+    label: Map
+    description: >-
+      BeamNG.drive level the server starts on, as the level's own info.json path.
+      The game's default is the grid map; a level added by a mod uses the same
+      /levels/<name>/info.json shape.
+    type: string
+    required: true
+    default: /levels/gridmap_v2/info.json
+    group: Server
+    validation:
+      min_length: 1
+      pattern: '^/levels/[^"\x00\r\n]+\.json$'
+
+  - key: server_tags
+    label: Tags
+    description: >-
+      Comma-separated tags the server list can be filtered by, for example
+      "Freeroam,Drift". The game's default is a single Freeroam tag and it does
+      not document a limit, so the field only refuses a line break.
+    type: string
+    default: Freeroam
+    group: Listing
+    validation:
+      max_length: 256
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: private_server
+    label: Private (keep it out of the server list)
+    description: >-
+      On, the server is not published in BeamMP's public server list and is
+      reachable only by address. The game's own default is on, which is why a
+      fresh server is invisible until this is turned off; the key is named
+      Private in the file and the panel keeps that meaning rather than inverting
+      it.
+    type: bool
+    default: true
+    group: Listing
+
+  - key: information_packet
+    label: Answer server-list queries
+    description: >-
+      Lets a client that has not joined read the server's public information
+      (name, map, player count) for the server list, without authenticating. The
+      game's default is on; turning it off hides those details from browsers
+      while the server stays joinable.
+    type: bool
+    default: true
+    group: Listing
+
+  - key: auth_key
+    label: AuthKey
+    description: >-
+      The authentication key this server registers with, from
+      https://keymaster.beammp.com/ — one key per running server, and the server
+      refuses to start at all while it is empty (measured: it exits 1 after the
+      ten-second wait, with "No AuthKey specified"). The game expects 36
+      characters and warns, without stopping, on any other length. It is a secret
+      here: the panel redacts it everywhere except the file it writes, and the
+      file holds it in clear text.
+    type: password
+    secret: true
+    required: true
+    group: Access
+    validation:
+      min_length: 36
+      max_length: 36
+      pattern: '^[^"\x00\r\n]{36}$'
+
+  - key: allow_guests
+    label: Allow guests
+    description: >-
+      Lets a player join without a BeamMP account. The game's default is on;
+      turning it off makes the server members-only for the accounts its
+      authentication knows.
+    type: bool
+    default: true
+    group: Access
+
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The local address the listening sockets bind to, not the address players
+      type. The game's default "::" binds every interface; a host with several
+      interfaces can name one address to keep the server off the others, and an
+      address the host does not own stops the bind.
+    type: string
+    default: "::"
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[0-9A-Fa-f:.]+$'
+
+  - key: max_players
+    label: Maximum players
+    description: >-
+      Player slots the server accepts. The game's default file carries 8, and the
+      server's own banner repeats the number ("Vehicle data network online on port
+      … with a Max of 8 Clients"). The vendor documents no ceiling; the limit
+      that matters is the host's bandwidth, about 5-10 Mb/s of upload per busy
+      server.
+    type: int
+    default: 8
+    group: Players
+    validation:
+      min: 1
+
+  - key: max_cars
+    label: Vehicles per player
+    description: >-
+      How many vehicles one player may have spawned at the same time. The game's
+      default is 1, and the check is per client: a join or spawn over the limit is
+      refused rather than the whole server being capped.
+    type: int
+    default: 1
+    group: Players
+    validation:
+      min: 1
+
+  - key: hide_update_messages
+    label: Hide update reminders
+    description: >-
+      Suppresses the periodic "a new server update is available" message. The
+      game's default is on and its own comment asks the operator to keep it that
+      way, since a pinned module does not update itself: the reminder is the only
+      notice that the pin is behind.
+    type: bool
+    default: true
+    group: Updates
+
+  - key: update_reminder_time
+    label: Update reminder interval
+    description: >-
+      How often the update reminder repeats. A number with a unit of s, min, h or
+      d ("30d", "0.5min"), 30s in the game's default file. It only matters while
+      the reminder is shown.
+    type: string
+    default: 30s
+    group: Updates
+    validation:
+      max_length: 16
+      pattern: '^[0-9]+(\.[0-9]+)?(s|min|h|d)$'
+
+# The module writes the whole file. The game regenerates ServerConfig.toml from
+# its parsed state on every start — it drops comments and any key it does not
+# know — so a key-level editor would be editing a file the server rewrites, and
+# a whole-file render is the shape that matches what the game does. Every key the
+# 3.9.3 server reads is declared here; the four it writes into the file but the
+# module does not expose are covered in docs/games/beammp-beamng-drive.md.
+config:
+  - path: serverfiles/ServerConfig.toml
+    mode: "0644"
+    template: |
+      # Written by Gamekeeper from this instance's settings. The server rewrites
+      # this file on every start; edit the values in the panel instead.
+      [General]
+      AuthKey = {{ .auth_key | quote }}
+      Port = {{ .game_port }}
+      Name = {{ .server_name | quote }}
+      Description = {{ .server_description | quote }}
+      Tags = {{ .server_tags | quote }}
+      Map = {{ .map | quote }}
+      Private = {{ .private_server }}
+      InformationPacket = {{ .information_packet }}
+      AllowGuests = {{ .allow_guests }}
+      IP = {{ .bind_address | quote }}
+      MaxPlayers = {{ .max_players }}
+      MaxCars = {{ .max_cars }}
+      ResourceFolder = "Resources"
+      Debug = false
+      LogChat = true
+
+      [Misc]
+      ImScaredOfUpdates = {{ .hide_update_messages }}
+      UpdateReminderTime = {{ .update_reminder_time | quote }}

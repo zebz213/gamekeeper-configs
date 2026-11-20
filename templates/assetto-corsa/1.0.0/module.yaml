@@ -1,0 +1,1016 @@
+schema: 1
+id: assetto-corsa
+name: "Assetto Corsa"
+version: 1.0.0
+homepage: "https://www.assettocorsa.net/forum/index.php?faq/assetto-corsa-dedicated-server-manual.28/"
+description: >-
+  Assetto Corsa dedicated server (Steam app 302550, a Tool; the game is app
+  244210). Kunos publishes the app as a Windows depot but ships a native Linux
+  binary in the same package, so this module runs both platforms natively with
+  no Wine. Two files are the whole server configuration and both live under
+  cfg/: server_cfg.ini holds identity, ports, sessions, assists and weather and
+  is edited key by key in place, while entry_list.ini is the grid and is
+  generated from the settings page. The app itself carries no cars and no
+  tracks: the operator copies the content their drivers have, and an install
+  with no content stops at launch naming the folder it could not find.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The package's Linux binary is an x86_64 ELF and Steam publishes no arm64
+    depot of any kind, so nothing in this title runs natively on an arm64 host.
+    Neither box64 nor FEX was attempted, and the module claims no arm64
+    platform.
+
+# The app is a Tool published for Windows only, yet the depot also contains the
+# Linux binary `acServer` — which is why AMP's own template forces the Windows
+# download and then runs `acServer` without Wine on Linux. SteamCMD applies the
+# same rule it applies to every depot: on a Linux host it filters this one out
+# until it is told to fetch the Windows platform, and this build of the panel has
+# no field for that flag (gap t_92b12076, the same one the Wine titles are
+# waiting on). The Linux lane is declared because the game really ships the
+# binary and the launch line is identical; its install is the part that is not
+# reachable from the panel yet, and docs/games/assetto-corsa.md says so.
+steam:
+  app_id: 302550
+  install_dir: .
+
+runtime:
+  # Both files sit beside the executable at the root of the depot: acServer (the
+  # x86_64 ELF), acServer.exe, cfg/, results/. One argument list covers both
+  # platforms because the server takes none at all: the manual starts
+  # acServer.exe from the server folder, and the two configuration files are read
+  # from cfg/ relative to that working directory.
+  executable: acServer
+  windows_executable: acServer.exe
+  working_dir: "."
+  args: []
+  stop:
+    # The manual gives no shutdown command and the process reads nothing from
+    # standard input; Ctrl+C in the console window is how an operator closes it,
+    # and SIGINT is that console break on both platforms. Each session's result
+    # JSON is written when the session ends, so a stop between sessions loses
+    # nothing that was not already lost. Unverified at this card's tier: a real
+    # run has not watched the process drain.
+    signal: SIGINT
+    timeout: 45s
+  # The server loads the track and every car in the grid before it advertises,
+  # which is slower than starting the binary. The window only has to outlast a
+  # failed content load, which exits on its own.
+  ready_delay: 20s
+
+# The three numbers live in cfg/server_cfg.ini — UDP_PORT, TCP_PORT (the same
+# number, both protocols) and HTTP_PORT — and the server has no launch argument
+# for any of them. They are declared ports whose numbers the file carries: the
+# panel allocates each one, writes it into the file the game reads, and opens
+# that same number. UDP_PORT and TCP_PORT are one number written to two keys, so
+# both variables carry the single `game` port and cannot drift apart; HTTP_PORT
+# carries its own. Before this shape the panel reserved nothing and two instances
+# on one host silently fought over 9600.
+ports:
+  - { key: game, label: Game (UDP and TCP), default: 9600, protocol: udp }
+  - { key: lobby, label: HTTP, default: 8081, protocol: tcp }
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Sessions
+  - name: Rules and assists
+  - name: Weather
+  - name: Dynamic track
+  - name: Network
+  - name: Grid
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server is listed under in the in-game browser and in the lobby.
+      The server writes it into every lobby response, so it is also what a
+      launcher shows before the client connects.
+    type: string
+    required: true
+    default: Assetto Corsa server
+    group: Server
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: NAME }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+  - key: track
+    label: Track
+    description: >-
+      Folder name of the circuit under content/tracks, not the name shown in the
+      game. A wrong name stops the server at launch with the folder it could not
+      load. In pickup mode the server takes one circuit and one layout per start;
+      the rotation is what the loop setting replays.
+    type: string
+    required: true
+    default: magione
+    group: Server
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: TRACK }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_.-]+$'
+  - key: track_layout
+    label: Track layout
+    description: >-
+      Sub-layout folder under content/tracks/<track>/ui that selects a variant
+      of the circuit, for example the shortened or reversed loop. Empty means the
+      track's own base layout, which is what most mod tracks have.
+    type: string
+    default: ""
+    group: Server
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: CONFIG_TRACK }
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9_.-]*$'
+  - key: cars
+    label: Allowed cars
+    description: >-
+      Semicolon-separated car folder names under content/cars. The server refuses
+      a car that is not in this list, and a name that is not in content stops the
+      start. It is a whitelist, not the grid: which car sits in which slot is the
+      Grid group's job.
+    type: string
+    required: true
+    default: ks_toyota_gt86
+    group: Server
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: CARS }
+    validation:
+      min_length: 1
+      max_length: 2000
+      pattern: '^[A-Za-z0-9_.-]+(;[A-Za-z0-9_.-]+)*$'
+  - key: max_clients
+    label: Slots
+    description: >-
+      Drivers the server advertises. It must not exceed the circuit's pit boxes,
+      because a slot without a pit cannot be filled, and the grid below needs at
+      least this many entries for a pickup-mode server to accept them.
+    type: int
+    default: 15
+    group: Server
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: MAX_CLIENTS }
+    validation:
+      min: 1
+      max: 64
+  - key: sun_angle
+    label: Sun angle
+    description: >-
+      Degrees the sun is placed at, which is what sets the time of day the track
+      is rendered and lit under. 0 is overhead; the negative half of the range is
+      late afternoon into evening. Weather is separate.
+    type: int
+    default: 48
+    group: Server
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: SUN_ANGLE }
+    validation:
+      min: -90
+      max: 90
+  - key: loop_mode
+    label: Restart after the last session
+    description: >-
+      On, the server starts the session list again after the race instead of
+      idling. On a racing server that is what keeps a public lobby usable between
+      events; off leaves it waiting for an admin.
+    type: int
+    default: 1
+    group: Server
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: LOOP_MODE }
+    validation:
+      min: 0
+      max: 1
+  - key: register_to_lobby
+    label: List in the public lobby
+    description: >-
+      On, the server registers with the Kunos lobby and appears in the in-game
+      server list; the HTTP port is what the lobby and launchers reach. Off keeps
+      it joinable by address only, which is the right setting for a closed test.
+    type: int
+    default: 1
+    group: Server
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: REGISTER_TO_LOBBY }
+    validation:
+      min: 0
+      max: 1
+  - key: pickup_mode
+    label: Pickup mode
+    description: >-
+      On, a driver joins by taking a free car from the grid. Off starts booking
+      mode, which the manual marks as not fully supported — leave it on.
+    type: int
+    default: 1
+    group: Server
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: PICKUP_MODE_ENABLED }
+    validation:
+      min: 0
+      max: 1
+  - key: result_screen_time
+    label: Result screen time
+    description: >-
+      Seconds the result screen stays up between two sessions. It is the only
+      pause an operator has to read a race result before the next session begins.
+    type: int
+    default: 10
+    unit: seconds
+    group: Server
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: RESULT_SCREEN_TIME }
+    validation:
+      min: 0
+      max: 120
+
+  - key: password
+    label: Join password
+    description: >-
+      Password a driver must enter to join. Empty leaves the server open, which
+      on a public lobby means anyone with the content can join. It is an ordinary
+      string rather than a secret because the game stores it in clear text in
+      server_cfg.ini, which the panel reads back to show the current value and the
+      file manager can open — marking it secret would hide a value the game
+      itself publishes to anyone who can read the file.
+    type: string
+    default: ""
+    group: Access
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: PASSWORD }
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password that makes a driver an administrator: joining with it recognised
+      you automatically, and the in-game admin commands (/admin, /kick,
+      /next_session and the rest of the /help list) are then available. The
+      server requires one and keeps it in clear text beside the join password, so
+      it is a string here for the same reason: the file is the record the panel
+      reads. Empty would let any driver become an admin, so a value is required.
+    type: string
+    required: true
+    group: Access
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: ADMIN_PASSWORD }
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[^\x00\r\n]+$'
+  - key: voting_quorum
+    label: Vote quorum
+    description: >-
+      Percentage of connected drivers who must vote yes before a session vote
+      passes. The server's example value is 75; a low quorum hands session
+      control to a single impatient driver.
+    type: int
+    default: 75
+    group: Access
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: VOTING_QUORUM }
+    validation:
+      min: 0
+      max: 100
+  - key: vote_duration
+    label: Vote duration
+    description: >-
+      Seconds a session vote stays open. The server's example value is 20.
+    type: int
+    default: 20
+    unit: seconds
+    group: Access
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: VOTE_DURATION }
+    validation:
+      min: 0
+      max: 600
+  - key: blacklist_mode
+    label: Kick and ban behaviour
+    description: >-
+      What a kick does: 0 lets the driver rejoin immediately, 1 keeps them out
+      until the next restart, 2 kicks and adds their Steam GUID to blacklist.txt
+      so they stay out across restarts. A blacklisted driver can only be let back
+      in by editing that file.
+    type: select
+    default: "0"
+    options: ["0", "1", "2"]
+    group: Access
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: BLACKLIST_MODE }
+
+  - key: practice_time
+    label: Practice length
+    description: >-
+      Minutes the practice session runs. 0 skips to the next session; removing
+      the session altogether is the same thing as far as a driver can tell.
+    type: int
+    default: 10
+    group: Sessions
+    file: { path: cfg/server_cfg.ini, format: ini, section: PRACTICE, key: TIME }
+    validation:
+      min: 0
+      max: 1440
+  - key: practice_open
+    label: Join during practice
+    description: >-
+      Whether drivers may join while practice is running. Off keeps late arrivals
+      out of the server until qualifying, which a league uses to keep the field
+      fixed.
+    type: int
+    default: 1
+    group: Sessions
+    file: { path: cfg/server_cfg.ini, format: ini, section: PRACTICE, key: IS_OPEN }
+    validation:
+      min: 0
+      max: 1
+  - key: qualify_time
+    label: Qualifying length
+    description: >-
+      Minutes the qualifying session runs. The laps set the grid order unless the
+      race is configured to start in reversed order of the previous result.
+    type: int
+    default: 10
+    group: Sessions
+    file: { path: cfg/server_cfg.ini, format: ini, section: QUALIFY, key: TIME }
+    validation:
+      min: 0
+      max: 1440
+  - key: qualify_open
+    label: Join during qualifying
+    description: >-
+      Whether drivers may join during qualifying. Off closes the field once
+      qualifying starts.
+    type: int
+    default: 1
+    group: Sessions
+    file: { path: cfg/server_cfg.ini, format: ini, section: QUALIFY, key: IS_OPEN }
+    validation:
+      min: 0
+      max: 1
+  - key: qualify_max_wait_perc
+    label: Qualifying lap allowance
+    description: >-
+      Percentage of the session's fastest lap that a driver on a flying lap is
+      still allowed after the session ends, so a lap already started is not
+      cut short. 120 is the manual's value; 0 ends qualifying immediately.
+    type: int
+    default: 120
+    group: Sessions
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: QUALIFY_MAX_WAIT_PERC }
+    validation:
+      min: 0
+      max: 300
+  - key: race_laps
+    label: Race laps
+    description: >-
+      Lap count of the race. 0 makes it a timed race, which is what the race
+      length below then sets; a number here wins over that length.
+    type: int
+    default: 5
+    group: Sessions
+    file: { path: cfg/server_cfg.ini, format: ini, section: RACE, key: LAPS }
+    validation:
+      min: 0
+      max: 500
+  - key: race_time
+    label: Race length
+    description: >-
+      Minutes a timed race runs, used only when the lap count is 0. The race does
+      not end mid-lap: whoever crosses the line after the time is up finishes the
+      lap they are on.
+    type: int
+    default: 0
+    group: Sessions
+    file: { path: cfg/server_cfg.ini, format: ini, section: RACE, key: TIME }
+    validation:
+      min: 0
+      max: 1440
+  - key: race_wait_time
+    label: Time before the start
+    description: >-
+      Seconds between the green light going out and the session being considered
+      live — the countdown drivers see after the last session ends. The server's
+      example value is 60.
+    type: int
+    default: 60
+    unit: seconds
+    group: Sessions
+    file: { path: cfg/server_cfg.ini, format: ini, section: RACE, key: WAIT_TIME }
+    validation:
+      min: 0
+      max: 600
+  - key: race_open
+    label: Join during the race
+    description: >-
+      Who may join a race in progress: 0 nobody, 1 anyone while it is running,
+      2 only until 20 seconds before the green light. 2 is the value a league
+      server wants, because it fills the grid without letting late arrivals into
+      the race itself.
+    type: select
+    default: "1"
+    options: ["0", "1", "2"]
+    group: Sessions
+    file: { path: cfg/server_cfg.ini, format: ini, section: RACE, key: IS_OPEN }
+  - key: race_over_time
+    label: Finish window
+    description: >-
+      Seconds remaining after the leader crosses the line for everyone else to
+      finish their lap. 0 ends the race the moment the leader takes the flag.
+    type: int
+    default: 180
+    unit: seconds
+    group: Sessions
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: RACE_OVER_TIME }
+    validation:
+      min: 0
+      max: 600
+  - key: race_extra_lap
+    label: Force an extra lap
+    description: >-
+      In a timed race, on means the leader is made to complete one more lap after
+      the clock runs out instead of the race ending when they cross the line.
+    type: int
+    default: 0
+    group: Sessions
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: RACE_EXTRA_LAP }
+    validation:
+      min: 0
+      max: 1
+
+  - key: tc_allowed
+    label: Traction control
+    description: >-
+      0 refuses traction control to every car, 1 allows it only in cars that ship
+      with it, 2 lets any car switch it on. It is a driving aid, not a physics
+      change: the car still behaves as the content says.
+    type: int
+    default: 1
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: TC_ALLOWED }
+    validation:
+      min: 0
+      max: 2
+  - key: abs_allowed
+    label: Anti-lock brakes
+    description: >-
+      Same three values as traction control: 0 refuses ABS, 1 only where the car
+      has it, 2 makes it available everywhere.
+    type: int
+    default: 1
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: ABS_ALLOWED }
+    validation:
+      min: 0
+      max: 2
+  - key: stability_allowed
+    label: Stability control
+    description: >-
+      Whether the stability assist may be switched on. Off is the realistic
+      setting and the one the manual's example uses.
+    type: int
+    default: 0
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: STABILITY_ALLOWED }
+    validation:
+      min: 0
+      max: 1
+  - key: autoclutch_allowed
+    label: Automatic clutch
+    description: >-
+      Whether cars may be driven with the automatic clutch. On is the manual's
+      example value and the default a keyboard or gamepad driver needs.
+    type: int
+    default: 1
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: AUTOCLUTCH_ALLOWED }
+    validation:
+      min: 0
+      max: 1
+  - key: tyre_blankets_allowed
+    label: Tyre blankets
+    description: >-
+      On, tyres start a session and leave a pit stop at their optimal
+      temperature; off makes the out-lap do the warming.
+    type: int
+    default: 1
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: TYRE_BLANKETS_ALLOWED }
+    validation:
+      min: 0
+      max: 1
+  - key: damage_multiplier
+    label: Damage multiplier
+    description: >-
+      Crash damage from 0 (none) to 100 (full). Damage is damage: a car that
+      takes a hit bad enough to break will still need to pit.
+    type: int
+    default: 100
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: DAMAGE_MULTIPLIER }
+    validation:
+      min: 0
+      max: 100
+  - key: fuel_rate
+    label: Fuel usage
+    description: >-
+      Fuel consumption as a percentage of the realistic figure: 0 burns no fuel,
+      100 is as the content authors intended, and above 100 shortens a stint.
+    type: int
+    default: 100
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: FUEL_RATE }
+    validation:
+      min: 0
+      max: 1000
+  - key: tyre_wear_rate
+    label: Tyre wear
+    description: >-
+      Tyre degradation as a percentage of the realistic figure, on the same scale
+      as fuel usage. 0 makes a set last the race; 100 is what the content
+      authors tuned for.
+    type: int
+    default: 100
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: TYRE_WEAR_RATE }
+    validation:
+      min: 0
+      max: 1000
+  - key: legal_tyres
+    label: Legal tyre compounds
+    description: >-
+      Semicolon-separated compound short names the server accepts, such as
+      V;E;HR;ST. Empty accepts every compound the content defines, which is what
+      a server with mixed car classes normally wants: a compound that only exists
+      on some of them would otherwise have to be spelled out here.
+    type: string
+    default: ""
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: LEGAL_TYRES }
+    validation:
+      max_length: 200
+      pattern: '^[A-Za-z0-9_.;-]*$'
+  - key: force_virtual_mirror
+    label: Force the virtual mirror
+    description: >-
+      On gives every driver the virtual mirror whether their settings ask for it
+      or not. Off leaves the mirror to each client.
+    type: int
+    default: 1
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: FORCE_VIRTUAL_MIRROR }
+    validation:
+      min: 0
+      max: 1
+  - key: max_ballast_kg
+    label: Ballast cap
+    description: >-
+      Most weight an admin may add with the /ballast command, in kilograms. It
+      bounds the handicap an admin can hand out mid-race.
+    type: int
+    default: 50
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: MAX_BALLAST_KG }
+    validation:
+      min: 0
+      max: 500
+  - key: start_rule
+    label: Start penalty
+    description: >-
+      What happens to a driver who leaves before the start: 0 keeps the car
+      locked until the green light, 1 teleports them back to their slot, 2 gives
+      a drive-through. With a race of three laps or fewer the game uses the
+      teleport instead of the drive-through.
+    type: select
+    default: "0"
+    options: ["0", "1", "2"]
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: START_RULE }
+  - key: race_gas_penalty_disabled
+    label: Disable cut penalties
+    description: >-
+      Off, a cut is penalised with the gas-cut message during the race. On, no
+      penalty is applied and cuts are only recorded in the session result, which
+      is what a track-day server wants.
+    type: int
+    default: 0
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: RACE_GAS_PENALTY_DISABLED }
+    validation:
+      min: 0
+      max: 1
+  - key: pit_window_start
+    label: Pit window opens
+    description: >-
+      Lap (in a lap race) or minute (in a timed race) at which the mandatory pit
+      window opens. A stop outside the window does not count as the mandatory
+      one, though drivers may still stop. 0 with 0 closes the window entirely.
+    type: int
+    default: 0
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: RACE_PIT_WINDOW_START }
+    validation:
+      min: 0
+      max: 999
+  - key: pit_window_end
+    label: Pit window closes
+    description: >-
+      Lap or minute the mandatory pit window closes, on the same scale as the
+      opening value and always at or after it.
+    type: int
+    default: 0
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: RACE_PIT_WINDOW_END }
+    validation:
+      min: 0
+      max: 999
+  - key: reversed_grid_race_positions
+    label: Reversed grid places
+    description: >-
+      How many finishing positions are reversed for the next race: 0 adds no
+      reversed race, a positive number reverses that many places, -1 reverses the
+      whole field. It is the setting a sprint-format server uses.
+    type: int
+    default: 0
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: REVERSED_GRID_RACE_POSITIONS }
+    validation:
+      min: -1
+      max: 64
+  - key: locked_entry_list
+    label: Lock the grid to named drivers
+    description: >-
+      On, only a driver whose Steam GUID is written into the grid below may join,
+      and the join password stops being asked. It is a league whitelist, not a
+      security setting: the grid's GUID fields are what it reads.
+    type: int
+    default: 0
+    group: Rules and assists
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: LOCKED_ENTRY_LIST }
+    validation:
+      min: 0
+      max: 1
+
+  - key: weather_graphics
+    label: Weather preset
+    description: >-
+      Folder name under content/weather that the session is rendered with, such
+      as 3_clear or 7_heavy_clouds. It decides cloud cover and lighting, not the
+      temperatures below.
+    type: string
+    default: 3_clear
+    group: Weather
+    file: { path: cfg/server_cfg.ini, format: ini, section: WEATHER_0, key: GRAPHICS }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_.-]+$'
+  - key: weather_ambient
+    label: Air temperature
+    description: >-
+      Degrees Celsius the session starts at. It is the air temperature; the road
+      temperature below is expressed as an offset from it.
+    type: int
+    default: 18
+    group: Weather
+    file: { path: cfg/server_cfg.ini, format: ini, section: WEATHER_0, key: BASE_TEMPERATURE_AMBIENT }
+    validation:
+      min: -30
+      max: 60
+  - key: weather_ambient_variation
+    label: Air temperature variation
+    description: >-
+      Degrees the air temperature may wander during the session, applied as plus
+      or minus from the temperature above. 0 pins it.
+    type: int
+    default: 2
+    group: Weather
+    file: { path: cfg/server_cfg.ini, format: ini, section: WEATHER_0, key: VARIATION_AMBIENT }
+    validation:
+      min: 0
+      max: 30
+  - key: weather_road
+    label: Road temperature offset
+    description: >-
+      Degrees added to the air temperature to get the road temperature, so with
+      18 C air and an offset of 6 the asphalt sits at 24 C. Negative values
+      model a cold track under a warm sky.
+    type: int
+    default: 6
+    group: Weather
+    file: { path: cfg/server_cfg.ini, format: ini, section: WEATHER_0, key: BASE_TEMPERATURE_ROAD }
+    validation:
+      min: -30
+      max: 60
+  - key: weather_road_variation
+    label: Road temperature variation
+    description: >-
+      Degrees the road temperature may wander during the session, on the same
+      plus-or-minus basis as the air variation.
+    type: int
+    default: 1
+    group: Weather
+    file: { path: cfg/server_cfg.ini, format: ini, section: WEATHER_0, key: VARIATION_ROAD }
+    validation:
+      min: 0
+      max: 30
+  - key: wind_speed_min
+    label: Minimum wind speed
+    description: >-
+      Slowest wind the session may draw, in metres per second. The wind is fixed
+      for the whole session: one speed and one direction are chosen from the
+      range at the start.
+    type: int
+    default: 3
+    group: Weather
+    file: { path: cfg/server_cfg.ini, format: ini, section: WEATHER_0, key: WIND_BASE_SPEED_MIN }
+    validation:
+      min: 0
+      max: 40
+  - key: wind_speed_max
+    label: Maximum wind speed
+    description: >-
+      Fastest wind the session may draw, in metres per second. The game caps this
+      at 40.
+    type: int
+    default: 15
+    group: Weather
+    file: { path: cfg/server_cfg.ini, format: ini, section: WEATHER_0, key: WIND_BASE_SPEED_MAX }
+    validation:
+      min: 0
+      max: 40
+  - key: wind_direction
+    label: Wind direction
+    description: >-
+      Degrees the wind blows towards: 0 is north, 90 east, 180 south. The session
+      picks one direction within the variation below around this value.
+    type: int
+    default: 30
+    group: Weather
+    file: { path: cfg/server_cfg.ini, format: ini, section: WEATHER_0, key: WIND_BASE_DIRECTION }
+    validation:
+      min: 0
+      max: 359
+  - key: wind_direction_variation
+    label: Wind direction variation
+    description: >-
+      Degrees the chosen direction may differ from the value above, in both
+      directions. With 30 and 15 the session's wind lands between 15 and 45
+      degrees.
+    type: int
+    default: 15
+    group: Weather
+    file: { path: cfg/server_cfg.ini, format: ini, section: WEATHER_0, key: WIND_VARIATION_DIRECTION }
+    validation:
+      min: 0
+      max: 180
+
+  - key: grip_start
+    label: Starting grip
+    description: >-
+      Percentage of grip the track has when the first session starts. A green
+      track at 90 makes the opening laps slower than the rest of the event.
+    type: int
+    default: 90
+    group: Dynamic track
+    file: { path: cfg/server_cfg.ini, format: ini, section: DYNAMIC_TRACK, key: SESSION_START }
+    validation:
+      min: 0
+      max: 100
+  - key: grip_randomness
+    label: Grip randomness
+    description: >-
+      How much the starting grip may vary from the value above before the session
+      begins, so two runs of the same event are not identical.
+    type: int
+    default: 1
+    group: Dynamic track
+    file: { path: cfg/server_cfg.ini, format: ini, section: DYNAMIC_TRACK, key: RANDOMNESS }
+    validation:
+      min: 0
+      max: 100
+  - key: grip_lap_gain
+    label: Laps per grip point
+    description: >-
+      Laps of running that add one percent of grip back to the track. A higher
+      number means the track rubbers in more slowly.
+    type: int
+    default: 1
+    group: Dynamic track
+    file: { path: cfg/server_cfg.ini, format: ini, section: DYNAMIC_TRACK, key: LAP_GAIN }
+    validation:
+      min: 1
+      max: 100
+  - key: grip_transfer
+    label: Grip carried to the next session
+    description: >-
+      Percentage of the grip gained in one session that the next session starts
+      with. 100 carries all of it, so qualifying rubber helps the race; a lower
+      number resets the track part of the way.
+    type: int
+    default: 90
+    group: Dynamic track
+    file: { path: cfg/server_cfg.ini, format: ini, section: DYNAMIC_TRACK, key: SESSION_TRANSFER }
+    validation:
+      min: 0
+      max: 100
+
+  - key: udp_port
+    label: UDP game port
+    description: >-
+      Port the server sends and receives game traffic on. The panel allocated it
+      for this server and wrote it into cfg/server_cfg.ini; it is shown read-only
+      because the same number is the UDP_PORT and TCP_PORT the game reads, the
+      firewall rule and the address a client joins on.
+    type: int
+    group: Network
+    port: game
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: UDP_PORT }
+  - key: tcp_port
+    label: TCP game port
+    description: >-
+      Port the server's TCP socket listens on. The game expects it to match the
+      UDP port above; a client connects to the same number on both protocols, so
+      this field carries the same allocation and cannot be set apart from it.
+    type: int
+    group: Network
+    port: game
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: TCP_PORT }
+  - key: http_port
+    label: HTTP port
+    description: >-
+      Port the server answers lobby and launcher requests on. It has to be
+      reachable from the internet for the server to appear in the public list,
+      and it is what a launcher reads server details from. The number is the
+      panel's allocation, written into cfg/server_cfg.ini and shown read-only.
+    type: int
+    group: Network
+    port: lobby
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: HTTP_PORT }
+  - key: client_send_interval_hz
+    label: Update rate
+    description: >-
+      Times per second the server sends position updates, so 18 is roughly every
+      55 ms. Higher is smoother and costs bandwidth; the manual warns that very
+      high values cause connection problems rather than better racing.
+    type: int
+    default: 18
+    group: Network
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: CLIENT_SEND_INTERVAL_HZ }
+    validation:
+      min: 1
+      max: 120
+  - key: num_threads
+    label: Worker threads
+    description: >-
+      Threads the server runs its simulation on. The manual's value is 4 and the
+      game's default is 2; more than the host has cores only moves contention.
+    type: int
+    default: 2
+    group: Network
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: NUM_THREADS }
+    validation:
+      min: 1
+      max: 32
+  - key: time_of_day_multiplier
+    label: Time of day multiplier
+    description: >-
+      How much faster the in-game clock runs than real time, as a decimal. 1 is
+      real time, 10 turns a day into a couple of hours. Written as text because
+      the panel has no decimal setting type yet (gap t_92b12076), and the game
+      takes a bare number here.
+    type: string
+    default: "1"
+    group: Network
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: TIME_OF_DAY_MULT }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+([.][0-9]+)?$'
+  - key: udp_plugin_local_port
+    label: Plugin listen port
+    description: >-
+      Port the server listens on for messages from a UDP plugin, such as a
+      live-timing or map tool. 0 turns the plugin interface off; a plugin that is
+      configured but never answers breaks nothing.
+    type: int
+    default: 0
+    group: Network
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: UDP_PLUGIN_LOCAL_PORT }
+    validation:
+      min: 0
+      max: 65535
+  - key: udp_plugin_address
+    label: Plugin address
+    description: >-
+      host:port the server sends its plugin messages to, normally on the loopback
+      address. Empty with a listen port above still accepts messages; it sends
+      none.
+    type: string
+    default: ""
+    group: Network
+    file: { path: cfg/server_cfg.ini, format: ini, section: SERVER, key: UDP_PLUGIN_ADDRESS }
+    validation:
+      max_length: 128
+      pattern: '^[A-Za-z0-9_.:\[\]-]*$'
+
+  - key: entry_slots
+    label: Grid slots
+    description: >-
+      One line per seat, written MODEL;SKIN with the car folder under
+      content/cars and the skin folder under that car's skins. A line may give the
+      model alone, and the car then loads its own default skin. There must be at
+      least as many lines as the slot count above, each model must appear in the
+      allowed cars, and an empty GUID leaves the seat open for anyone to take.
+      Lowering the slot count does not remove lines: the extra seats stay defined,
+      which the server accepts.
+    type: string
+    list: true
+    default: |-
+      ks_toyota_gt86;0_fusion_orange
+      ks_toyota_gt86;0_fusion_orange
+      ks_toyota_gt86;0_fusion_orange
+      ks_toyota_gt86;0_fusion_orange
+      ks_toyota_gt86;0_fusion_orange
+      ks_toyota_gt86;0_fusion_orange
+      ks_toyota_gt86;0_fusion_orange
+      ks_toyota_gt86;0_fusion_orange
+      ks_toyota_gt86;0_fusion_orange
+      ks_toyota_gt86;0_fusion_orange
+      ks_toyota_gt86;0_fusion_orange
+      ks_toyota_gt86;0_fusion_orange
+      ks_toyota_gt86;0_fusion_orange
+      ks_toyota_gt86;0_fusion_orange
+      ks_toyota_gt86;0_fusion_orange
+    group: Grid
+    validation:
+      max_length: 4096
+
+# The grid is the one file this module generates whole. Its shape is a numbered
+# block per seat ([CAR_0] … [CAR_n]), which is a repeated section that a key
+# binding cannot address: a binding names one section and one key, and how many
+# seats there are is the operator's number. So the file is rendered from the list
+# above on create, on every settings save and on every start, which is also what
+# keeps it in step with a changed slot count. The consequence is stated on the
+# settings page: editing cfg/entry_list.ini by hand is pointless, because the next
+# save or start rewrites it from the Grid group. cfg/server_cfg.ini is the
+# opposite: it is edited key by key in place, so everything the module does not
+# declare survives.
+config:
+  - path: cfg/entry_list.ini
+    mode: "0644"
+    template: |
+      {{- $slots := split "\n" .entry_slots -}}
+      {{- range $i, $line := $slots }}{{ $slot := trim $line }}{{ if $slot }}{{ $parts := split ";" $slot }}[CAR_{{ $i }}]
+      MODEL={{ index $parts 0 }}
+      SKIN={{ if gt (len $parts) 1 }}{{ index $parts 1 }}{{ end }}
+      DRIVERNAME=
+      TEAM=
+      GUID=
+      SPECTATOR_MODE=0
+      BALLAST=0
+      RESTRICTOR=0
+      FIXED_SETUP=
+
+      {{ end }}{{ end }}
+
+install:
+  # One SteamCMD app. It is a Tool rather than a game, so anonymous login answers
+  # "No subscription": the installation needs Steam credentials for an account
+  # that owns Assetto Corsa, configured once for the host in the panel.
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  # The server reads nothing from standard input. Administration is the in-game
+  # chat (/admin <password>, /kick, /next_session and the rest of /help), which
+  # travels over the game connection rather than the console, so a panel input
+  # box would send lines the process never reads.
+  mode: none
+
+queries:
+  # No query block. The server speaks no Steam A2S: its only status surface is
+  # the HTTP endpoint on HTTP_PORT, and that port is a setting rather than an
+  # allocated port, so a query could not name it.
+
+backup:
+  # The install is Steam content and comes back with a validate update. What a
+  # restore cannot recreate is the operator's own material: the two settings
+  # files, the ban list the game appends to, and the cars and tracks they added.
+  # results/ is included because the session JSON files are the only record of a
+  # race that the server keeps. Content is large; an operator who re-uploads it
+  # from their own copy can drop content/ from the schedule's selection.
+  include:
+    - cfg
+    - content
+    - results
+    - blacklist.txt
+
+health:
+  # No probe and no readiness line. The server has no query protocol and the
+  # HTTP port is not an allocated port, so there is nothing to probe; and no real
+  # run has watched the console at this module's verification tier, so a pattern
+  # would be a guess that keeps a healthy server marked starting. The ready delay
+  # covers the content load.
+  type: none
+
+mods:
+  # There is no loader and no activation list. A car or a track is a folder under
+  # content/, and what makes it live is the allowed-cars setting and the grid;
+  # load order is not a concept the server has. Nothing publishes AC content on
+  # the Steam Workshop or on Thunderstore, so no store is named either and mods
+  # arrive as files, through the file manager or the operator's own copy.
+  loader: none

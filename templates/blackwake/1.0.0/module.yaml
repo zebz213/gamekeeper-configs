@@ -1,0 +1,384 @@
+schema: 1
+id: blackwake
+name: Blackwake
+version: 1.0.0
+homepage: https://store.steampowered.com/app/420290/Blackwake/
+description: >-
+  Blackwake dedicated server (SteamCMD tool 423410; the game is app 420290).
+  Steam reports the tool as oslist windows with one content depot, and the
+  game's own SERVER GUIDE.txt says Blackwake supports Windows servers only, so
+  this module deploys on windows-amd64. The server is a Unity 5.4 player,
+  launched as BlackwakeServer.exe with -batchmode -nographics -logFile -, and
+  it reads exactly one file: Server.cfg, a flat `key=value` file with `//`
+  comments that the server creates on its first start. Every operator setting
+  is a key in that file, including the two ports, which the panel allocates and
+  writes back. The game has no world, no player progression and no save: the
+  install is re-downloadable and the whole state worth keeping is the handful
+  of text files beside the executable, so the backup set is those files rather
+  than the tree. Linux is the Wine lane — the depots download on a Linux host
+  and the server really runs there under Wine, but this tree provisions no Wine
+  runtime and a display wrapper would own the stop signal, so the module claims
+  the one platform that needs neither.
+platforms: [windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports app 423410 as oslist windows with osarch 64 and a single x86_64
+    content depot, so there is no native server for an arm64 host, and no arm64
+    Windows host was available to try the Windows build on. Running the Windows
+    binary on arm64 Linux would need Wine plus an x86_64 emulation layer under a
+    display; nothing of that was attempted and the module claims no platform it
+    did not render.
+
+# SteamCMD installs the depot's contents at the top of the instance directory,
+# so BlackwakeServer.exe, its BlackwakeServer_Data/ folder and SERVER GUIDE.txt
+# land at the instance root and every path in this module is relative to it.
+steam:
+  app_id: 423410
+  install_dir: .
+
+# One application, no second fetch: the content depot carries only the Windows
+# server and the shipping Steam client libraries (steamclient64.dll and
+# friends) sit beside the executable. Measured on a Linux host: the same
+# `+app_update 423410` installs this Windows tree without a forced platform,
+# 4,075,375,440 bytes in all.
+install:
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+runtime:
+  windows_executable: BlackwakeServer.exe
+  args:
+    # The three arguments the game's own SERVER GUIDE.txt starts the server
+    # with, plus the log routing that makes the panel's readiness check
+    # possible at all. Without -logFile - a Unity player writes Player.log
+    # under the account's AppData\LocalLow directory, outside the instance and
+    # outside the log the panel reads, so the readiness line would never
+    # arrive. Measured: with it, the server's own output — including
+    # "[NetworkHandler] Server started" — reaches standard output.
+    - -batchmode
+    - -nographics
+    - -logFile
+    - "-"
+  stop:
+    # A Unity player has no console command and nothing to read on standard
+    # input; a console break is how it is asked to close on Windows, which is
+    # this signal. Measured under Wine, the same signal ended the process and
+    # released both sockets immediately, with no shutdown line in the log —
+    # which is harmless here, because the server owns no save: a round is
+    # state in memory, and Server.cfg is read at start and never rewritten.
+    signal: SIGINT
+    timeout: 30s
+
+# The two sockets the server binds, both read from Server.cfg. The panel owns
+# the numbers: each is a declared port and a file-bound variable carrying it, so
+# the allocation, the conflict check and the file cannot drift into three
+# different values. Measured under Wine: UDP 25001 (game) and UDP 27015 (Steam
+# query) were the only sockets the process held.
+ports:
+  - { key: game, label: Game, default: 25001, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+
+# The Steam query socket answers the A2S protocol: measured with an A2S_INFO
+# request, the server replied with its name, the map "Open Water", the folder
+# "blackwake" and the game "TDM_3v3", and A2S_PLAYER answered with its player
+# list. It reports an anonymous app id of 0, which is the game's own answer and
+# not something the panel can correct.
+queries:
+  - { type: a2s, port_key: query, timeout: 5s }
+
+health:
+  # Both signals, because alone each one lies. The log line arrives about eight
+  # seconds before the Steam game server does, so a start that stopped at the
+  # line would report a server nobody can query; the query socket alone cannot
+  # be probed before the server is up at all. Measured: ready in about 75
+  # seconds from launch, the A2S reply about 8 seconds after the log line, which
+  # is why the readiness window is the default five minutes rather than a
+  # number tuned to this one host.
+  type: a2s
+  port_key: query
+  interval: 10s
+  timeout: 5s
+  log_pattern: '^\[NetworkHandler\] Server started$'
+  ready_timeout: 5m
+
+backup:
+  # There is nothing to save and nothing to re-generate: a Blackwake round lives
+  # in memory, and the game writes these five files once and then only reads
+  # them (measured: Server.cfg has the same digest before and after a start and
+  # a stop). They are the operator's whole configuration, so they are the backup
+  # set; the install is replaced by an update. Banner.jpg is deliberately absent
+  # — it is an optional image an operator drops in by hand and the file manager
+  # keeps it, while a missing include in this list would be a permanently
+  # incomplete backup.
+  include:
+    - Server.cfg
+    - Admin.txt
+    - Mod.txt
+    - ServerAnnouncements.txt
+    - ServerMessage.txt
+
+variable_groups:
+  - name: Server
+  - name: Match
+  - name: Gameplay
+  - name: Network
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server is listed under in the in-game browser and in Steam's
+      server list. The game decorates it on the wire: an A2S_INFO reply carried
+      "|3.9|a" in front of the name and, when discordLink is set, a marker built
+      from that link after it, so keep the name itself short.
+    type: string
+    required: true
+    default: Gamekeeper Blackwake server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: Server.cfg, format: kvp, key: serverName }
+
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must type to join. Empty leaves the server open, which
+      is what the game's own file ships ("password= " with a single space).
+      Anything else is the game's minimum: the file's comment says a set
+      password must be longer than three characters, so a value here is four or
+      more. Bots can only be switched off when a password is set — see useBots.
+      The game stores it in plain text in this file, so the panel shows it as an
+      ordinary field rather than as a secret it could redact.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^(|[^\x00\r\n]{4,64})$'
+    file: { path: Server.cfg, format: kvp, key: password }
+
+  - key: hide_from_list
+    label: Hide from the server list
+    description: >-
+      1 keeps the server out of the in-game browser and the Steam server list; 0
+      lists it. A hidden server is still joinable through steam://connect with
+      the address and the query port. The file stores the switch as 0 or 1,
+      which is why this is a choice of those two values and not a yes/no field.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Server
+    file: { path: Server.cfg, format: kvp, key: hideFromList }
+
+  - key: discord_link
+    label: Discord invite
+    description: >-
+      Discord invite the server browser shows beside the server name. Empty
+      shows nothing. The game carries it in the listed name itself, so a long
+      invite can push the name out of the browser's column — the file's own
+      comment warns about exactly that.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 120
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: Server.cfg, format: kvp, key: discordLink }
+
+  - key: restart_hour
+    label: Daily restart hour
+    description: >-
+      Local hour of the day (0-23) at which the server restarts itself, which is
+      what keeps the game's clock from drifting. The file's own comment says
+      this key is required and gives no other value, so it is always written.
+      The game's file pads the number ("restartHour=00"); the panel writes the
+      same hour unpadded. Measured: a server started with "restartHour=7" came
+      up normally — that the restart then fires at 07:00 was not observed,
+      because it was seven hours away.
+    type: int
+    default: 0
+    group: Server
+    validation:
+      min: 0
+      max: 23
+    file: { path: Server.cfg, format: kvp, key: restartHour }
+
+  - key: use_bots
+    label: Server bots
+    description: >-
+      1 lets the server fill empty crews with bots; 0 leaves every slot for a
+      player. The file's own comment is the catch: bots can only be disabled
+      when the server has a password, so 0 without one is ignored by the game.
+      The guide's switch and this one are the same key.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Server
+    file: { path: Server.cfg, format: kvp, key: useBots }
+
+  - key: team_count
+    label: Teams
+    description: >-
+      How many crews the round puts on the water: 2 is 1v1, 4 is 2v2, 6 is 3v3,
+      which the file's comment gives as the maximum. The value has to be even,
+      so the three legal numbers are offered rather than a range. Measured: the
+      A2S game field read "TDM_3v3" both with 6 and with 4 in the file, so the
+      advertised mode string is not what this key moves.
+    type: select
+    options: ["2", "4", "6"]
+    default: "6"
+    group: Match
+    file: { path: Server.cfg, format: kvp, key: teamCount }
+
+  - key: comp_ctb
+    label: Tournament CTB timer
+    description: >-
+      1 removes the time limit from Capture the Booty so a tournament round runs
+      until it is won; 0 leaves the ordinary limit. The file's own comment names
+      this switch, and the guide's game-mode list names the mode ("8 CTB").
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Match
+    file: { path: Server.cfg, format: kvp, key: compCTB }
+
+  - key: ship_speed_factor
+    label: Ship speed multiplier
+    description: >-
+      Percentage multiplier on every ship's speed: 1 is the game's own value, 0.5
+      halves it and 2 doubles it. A decimal string rather than a number because
+      the module schema has no float type; the game reads the same digits it
+      writes. A value of 0 stops the ships, which is legal in the file and a
+      strange server to play on.
+    type: string
+    default: "1"
+    group: Match
+    validation:
+      max_length: 8
+      pattern: '^([0-9]+(\.[0-9]+)?|\.[0-9]+)$'
+    file: { path: Server.cfg, format: kvp, key: shipSpeedFactor }
+
+  - key: player_update_rate
+    label: Player update rate
+    description: >-
+      Times per second a player's position is sent to the other clients. The
+      guide gives a minimum of 10 and no maximum, and its default is 15; raising
+      it costs upload bandwidth and reduces the sliding and delay players feel
+      in melee. A number below 10 is refused here because the guide says the
+      server does not accept it.
+    type: int
+    default: 15
+    group: Match
+    validation:
+      min: 10
+    file: { path: Server.cfg, format: kvp, key: playerUpdateRate }
+
+  - key: friendly_player_collision
+    label: Friendly players collide
+    description: >-
+      1 lets players on the same side bump into each other. The guide warns this
+      can launch players across the deck, which is why the game ships it off.
+      The next switch only means anything with this one on.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Gameplay
+    file: { path: Server.cfg, format: kvp, key: friendlyPlayerCollision }
+
+  - key: friendly_spread_fires
+    label: Fires spread between friendly players
+    description: >-
+      1 spreads a fire from one player to a colliding team-mate. The guide says
+      it requires friendly_player_collision to be on; with that switch off this
+      one does nothing.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Gameplay
+    file: { path: Server.cfg, format: kvp, key: friendlySpreadFires }
+
+  - key: friendly_fire
+    label: Hand-weapon friendly fire
+    description: >-
+      1 lets hand weapons damage players on the same side; 0 restricts the
+      damage to the other faction. Ship weapons are the separate switch below.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Gameplay
+    file: { path: Server.cfg, format: kvp, key: friendlyFire }
+
+  - key: friendly_ship_damage
+    label: Ship friendly fire
+    description: >-
+      1 lets ship weapons damage ships on the same side; 0 keeps them from doing
+      so. The guide keeps the two friendly-fire switches apart, and the file
+      stores each on its own line.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Gameplay
+    file: { path: Server.cfg, format: kvp, key: friendlyShipDamage }
+
+  - key: force_equal_factions
+    label: Force balanced factions
+    description: >-
+      1 only offers a joining player the faction with fewer players; 0 lets
+      anyone pick a side. On a small server this is what keeps a round from
+      becoming 5-against-1, and the game ships it on.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Gameplay
+    file: { path: Server.cfg, format: kvp, key: forceEqualFactions }
+
+  - key: allow_global_voice
+    label: Global voice in round
+    description: >-
+      1 lets players talk to the other faction outside the voting and win
+      screens; 0 restricts global voice to those two moments, which is the
+      game's own setting.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Gameplay
+    file: { path: Server.cfg, format: kvp, key: allowGlobalVoice }
+
+  - key: game_traffic_port
+    label: Game port
+    description: >-
+      UDP port the game traffic uses, allocated by the panel for this instance
+      and written into Server.cfg as the key "port". Read-only in the settings
+      form: the allocation is the only authority, so the number the firewall
+      rule names is the number the server binds. Measured under Wine with a
+      panel-shaped file: the process held exactly this port.
+    type: int
+    group: Network
+    port: game
+    file: { path: Server.cfg, format: kvp, key: port }
+
+  - key: steam_query_port
+    label: Steam query port
+    description: >-
+      UDP port the Steam game server and the A2S query answer on, allocated by
+      the panel and written into Server.cfg as the key "sport". Read-only like
+      the game port; it is also the port a player's steam://connect line names.
+      Measured under Wine: the A2S reply came back on this port while the game
+      traffic answered on the other.
+    type: int
+    group: Network
+    port: query
+    file: { path: Server.cfg, format: kvp, key: sport }
+
+console:
+  # The server prints to standard output and reads nothing back. Its admin
+  # commands (/restart, /endround) are typed by an admin inside the game, not by
+  # an operator at the panel, and nothing in the shipped files offers a remote
+  # console or an RCON port. A console box here would accept text the game never
+  # reads.
+  mode: none

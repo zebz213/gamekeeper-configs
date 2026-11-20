@@ -1,0 +1,224 @@
+schema: 1
+id: space-station-14
+name: Space Station 14
+version: 1.0.0
+homepage: https://spacestation14.com/
+description: >-
+  Space Station 14 dedicated server, published as a tagged GitHub release rather
+  than a Steam app. The release zip is a framework-dependent .NET 10 build whose
+  files sit at the archive root, and it stores Robust.Server without the execute
+  bit, so the module installs the .NET runtime beside it and launches the server
+  through that runtime's muxer (dotnet Robust.Server.dll). Every setting the
+  panel exposes is a cvar on the launch line over the server_config.toml the
+  release ships: the file is left exactly as published and the panel's port
+  allocation is the only authority for the port. The world, the player database
+  and the admin logs live under Data/, which is what a backup carries.
+platforms: [linux-amd64, windows-amd64]
+
+# The release publishes linux-arm64 and win-arm64 zips too. This module pins the
+# x86-64 assets and Microsoft's x86-64 runtime only: no arm64 host has rendered
+# or run one, and the arm64 runtime would be a further pinned download.
+arm64:
+  status: unsupported
+  notes: >-
+    Space Station 14 publishes arm64 server zips and Microsoft publishes an
+    arm64 .NET runtime, but no arm64 host has rendered or run this module.
+
+# Read from space-wizards/space-station-14 releases on 2026-11-18: the newest
+# tag is v2026.07.27.1 and it carries one zip per runtime identifier. The two
+# x86-64 assets are 43,005,290 (linux-x64) and 43,364,630 (win-x64) bytes; each
+# unpacks flat into the instance root - there is no server/ directory, unlike
+# the vendor template's install path - and measures 152,514,084 bytes.
+#
+# The build is framework-dependent: Robust.Server.runtimeconfig.json asks for
+# Microsoft.NETCore.App 10.0.0 (tfm net10.0), and the apphost answers "You must
+# install .NET to run this application ... App host version: 10.0.2" with no
+# runtime on the host. The module pins 10.0.15, the newest 10.0 patch.
+#
+# An SS14 server only accepts a client of its own build, so the release is
+# pinned to the tag: updating the module to a newer tag is what moves an
+# instance, and an operator who installs a different client version cannot join.
+install:
+  - type: download
+    url: "https://github.com/space-wizards/space-station-14/releases/download/v2026.07.27.1/SS14.Server_linux-x64.zip"
+    path: .dist/ss14-linux-x64.zip
+    sha256: 9d6469f22c624aacdb46bd5ef78931623732d323b23224f6f4d6684d77f2bd59
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/ss14-linux-x64.zip
+    path: .
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-linux-x64.tar.gz"
+    path: .dist/dotnet-runtime-linux-x64.tar.gz
+    sha256: 6fd6f9029008e0985271f3bd285de9efe249e38438cd2ea431e3f8a5b2420815
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/dotnet-runtime-linux-x64.tar.gz
+    path: dotnet
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/space-wizards/space-station-14/releases/download/v2026.07.27.1/SS14.Server_win-x64.zip"
+    path: .dist/ss14-win-x64.zip
+    sha256: 20a4f97242ab11ff6b4856aebb93b66609595844cafbe623adfd081d0e4be17f
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/ss14-win-x64.zip
+    path: .
+    platforms: [windows-amd64]
+  - type: download
+    url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-win-x64.zip"
+    path: .dist/dotnet-runtime-win-x64.zip
+    sha256: c9f219ad2ec570478f4b1950ae56f88a48e76cabba75e7f54764a1d8a9009e87
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/dotnet-runtime-win-x64.zip
+    path: dotnet
+    platforms: [windows-amd64]
+  # The server writes its log files here; the release carries no empty directory
+  # and the log sink does not create one itself.
+  - { type: mkdir, path: logs }
+  - { type: mkdir, path: Data }
+
+update:
+  # A pinned build: an update re-fetches the same four archives and re-extracts
+  # them. Data/ (the player database, admin logs and the map) and logs/ are left
+  # alone.
+  - type: download
+    url: "https://github.com/space-wizards/space-station-14/releases/download/v2026.07.27.1/SS14.Server_linux-x64.zip"
+    path: .dist/ss14-linux-x64.zip
+    sha256: 9d6469f22c624aacdb46bd5ef78931623732d323b23224f6f4d6684d77f2bd59
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/ss14-linux-x64.zip
+    path: .
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-linux-x64.tar.gz"
+    path: .dist/dotnet-runtime-linux-x64.tar.gz
+    sha256: 6fd6f9029008e0985271f3bd285de9efe249e38438cd2ea431e3f8a5b2420815
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/dotnet-runtime-linux-x64.tar.gz
+    path: dotnet
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/space-wizards/space-station-14/releases/download/v2026.07.27.1/SS14.Server_win-x64.zip"
+    path: .dist/ss14-win-x64.zip
+    sha256: 20a4f97242ab11ff6b4856aebb93b66609595844cafbe623adfd081d0e4be17f
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/ss14-win-x64.zip
+    path: .
+    platforms: [windows-amd64]
+  - type: download
+    url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-win-x64.zip"
+    path: .dist/dotnet-runtime-win-x64.zip
+    sha256: c9f219ad2ec570478f4b1950ae56f88a48e76cabba75e7f54764a1d8a9009e87
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/dotnet-runtime-win-x64.zip
+    path: dotnet
+    platforms: [windows-amd64]
+
+runtime:
+  # The zip stores Robust.Server (and Robust.Server.exe) as plain data, so the
+  # installed program is the .NET muxer from the runtime the module unpacks
+  # beside it; the assembly is passed as its first argument.
+  executable: dotnet/dotnet
+  windows_executable: dotnet/dotnet.exe
+  working_dir: .
+  env:
+    # The muxer finds its own shared framework, but DOTNET_ROOT is what a child
+    # process or a diagnostics tool uses to find the same one.
+    DOTNET_ROOT: "{{ .install_dir }}/dotnet"
+  args:
+    - Robust.Server.dll
+    # Data/ holds the SQLite databases and the admin logs; the release's own
+    # server_config.toml is read as published and never rendered by the panel.
+    - --data-dir
+    - ./Data
+    - --config-file
+    - ./server_config.toml
+    # Measured: the cvar is what binds the socket, and one number carries the
+    # game on UDP and the status server on TCP. The release's toml still says
+    # 1212 and is ignored because a cvar overrides the file.
+    - --cvar
+    - "net.port={{ .game_port }}"
+    - --cvar
+    - "game.hostname={{ .server_name }}"
+    - --cvar
+    - "net.max_connections={{ .max_connections }}"
+    - --cvar
+    - "net.tickrate={{ .tickrate }}"
+  stop:
+    # Measured on Linux: SIGTERM ends the process and the listening sockets are
+    # released; the player database is written through SQLite on the way out.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # One number, both transports: the game is UDP and the status server the
+  # launcher reads is TCP on the same port (measured with net.port=12121:
+  # 0.0.0.0:12121 udp and tcp both listening).
+  - { key: game, label: Game and status (UDP and TCP), default: 1212, protocol: udp }
+
+console:
+  # The server reads console commands from standard input and answers on
+  # standard output, which is what the panel's console box attaches to.
+  mode: stdin
+
+health:
+  # The status server answers a TCP connect on the game port and the server
+  # prints its own ready line once the ticker starts. The port is declared udp
+  # because the game traffic is what a player needs, so the probe here is the
+  # ready line alone rather than a socket that would only prove the status
+  # listener opened.
+  type: none
+  log_pattern: '-> Ready$'
+  ready_timeout: 5m
+
+backup:
+  # Everything an operator cannot re-download: the player and preference
+  # databases, admin notes, the map state and the settings file the release
+  # ships. The server, its content and the runtime come back with an install.
+  include: [Data, server_config.toml]
+  exclude: [logs]
+
+variable_groups:
+  - name: Server
+  - name: Network
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server advertises to the launcher, set as the cvar game.hostname.
+    type: string
+    required: true
+    default: Space Station 14
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+  - key: max_connections
+    label: Connection slots
+    description: >-
+      How many clients may hold a connection at once, set as the cvar
+      net.max_connections. The release's own config calls this the connection
+      cap; the round's player limit is a game rule, not a server setting.
+    type: int
+    default: 256
+    group: Network
+    validation: { min: 1, max: 2048 }
+  - key: tickrate
+    label: Tick rate
+    description: >-
+      Simulation ticks per second, set as the cvar net.tickrate. The release
+      ships 30; a higher value costs CPU and does not change how many players
+      fit.
+    type: int
+    default: 30
+    group: Network
+    validation: { min: 10, max: 240 }

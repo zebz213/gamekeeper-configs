@@ -1,0 +1,672 @@
+schema: 1
+id: ark-survival-evolved
+name: "ARK: Survival Evolved"
+version: 1.1.0
+description: >-
+  ARK: Survival Evolved dedicated server (SteamCMD app 376030; the game is app
+  346110). Wildcard ships this server natively for Linux and Windows, and its
+  whole session identity is one URL argument on the launch line: the map name
+  followed by the port, RCON and password options joined with question marks.
+  The operator's settings live in two ini files the server writes itself —
+  server identity, rates and the ordered mod list in GameUserSettings.ini, and
+  the creature and breeding multipliers in Game.ini — and both sit under a
+  platform-named directory, so every binding here names the file the running
+  host reads: Saved/Config/LinuxServer on Linux, WindowsServer on Windows. The
+  launch directory is platform-shaped for the same reason (Binaries/Linux,
+  Binaries/Win64). Readiness is the game's own startup line, and a world save is
+  part of the shutdown the game documents.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports the application as oslist windows,linux with x86_64 depots
+    (1006 for the Linux content, 1004 for the Windows content, 376031 for the
+    shared content) and no arm64 architecture. The game ships no arm64 binary,
+    and nothing was attempted with box64.
+
+# The application's own files install at the root of the instance directory:
+# SteamCMD's force_install_dir is the instance root, so the game's ShooterGame
+# tree lands directly under it. The seed template's "376030/" prefix is AMP's
+# per-app subdirectory, not SteamCMD's layout.
+steam:
+  app_id: 376030
+  install_dir: .
+
+runtime:
+  executable: ShooterGame/Binaries/Linux/ShooterGameServer
+  # Steam's own launch entry for windows names this binary, so the Windows lane
+  # is the same program under the same name in the Win64 directory.
+  windows_executable: ShooterGame/Binaries/Win64/ShooterGameServer.exe
+  # The game's own systemd unit sets this and says why: without a working
+  # directory of ShooterGame/Binaries/Linux, the server fails to download mods
+  # when -automanagedmods is passed. The Windows binary lives in Binaries/Win64,
+  # so the working directory is named per platform for the same reason the
+  # settings files are.
+  working_dir: ShooterGame/Binaries/Linux
+  working_dirs: { windows-amd64: ShooterGame/Binaries/Win64 }
+  args:
+    # One argv entry, deliberately. Everything after the map name is a URL the
+    # game splits on "?", and the panel joins argv with spaces: a split string
+    # would end the URL at the first space and leave the rest as stray
+    # arguments. Every option here is one the game documents as settable on the
+    # command line, and the command line takes precedence over the ini files, so
+    # a port the panel allocated is the port the server binds.
+    #
+    # ServerAdminPassword is the last option on purpose: the Ascended build,
+    # which shares this launch parser, is documented to fold every later option
+    # into the password, and putting it last costs nothing on Evolved. RCONEnabled
+    # needs the password, and the module's RCON console reads the same variable.
+    - "{{ .map }}?listen?Port={{ .game_port }}?QueryPort={{ .query_port }}?RCONEnabled=True?RCONPort={{ .rcon_port }}?MaxPlayers={{ .max_players }}?SessionName={{ .session_name }}?ServerAdminPassword={{ .admin_password }}"
+    # Writes the admin log the RCON console's getgamelog command reads, and
+    # prints it to the console the panel captures.
+    - -servergamelog
+    # Lets the server install and update the Workshop items the activation list
+    # names, so the panel never has to copy mod files itself.
+    - -automanagedmods
+  stop:
+    # The game's own systemd unit stops the server with "kill -s INT", and the
+    # server saves the world as part of a graceful shutdown. The timeout is
+    # generous because a large save is the slow part of that shutdown.
+    signal: SIGINT
+    timeout: 120s
+  ready_delay: 10s
+
+ports:
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  # The peer port has no setting and no launch flag: the game always binds the
+  # game port plus one.
+  - { key: peer, label: Peer, protocol: udp, derive: { from: game, offset: 1 } }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+  - { key: rcon, label: RCON, default: 27020, protocol: tcp }
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Difficulty and rates
+  - name: Creatures and breeding
+  - name: Structures and world
+
+variables:
+  # Argument-backed: the value reaches the game on the launch line, which is
+  # also where the game documents it.
+  - key: map
+    label: Map
+    description: >-
+      Level to load, as the game names it. The official levels are TheIsland,
+      TheCenter, ScorchedEarth_P, Ragnarok, Aberration_P, Extinction,
+      Valguero_P, Genesis, Gen2, CrystalIsles, LostIsland, Fjordur, Aquatica
+      and the generated PGARK. A map added by a mod uses the mod's own level
+      name.
+    type: string
+    required: true
+    default: TheIsland
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[A-Za-z0-9_][A-Za-z0-9_.-]*$'
+  - key: session_name
+    label: Server name
+    description: >-
+      Name the server is listed under in the in-game browser and the Steam
+      server list. The game generates a random "ARK #" name when it has none,
+      so the panel always passes one: with no value a server is renamed on every
+      start, which loses it in a browser full of ARK servers.
+    type: string
+    required: true
+    default: Gamekeeper ARK server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 128
+      # Spaces are fine inside one argv entry; "?" and "&" end or split the URL
+      # the game parses, and a line break cannot cross it either.
+      pattern: '^[^\x00\r\n?&]+$'
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many survivors may be connected at once. The game's own default is 70
+      and the value is on the launch line so the panel's number is the one the
+      server uses.
+    type: int
+    default: 70
+    group: Server
+    validation:
+      min: 1
+      max: 200
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Administrator password, used by the in-game enablecheats command and by
+      this module's RCON console, which shares it because the game has one
+      password for both. It is on the launch line, where any process owner on
+      the host can read it, exactly as the game itself requires; spaces,
+      question marks and ampersands would split the option chain.
+    type: password
+    required: true
+    group: Access
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^\x00\r\n ?&=]+$'
+  - key: server_password
+    label: Join password
+    description: >-
+      Password a survivor must enter to join. Empty means anyone can join. The
+      game keeps it in plain text in its own settings file, so the panel stores
+      it as an ordinary value rather than as a secret.
+    type: string
+    default: ""
+    group: Access
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: ServerPassword
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+
+  # Everything below is file-backed. GameUserSettings.ini carries the section
+  # [ServerSettings]; Game.ini carries the game mode's own section, which the
+  # game writes as [/Script/ShooterGame.ShooterGameMode] and documents in lower
+  # case. The writer matches a section without regard to case, so a hand-written
+  # header is found instead of a second one being appended.
+  - key: server_pve
+    label: PvE mode
+    description: >-
+      Turn player-versus-player combat off: survivors cannot damage each other,
+      their tames or their structures. The setting works on both board types and
+      takes effect on the next start.
+    type: bool
+    default: false
+    group: Difficulty and rates
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: serverPVE
+  - key: difficulty_offset
+    label: Difficulty offset
+    description: >-
+      Fraction of the difficulty scale the map starts at, from 0 to 1. The game
+      multiplies it into wild creature levels; the official difficulty override
+      below takes over when it is not zero.
+    type: string
+    default: "1.0"
+    group: Difficulty and rates
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: DifficultyOffset
+    validation:
+      max_length: 8
+      pattern: '^(0(\.[0-9]+)?|1(\.0+)?)$'
+  - key: override_official_difficulty
+    label: Official difficulty override
+    description: >-
+      Wild creature level ceiling, as the official difficulty value. Zero
+      disables the override and leaves the offset above in charge; 5 is the
+      official setting and lets common creatures spawn up to level 150.
+    type: string
+    default: "0.0"
+    group: Difficulty and rates
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: OverrideOfficialDifficulty
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: xp_multiplier
+    label: Experience multiplier
+    description: >-
+      Scales experience from every source for survivors and for the creatures
+      they own. 1.0 is the game's own rate.
+    type: string
+    default: "1.0"
+    group: Difficulty and rates
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: XPMultiplier
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: taming_speed_multiplier
+    label: Taming speed
+    description: >-
+      Scales how fast passive and knockout taming fill. Higher is faster; 1.0 is
+      the game's own rate.
+    type: string
+    default: "1.0"
+    group: Difficulty and rates
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: TamingSpeedMultiplier
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: harvest_amount_multiplier
+    label: Harvest amount
+    description: >-
+      Scales how many resources a swing yields. 1.0 is the game's own rate.
+    type: string
+    default: "1.0"
+    group: Difficulty and rates
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: HarvestAmountMultiplier
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: dino_count_multiplier
+    label: Creature spawn density
+    description: >-
+      Scales how many wild creatures the map populates. Raising it costs the
+      host more memory and CPU; 1.0 is the game's own density.
+    type: string
+    default: "1.0"
+    group: Difficulty and rates
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: DinoCountMultiplier
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: item_stack_size_multiplier
+    label: Stack size
+    description: >-
+      Scales the stack size of every item whose own stack is larger than one.
+      1.0 keeps the game's values.
+    type: string
+    default: "1.0"
+    group: Difficulty and rates
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: ItemStackSizeMultiplier
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+
+  - key: max_tamed_dinos
+    label: Tamed creature cap
+    description: >-
+      How many tamed creatures the whole server may hold. 5000 is the game's own
+      cap and the official servers' limit; 0 removes the cap.
+    type: int
+    default: 5000
+    group: Creatures and breeding
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: MaxTamedDinos
+    validation:
+      min: 0
+      max: 1000000
+  - key: max_personal_tamed_dinos
+    label: Tamed creatures per tribe
+    description: >-
+      Per-tribe share of that cap. 0 is the game's own value and disables the
+      per-tribe limit, leaving only the server cap above.
+    type: int
+    default: 0
+    group: Creatures and breeding
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: MaxPersonalTamedDinos
+    validation:
+      min: 0
+      max: 1000000
+  - key: baby_mature_speed_multiplier
+    label: Maturation speed
+    description: >-
+      Scales how fast a baby grows to adult. Higher is faster; 1.0 is the
+      game's own rate.
+    type: string
+    default: "1.0"
+    group: Creatures and breeding
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /script/shootergame.shootergamemode
+      key: BabyMatureSpeedMultiplier
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: mating_interval_multiplier
+    label: Mating interval
+    description: >-
+      Scales the wait between two matings of the same creature pair. Higher
+      waits longer; 1.0 is the game's own interval.
+    type: string
+    default: "1.0"
+    group: Creatures and breeding
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /script/shootergame.shootergamemode
+      key: MatingIntervalMultiplier
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: egg_hatch_speed_multiplier
+    label: Egg hatch speed
+    description: >-
+      Scales how fast an egg incubates. Higher is faster; 1.0 is the game's own
+      rate.
+    type: string
+    default: "1.0"
+    group: Creatures and breeding
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /script/shootergame.shootergamemode
+      key: EggHatchSpeedMultiplier
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: baby_cuddle_interval_multiplier
+    label: Imprint interval
+    description: >-
+      Scales how often a baby wants attention for imprinting. Below 1 asks more
+      often, which is how a small private server keeps imprinting reachable.
+    type: string
+    default: "1.0"
+    group: Creatures and breeding
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /script/shootergame.shootergamemode
+      key: BabyCuddleIntervalMultiplier
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: baby_imprinting_stat_scale_multiplier
+    label: Imprint stat bonus
+    description: >-
+      Scales how much the imprint bonus raises a creature's stats. 0 disables
+      the bonus without disabling imprinting itself.
+    type: string
+    default: "1.0"
+    group: Creatures and breeding
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /script/shootergame.shootergamemode
+      key: BabyImprintingStatScaleMultiplier
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+
+  - key: the_max_structures_in_range
+    label: Structures in one area
+    description: >-
+      How many structures a tribe may place within one another's range. 10500 is
+      the game's own value; a lower number is the usual way to protect a small
+      server's performance and its land.
+    type: int
+    default: 10500
+    group: Structures and world
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: TheMaxStructuresInRange
+    validation:
+      min: 1
+      max: 1000000
+  - key: disable_structure_decay_pve
+    label: No PvE structure decay
+    description: >-
+      Stop abandoned structures decaying on a PvE server. On by default in the
+      game's own file, which means a busy server keeps every ruin ever built.
+    type: bool
+    default: false
+    group: Structures and world
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: DisableStructureDecayPvE
+  - key: disable_dino_decay_pve
+    label: No PvE creature decay
+    description: >-
+      Stop abandoned tames decaying on a PvE server. Leaving it off lets the
+      server reclaim the tames of players who never come back.
+    type: bool
+    default: false
+    group: Structures and world
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: DisableDinoDecayPvE
+  - key: prevent_offline_pvp
+    label: Offline raiding protection
+    description: >-
+      Make a tribe's survivors, creatures and structures invulnerable while all
+      of its members are offline. The game's own default is off.
+    type: bool
+    default: false
+    group: Structures and world
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: PreventOfflinePvP
+  - key: prevent_offline_pvp_interval
+    label: Offline protection delay
+    description: >-
+      Seconds after the last tribe member logs off before that protection
+      starts. 0 makes it immediate, which the game's reference notes is heavier
+      on the host than a short delay.
+    type: string
+    default: "0.0"
+    group: Structures and world
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: PreventOfflinePvPInterval
+    validation:
+      max_length: 10
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: auto_save_period_minutes
+    label: Autosave interval
+    description: >-
+      Minutes between the server's own world saves. The game's value is 15; a
+      shorter interval bounds what a crash can lose and costs disk writes.
+    type: string
+    default: "15.0"
+    group: Structures and world
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: AutoSavePeriodMinutes
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: resources_respawn_period_multiplier
+    label: Resource respawn time
+    description: >-
+      Scales how long a harvested resource node takes to come back. Higher waits
+      longer; 1.0 is the game's own period.
+    type: string
+    default: "1.0"
+    group: Structures and world
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: ResourcesRespawnPeriodMultiplier
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: day_cycle_speed_scale
+    label: Day and night cycle speed
+    description: >-
+      Scales the whole day-and-night cycle. 1.0 is the game's rate; the game's
+      reference gives about 0.035 for a real-time 24-hour cycle.
+    type: string
+    default: "1.0"
+    group: Structures and world
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: DayCycleSpeedScale
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: night_time_speed_scale
+    label: Night length
+    description: >-
+      Scales the night against the day: below 1 lengthens the night. It divides
+      the same clock as the cycle speed above.
+    type: string
+    default: "1.0"
+    group: Structures and world
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: NightTimeSpeedScale
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: admin_logging
+    label: Log admin commands to chat
+    description: >-
+      Show every admin command in the in-game chat, so a tribe can see what was
+      done on its server.
+    type: bool
+    default: false
+    group: Structures and world
+    file:
+      path: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+      paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+      format: ini
+      section: ServerSettings
+      key: AdminLogging
+
+install:
+  - { type: steamcmd }
+  # Each platform's settings directory, so the first save has somewhere to land
+  # before the server has written its own files.
+  - { type: mkdir, path: ShooterGame/Saved/Config/LinuxServer, platforms: [linux-amd64] }
+  - { type: mkdir, path: ShooterGame/Saved/Config/WindowsServer, platforms: [windows-amd64] }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  # The server reads nothing from standard input. Its remote console is RCON on
+  # the rcon port, which is the Source protocol; RCONEnabled=True and the port
+  # are on the launch line, and the password is the administrator password
+  # above, which the game shares between enablecheats and RCON.
+  mode: rcon
+  rcon:
+    port_key: rcon
+    password_variable: admin_password
+
+queries:
+  # Steam's server browser reads the query port with the A2S protocol, which is
+  # what the game documents that port for.
+  - { type: a2s, port_key: query, timeout: 3s }
+
+backup:
+  # The game's own backup advice is the whole Saved tree: tribe, player and
+  # world data, the config files and cluster data. The log directory is the one
+  # part a restore does not need.
+  include:
+    - ShooterGame/Saved
+  exclude:
+    - ShooterGame/Saved/Logs
+
+health:
+  # No probe: the server answers A2S on the query port, but at this module's
+  # verification tier nobody has watched it do so, and a readiness probe that is
+  # wrong keeps a healthy server marked starting. The game prints this line when
+  # its world has loaded; on the Ascended build a later line announces that the
+  # server is advertising for join, and no Evolved log puts anything after this
+  # one, so this is the marker the module can stand behind.
+  type: none
+  log_pattern: 'has successfully started!'
+  # A first start generates the world; real logs show a full startup of one to
+  # nine minutes depending on the map and the host.
+  ready_timeout: 20m
+
+mods:
+  # The server loads Workshop items itself; nothing here is a loader the panel
+  # injects. ActiveMods is the game's own ordered list: Workshop published-file
+  # ids, left to right, with the left-most entry winning ties. -automanagedmods
+  # on the launch line is what lets the server install and update what the list
+  # names. The second, separate download list — [ModInstaller] ModIDS= in
+  # Game.ini, one id per repeated line — is not expressible as one key, so the
+  # module leaves it alone; a file with those lines survives every save.
+  loader: none
+  sources:
+    - { provider: workshop, app_id: 346110 }
+    - { provider: manual }
+  activation:
+    mode: list
+    file: ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini
+    # The ordered list is the same [ServerSettings] key in the file this platform
+    # reads, so the Windows server gets its own file edited rather than the
+    # Linux one.
+    paths: {windows-amd64: ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini}
+    format: ini
+    section: ServerSettings
+    key: ActiveMods
+    entry: workshop
+    separator: ","
+
+workshop:
+  # Workshop items belong to the game's own application, not the server tool's:
+  # 346110 is the client app, which is where ARK mods are published and where
+  # the server's own downloader looks.
+  enabled: true
+  app_id: 346110
+  mod_dir: ShooterGame/Content/Mods

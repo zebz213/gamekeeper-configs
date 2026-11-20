@@ -1,0 +1,304 @@
+schema: 1
+id: just-cause-3
+name: "Just Cause 3 Multiplayer"
+version: 1.0.0
+homepage: https://just-cause.mp
+description: >-
+  Just Cause 3 Multiplayer dedicated server, the free Steam Tool app 619960 for
+  the JC3MP mod. Steam publishes a Linux depot (619962) and a Windows depot
+  (619961), so both platforms are claimed and one launch line runs either: the
+  binary is started with no arguments at all and reads everything from
+  config.json in the directory it starts in. The panel binds the name,
+  description, join password, host, player cap, tick rate, browser announce flag
+  and all four sockets into that file, and the four sockets are port-carrying
+  variables so the number the panel allocates is the number the server binds.
+  Readiness is the line the server prints once it is accepting connections, and
+  the console is the server's own stdin.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 619960 lists depot 619962 for linux and 619961 for windows, both x86_64
+    server builds, beside the borrowed Steam client depots 1004 and 1006. No
+    arm64 depot is published and nothing here claims one.
+
+# Read from api.steamcmd.net/v1/info/619960 on 2026-11-18: type Tool,
+# freetodownload 1. Depot 619962 is the Linux content (244,592,479 bytes) and
+# depot 619961 the Windows content (227,466,762); the borrowed Linux Steam
+# library depot 1006 from app 1007 adds 111,284,048, so a Linux install measures
+# 355,876,527 bytes and a Windows install 295,329,898 with the borrowed 1004
+# (67,863,136). The catalogue row carries the larger, Linux figure because a
+# host needs room for whichever platform it deploys. The game itself is app
+# 619910. The batch card expected a Windows-only depot; the run disproved that,
+# 619962 is a linux depot with a real manifest, so Linux is claimed too.
+steam:
+  app_id: 619960
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 619960 }
+update:
+  - { type: steamcmd, app_id: 619960, validate: true }
+
+runtime:
+  # Launched with no arguments. The server reads config.json from the
+  # directory that holds the Server binary - the instance root here - and
+  # writes a default file if none exists; `--config=<path>` is the game's own
+  # override, and nothing in this module needs it.
+  executable: Server
+  windows_executable: Server.exe
+  working_dir: .
+  args: []
+  env:
+    # The server initialises the Steam client as the game app, not as the Tool.
+    SteamAppId: "619910"
+    # The depot carries the Steam client library at the install root and in
+    # linux64/; both are named so a path that is not there is ignored.
+    LD_LIBRARY_PATH: "{{ .install_dir }}:{{ .install_dir }}/linux64"
+  stop:
+    # The game's own graceful stop is a console command - `quit` or `exit` -
+    # and this schema has no stop command, so this is the supervisor's SIGTERM
+    # with the vendor template's thirty-second timeout, not the game's own
+    # shutdown. An operator who wants that shutdown types `quit` in the Console
+    # tab first. See docs/games/just-cause-3.md.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The mod's own numbers. Game traffic is TCP only; the query and HTTP sockets
+  # are declared on both protocols because the vendor's port table lists them
+  # that way. steamPort is written into config.json, but the game's network page
+  # names only the game, query and HTTP ports as things to allow, so 4202 is
+  # reserved to keep two instances from writing the same value rather than
+  # proven bound. Only the TCP twin of each socket carries a value into
+  # config.json - the file has one key per socket, not one per protocol.
+  - { key: game, label: Game, protocol: tcp, default: 4200 }
+  - { key: query, label: Query (TCP), protocol: tcp, default: 4201 }
+  - { key: query_udp, label: Query (UDP), protocol: udp, default: 4201 }
+  - { key: steam, label: Steam (TCP), protocol: tcp, default: 4202 }
+  - { key: steam_udp, label: Steam (UDP), protocol: udp, default: 4202 }
+  - { key: http, label: HTTP (TCP), protocol: tcp, default: 4203 }
+  - { key: http_udp, label: HTTP (UDP), protocol: udp, default: 4203 }
+
+variable_groups:
+  - name: Server listing
+  - name: Ports
+  - name: Access
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server listing
+  #
+  # Every key here is one entry of config.json, the flat file the server reads
+  # at start. The panel edits one key in place and leaves every key it does not
+  # declare exactly where the file has it.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under. Written to config.json as `name`.
+    type: string
+    required: true
+    default: "Just Cause 3 Server"
+    group: Server listing
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\\\x00\r\n]+$'
+    file:
+      path: config.json
+      format: json
+      key: name
+
+  - key: description
+    label: Description
+    description: >-
+      The line the server browser shows under the name. Written to config.json as
+      `description`; the vendor template's own default is a placeholder, so this
+      one is blank.
+    type: string
+    group: Server listing
+    validation:
+      max_length: 128
+      pattern: '^[^"\\\x00\r\n]*$'
+    file:
+      path: config.json
+      format: json
+      key: description
+
+  - key: announce
+    label: Announce to the server browser
+    description: >-
+      Publishes the server through Steam's public list, which needs a reachable
+      public IPv4 address. The mod ships it off, and off is the default here so a
+      fresh instance is not advertised before its operator asks. Written to
+      config.json as the JSON boolean `announce`.
+    type: bool
+    default: false
+    group: Server listing
+    file:
+      path: config.json
+      format: json
+      key: announce
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players the server admits at once; thirty-two is the server's
+      documented default. The game states no ceiling, so the cap here is the
+      panel's own guard. Written to config.json as `maxPlayers`.
+    type: int
+    default: 32
+    group: Server listing
+    validation: { min: 1, max: 64 }
+    file:
+      path: config.json
+      format: json
+      key: maxPlayers
+
+  - key: max_tick_rate
+    label: Maximum tick rate
+    description: >-
+      The most server ticks per second, which is also the server's frame cap;
+      sixty is the mod's own value. Raising it costs CPU per player. Written to
+      config.json as `maxTickRate`.
+    type: int
+    default: 60
+    group: Server listing
+    validation: { min: 10, max: 240 }
+    file:
+      path: config.json
+      format: json
+      key: maxTickRate
+
+  # ---------------------------------------------------------------------------
+  # Ports
+  #
+  # config.json holds the only copy of these numbers: the server takes no
+  # arguments. Each variable carries a declared port, so the allocation is the
+  # value written on every save and the field is read-only in the panel.
+  # ---------------------------------------------------------------------------
+  - key: game_socket
+    label: Game port
+    description: >-
+      The TCP port the mod accepts game traffic on. Written to config.json as
+      `port`.
+    type: int
+    port: game
+    group: Ports
+    file:
+      path: config.json
+      format: json
+      key: port
+
+  - key: query_socket
+    label: Query port
+    description: >-
+      The port the server answers its own query protocol on, bound on TCP and
+      UDP. Written to config.json as `queryPort`.
+    type: int
+    port: query
+    group: Ports
+    file:
+      path: config.json
+      format: json
+      key: queryPort
+
+  - key: steam_socket
+    label: Steam port
+    description: >-
+      The port the server writes as `steamPort`. The game's own network page says
+      Steam initialisation uses the game port and the query port, so this value
+      is reserved for the file rather than proven in use. Written to config.json
+      as `steamPort`.
+    type: int
+    port: steam
+    group: Ports
+    file:
+      path: config.json
+      format: json
+      key: steamPort
+
+  - key: http_socket
+    label: HTTP port
+    description: >-
+      The port clients fetch server packages from, bound on TCP and UDP. Written
+      to config.json as `httpPort`.
+    type: int
+    port: http
+    group: Ports
+    file:
+      path: config.json
+      format: json
+      key: httpPort
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: host
+    label: Bind address
+    description: >-
+      The address the server binds its sockets to. Zeroes means every interface,
+      which is what a panel host with one address wants; a host with several
+      addresses sets one of them here. Written to config.json as `host`.
+    type: string
+    default: "0.0.0.0"
+    group: Access
+    validation:
+      pattern: '^(\d{1,3}\.){3}\d{1,3}$'
+    file:
+      path: config.json
+      format: json
+      key: host
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player types to join; empty leaves the server open. Written to
+      config.json as `password` and masked by the panel.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^"\\\x00\r\n]*$'
+    file:
+      path: config.json
+      format: json
+      key: password
+
+mods:
+  # A JC3MP server's content is packages: each one a folder holding a
+  # package.json and a main script, dropped under packages/ in the instance
+  # root. The server loads every folder in that tree and falls back to the
+  # bundled data/example-server-packages only while packages/ is missing or
+  # empty, so presence is the activation and there is no ordered list to write.
+  # No activation block is declared for that reason. Steam Workshop is not a
+  # store here: app 619910's Workshop belongs to the game client, and the
+  # server never reads it, so a manual upload into packages/ is the one store
+  # the panel can offer. See docs/games/just-cause-3.md.
+  loader: none
+  sources:
+    - provider: manual
+
+health:
+  # Readiness is the line the server prints once it is accepting connections.
+  # The vendor template's own AppReadyRegex; nothing here measured it.
+  type: none
+  log_pattern: 'Server successfully started up, awaiting connects\.\.\.$'
+  interval: 1s
+  ready_timeout: 5m
+
+console:
+  # The game's own console takes `restart_package <name>`, `restart`, `perf`,
+  # `stats` and `exit`/`quit` on stdin. There is no RCON listener in the mod,
+  # and the vendor template's admin method is STDIO for the same reason.
+  mode: stdin
+
+backup:
+  # The depot is re-downloadable. What an operator cannot get back is the config
+  # file the panel edits and the packages they installed into the server.
+  include:
+    - config.json
+    - packages
+  exclude:
+    - logs

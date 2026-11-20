@@ -1,0 +1,457 @@
+schema: 1
+id: nuclear-option
+name: Nuclear Option
+version: 1.0.0
+homepage: https://www.nuclearoption.dev/
+description: >-
+  Nuclear Option dedicated server, the free Steam Tool app 3930080 for game app
+  2168680. The depot carries a native Linux server beside the Windows one, run
+  from the app's own directory. Every setting is a member of
+  DedicatedServerConfig.json - the two sockets sit under Port and QueryPort
+  objects, the mission rotation is an array of mission keys, and the vote-kick
+  rules are a nested object - so the module renders the whole document instead
+  of binding members one by one. Readiness is the network manager's own "Server
+  finished loading" line.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam app 3930080 lists Linux depot 3930081 and Windows depot 3930082, both
+    x86-64, and no arm64 depot. No arm64 host is claimed.
+
+# Read from api.steamcmd.net/v1/info/3930080 on 2026-11-18: type Tool ("Nuclear
+# Option Dedicated Server"), freetodownload 1, public build 26327503 and 0.34.2
+# and 0.34.5 branches. Depot 3930081 is the Linux build (903,892,853 bytes) and
+# 3930082 the Windows one (916,979,101); 1006 is the borrowed Linux Steam
+# library depot (111,284,048) from app 1007. A Linux install therefore measures
+# 1,015,176,901 bytes, the figure the catalogue row carries. The server
+# authenticates as the game, app 2168680; the app's own Steam install directory
+# is "NuclearOptionServer", but SteamCMD's +force_install_dir, which the panel
+# passes, installs the depot straight into the directory the module names.
+steam:
+  app_id: 3930080
+  install_dir: 3930080
+
+install:
+  - { type: steamcmd, app_id: 3930080 }
+update:
+  - { type: steamcmd, app_id: 3930080, validate: true }
+
+runtime:
+  # The native server binary, relative to the instance root.
+  executable: 3930080/NuclearOptionServer.x86_64
+  windows_executable: 3930080/NuclearOptionServer.exe
+  working_dir: 3930080
+  env:
+    # The vendor's own loader settings: the native libraries live under linux64/
+    # beside the binary, which a plain invocation does not search. Windows finds
+    # its own libraries beside the executable and ignores this variable.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/3930080/linux64:{{ .install_dir }}/3930080"
+    # The server authenticates as the game, not as the dedicated-server Tool.
+    SteamAppId: "2168680"
+  args:
+    # The vendor's own line: -logFile - writes the log to standard output, which
+    # is where the panel reads it. The frame limiter is the one setting the
+    # launch line carries; everything else is in the JSON document.
+    - -logFile
+    - "-"
+    - -limitframerate
+    - "{{ .max_framerate }}"
+  stop:
+    # The server has no console shutdown command; the signal is the stop.
+    signal: SIGTERM
+    timeout: 45s
+
+ports:
+  # Both sockets are UDP: the game on the first, the server's Steam query reply
+  # on the second.
+  - { key: game, label: Game traffic, protocol: udp, default: 7777 }
+  - { key: query, label: Query traffic, protocol: udp, default: 7778 }
+
+queries:
+  # The vendor's guide checks reachability by querying the query port with a
+  # Steam server query tool, so the player list comes from the same A2S answer.
+  - { type: a2s, port_key: query, timeout: 3s }
+
+variable_groups:
+  - name: Server
+  - name: Missions
+  - name: Access
+  - name: Vote kick
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every variable in this module reaches the game through the rendered
+  # DedicatedServerConfig.json: the document nests the sockets in objects, keeps
+  # the rotation as an array and the vote-kick rules as an object, so a member
+  # binding cannot address the whole file and the panel writes it whole.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server browser shows, written to DedicatedServerConfig.json as
+      ServerName.
+    type: string
+    required: true
+    default: "Nuclear Option Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must present, written to DedicatedServerConfig.json as
+      Password. Empty leaves the server open.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, written to DedicatedServerConfig.json as
+      MaxPlayers. Shockfront's guide gives no hard ceiling but warns that a
+      count over 16 shows players a performance warning in the server list, and
+      that the server simulates every unit in the mission, so a larger number
+      wants the hardware to match.
+    type: int
+    default: 16
+    group: Server
+    validation: { min: 1 }
+
+  - key: hidden
+    label: Hide from the server browser
+    description: >-
+      Keeps the server out of the public server list, written to
+      DedicatedServerConfig.json as Hidden. A hidden server is still reachable
+      by address and port.
+    type: bool
+    default: false
+    group: Server
+
+  - key: modded
+    label: Modded server
+    description: >-
+      Marks the server as running server-side mods that change gameplay, written
+      to DedicatedServerConfig.json as ModdedServer.
+    type: bool
+    default: false
+    group: Server
+
+  - key: no_player_stop_time
+    label: Idle unload delay (seconds)
+    description: >-
+      Seconds the server waits after the last player leaves before unloading the
+      current mission, written to DedicatedServerConfig.json as
+      NoPlayerStopTime.
+    type: int
+    default: 30
+    group: Server
+    unit: seconds
+    validation: { min: 0 }
+
+  - key: post_mission_delay
+    label: Delay after a mission (seconds)
+    description: >-
+      Seconds the server waits after a mission ends before loading the next one
+      in the rotation, written to DedicatedServerConfig.json as
+      PostMissionDelay.
+    type: int
+    default: 30
+    group: Server
+    unit: seconds
+    validation: { min: 0 }
+
+  # ---------------------------------------------------------------------------
+  # Missions
+  # ---------------------------------------------------------------------------
+  - key: rotation_type
+    label: Rotation order
+    description: >-
+      How the next mission is chosen, written to DedicatedServerConfig.json as
+      RotationType. 0 plays the list in order; 1 picks any mission at random and
+      can repeat one immediately; 2 shuffles the list and plays every mission
+      before the shuffle repeats.
+    type: select
+    default: "0"
+    options: ["0", "1", "2"]
+    group: Missions
+
+  - key: mission_rotation
+    label: Mission rotation
+    description: >-
+      The missions the server cycles through, one per line as Group:Name, or
+      Group:Name:MaxTime for an entry with its own time limit in seconds.
+      Written to DedicatedServerConfig.json as the MissionRotation array. Group
+      is BuiltIn, Default or Tutorial for a mission shipped in the game files,
+      User for a folder in the mission directory, or Workshop for a Steam
+      Workshop item named by its numeric id. A mission name may contain spaces
+      but not a colon. The first line is the mission the server starts on, and
+      an entry without a time limit gets 7200 seconds.
+    type: string
+    list: true
+    required: true
+    default: |-
+      BuiltIn:Escalation
+      BuiltIn:Terminal Control
+    group: Missions
+    validation:
+      pattern: '^((BuiltIn|Default|Tutorial|User|Workshop):[^:\n]+(:\d+(\.\d+)?)?)(\n+((BuiltIn|Default|Tutorial|User|Workshop):[^:\n]+(:\d+(\.\d+)?)?))*\n*$'
+
+  - key: mission_directory
+    label: Mission directory
+    description: >-
+      Absolute path of the folder User-group missions load from, written to
+      DedicatedServerConfig.json as MissionDirectory; the server reads a mission
+      called name from <folder>/name/name.json. Shockfront's guide asks for a
+      full path. Empty writes an empty string, which leaves the server without a
+      custom mission folder - the built-in groups need none.
+    type: string
+    default: ""
+    group: Missions
+    validation:
+      max_length: 512
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: disable_error_kick
+    label: Never kick players for errors
+    description: >-
+      By default the server kicks a player who causes an error, to keep the
+      mission stable. Setting this writes DisableErrorKick true, which stops
+      that for every player.
+    type: bool
+    default: false
+    group: Access
+
+  - key: ban_list_paths
+    label: Ban list files
+    description: >-
+      Files of SteamIDs to block, one path per line, written to
+      DedicatedServerConfig.json as BanListPaths. A relative path is read from
+      the server's own directory; an absolute one is read where it points. The
+      game's own default names ban_list.txt.
+    type: string
+    list: true
+    default: ban_list.txt
+    group: Access
+    validation:
+      max_length: 1024
+
+  - key: error_kick_immune_paths
+    label: Error-kick immune lists
+    description: >-
+      Files of SteamIDs that are never kicked for causing an error, even with
+      the option above off, one path per line, written to
+      DedicatedServerConfig.json as ErrorKickImmuneListPaths.
+    type: string
+    list: true
+    default: ""
+    group: Access
+    validation:
+      max_length: 1024
+
+  # ---------------------------------------------------------------------------
+  # Vote kick
+  #
+  # The whole VoteKick object. A player who is voted out is blocked until the
+  # next mission starts, and the auto-ban threshold below is what makes it
+  # permanent.
+  # ---------------------------------------------------------------------------
+  - key: vote_kick_enabled
+    label: Allow vote kicks
+    description: >-
+      Lets players start a vote to kick another player, written to
+      DedicatedServerConfig.json as VoteKick.Enabled.
+    type: bool
+    default: true
+    group: Vote kick
+
+  - key: vote_kick_pass_ratio
+    label: Votes needed to pass
+    description: >-
+      Fraction of the other voters that has to agree, written to
+      DedicatedServerConfig.json as VoteKick.PassRatio. 0.6 is 60% of the
+      voters, not counting the player being voted on.
+    type: string
+    default: "0.6"
+    group: Vote kick
+    validation:
+      pattern: '^(0(\.[0-9]+)?|1(\.0*)?)$'
+
+  - key: vote_kick_min_votes
+    label: Minimum votes
+    description: >-
+      Total votes a kick needs before the result counts, written to
+      DedicatedServerConfig.json as VoteKick.MinVotes.
+    type: int
+    default: 3
+    group: Vote kick
+    validation: { min: 1 }
+
+  - key: vote_kick_auto_ban_threshold
+    label: Kicks before a permanent ban
+    description: >-
+      How many times a player may be voted out before the server bans them
+      permanently, written to DedicatedServerConfig.json as
+      VoteKick.AutoBanThreshold.
+    type: int
+    default: 3
+    group: Vote kick
+    validation: { min: 1 }
+
+  - key: vote_kick_duration
+    label: Vote window (seconds)
+    description: >-
+      How long a vote stays open, written to DedicatedServerConfig.json as
+      VoteKick.VoteDuration.
+    type: int
+    default: 45
+    group: Vote kick
+    unit: seconds
+    validation: { min: 1 }
+
+  - key: vote_kick_resolution_display
+    label: Result display time (seconds)
+    description: >-
+      How long the result of a vote stays on screen, written to
+      DedicatedServerConfig.json as VoteKick.ResolutionDisplayTime.
+    type: int
+    default: 20
+    group: Vote kick
+    unit: seconds
+    validation: { min: 0 }
+
+  - key: vote_kick_new_vote_lockout
+    label: Lockout after a vote (seconds)
+    description: >-
+      Seconds after a vote finishes before anyone may start another one,
+      written to DedicatedServerConfig.json as VoteKick.NewVoteLockout.
+    type: int
+    default: 10
+    group: Vote kick
+    unit: seconds
+    validation: { min: 0 }
+
+  - key: vote_kick_requester_cooldown
+    label: Requester cooldown (seconds)
+    description: >-
+      Seconds before the player who started a vote may start another,
+      written to DedicatedServerConfig.json as VoteKick.RequesterCooldown.
+    type: int
+    default: 300
+    group: Vote kick
+    unit: seconds
+    validation: { min: 0 }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_framerate
+    label: Frame rate cap
+    description: >-
+      Frames per second the server simulates at most, passed on the launch line
+      as -limitframerate. The vendor's own run line passes 30.
+    type: int
+    default: 30
+    group: Launch
+    validation: { min: 0 }
+    flag: -limitframerate
+
+# The whole configuration document, with every key Shockfront's server guide
+# documents. The server reads it from its own directory; both sockets are the
+# panel's allocations written into the nested objects with IsOverride true, so
+# the numbers in this file are the ones the host opened. The rotation is a list
+# of the operator's missions; an unlisted entry keeps the 7200-second default
+# the game ships with.
+config:
+  - path: 3930080/DedicatedServerConfig.json
+    mode: "0644"
+    template: |
+      {
+        "MissionDirectory": {{ quote .mission_directory }},
+        "ModdedServer": {{ .modded }},
+        "Hidden": {{ .hidden }},
+        "ServerName": {{ quote .server_name }},
+        "Port": {
+          "IsOverride": true,
+          "Value": {{ .game_port }}
+        },
+        "QueryPort": {
+          "IsOverride": true,
+          "Value": {{ .query_port }}
+        },
+        "Password": {{ quote .join_password }},
+        "MaxPlayers": {{ .max_players }},
+        "BanListPaths": [{{ $bansFirst := true }}{{ range $path := split "\n" .ban_list_paths }}{{ $entry := trim $path }}{{ if $entry }}{{ if not $bansFirst }}, {{ end }}{{ $bansFirst = false }}{{ quote $entry }}{{ end }}{{ end }}],
+        "DisableErrorKick": {{ .disable_error_kick }},
+        "ErrorKickImmuneListPaths": [{{ $immuneFirst := true }}{{ range $path := split "\n" .error_kick_immune_paths }}{{ $entry := trim $path }}{{ if $entry }}{{ if not $immuneFirst }}, {{ end }}{{ $immuneFirst = false }}{{ quote $entry }}{{ end }}{{ end }}],
+        "NoPlayerStopTime": {{ .no_player_stop_time }}.0,
+        "PostMissionDelay": {{ .post_mission_delay }}.0,
+        "RotationType": {{ .rotation_type }},
+        "MissionRotation": [{{ $rotationFirst := true }}{{ range $line := split "\n" .mission_rotation }}{{ $entry := trim $line }}{{ if $entry }}{{ $parts := split ":" $entry }}{{ if not $rotationFirst }},{{ end }}{{ $rotationFirst = false }}
+          {
+            "Key": {
+              "Group": {{ quote (index $parts 0) }},
+              "Name": {{ quote (index $parts 1) }}
+            },
+            "MaxTime": {{ if gt (len $parts) 2 }}{{ index $parts 2 }}{{ else }}7200.0{{ end }}
+          }{{ end }}{{ end }}
+        ],
+        "VoteKick": {
+          "Enabled": {{ .vote_kick_enabled }},
+          "PassRatio": {{ .vote_kick_pass_ratio }},
+          "MinVotes": {{ .vote_kick_min_votes }},
+          "AutoBanThreshold": {{ .vote_kick_auto_ban_threshold }},
+          "VoteDuration": {{ .vote_kick_duration }}.0,
+          "ResolutionDisplayTime": {{ .vote_kick_resolution_display }}.0,
+          "NewVoteLockout": {{ .vote_kick_new_vote_lockout }}.0,
+          "RequesterCooldown": {{ .vote_kick_requester_cooldown }}.0
+        }
+      }
+
+mods:
+  # Nuclear Option mods are BepInEx 5 (Mono) plugins: the loader reads every
+  # assembly under its plugin directory in name order, so there is no activation
+  # list for the panel to edit and the Mods view shows the folder. The module
+  # starts the server itself and does not install BepInEx; the loader is the
+  # operator's (or a package's) to place, exactly as the vendor's template does
+  # when its BepInEx option is off.
+  loader: bepinex
+  plugin_dir: BepInEx/plugins
+  config_dir: BepInEx/config
+  providers: [thunderstore]
+  # The game's own Thunderstore community; a source that serves another game is
+  # hidden by this declaration.
+  sources:
+    - provider: thunderstore
+      community: nuclear-option
+  activation:
+    mode: folder
+
+health:
+  # Readiness is the network manager's own line once the mission is loaded.
+  type: none
+  log_pattern: 'Server finished loading'
+  interval: 2s
+  ready_timeout: 5m
+
+console:
+  # The server has no console command surface; the signal is the stop.
+  mode: none
+
+backup:
+  # The build comes back with app_update 3930080. What an operator cannot get
+  # back is the configuration document the module writes and any missions kept
+  # in the instance's own missions folder.
+  include:
+    - 3930080/DedicatedServerConfig.json
+    - missions

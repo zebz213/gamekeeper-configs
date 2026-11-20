@@ -1,0 +1,576 @@
+schema: 1
+id: left-4-dead-2
+name: "Left 4 Dead 2"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/550/
+description: >-
+  Left 4 Dead 2 dedicated server, the free Steam Tool app 222860 beside the game
+  app 550. SteamCMD writes the Source engine (srcds_linux and srcds.exe), the
+  shared content depot and the left4dead2/ game tree into the install root, and
+  the server is started with -game left4dead2, the game socket, a client socket,
+  SourceTV, the game mode and a starting map on the command line. The operator
+  surface is left4dead2/cfg/server.cfg, the console script the game executes at
+  start and at every map load; the depot ships none, so the panel writes it from
+  the declarations below and changes only the commands it declares. Readiness is
+  the engine's line once it has registered with Steam, and the panel's console is
+  the engine's standard input.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 222860 lists a Linux depot (222863), a Windows depot (222862) and the
+    shared content depot (222861), all 32-bit x86 builds of the Source engine.
+    The application lists no arm64 depot, no borrowed Steam library depot and no
+    card has attempted a 32-bit x86 server under an emulator, so this module
+    claims no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/222860 on 2026-11-18: type Tool,
+# freetodownload 1, public build 23990100. Depot 222861 is the shared content
+# (9,549,160,153 bytes), 222862 the Windows binaries (161,492,365) and 222863 the
+# Linux ones (243,412,976), so a Linux install measures 9,792,573,129 bytes - the
+# figure the catalogue row carries. Unlike its predecessor the app lists no
+# borrowed Steam library depot (1006), so nothing is added for one. The game
+# itself is app 550, the id the server initialises its Steam session as.
+steam:
+  app_id: 222860
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 222860 }
+  # The depot ships left4dead2/cfg/ with the engine's defaults; server.cfg itself
+  # does not exist until this module's bindings create it on the first save or
+  # start.
+update:
+  - { type: steamcmd, app_id: 222860, validate: true }
+
+runtime:
+  # srcds_linux rather than the depot's srcds_run wrapper: the wrapper restarts a
+  # crashed engine itself, which would race the panel's own restart, and its only
+  # other job is exporting the library path, which is one variable below.
+  executable: srcds_linux
+  windows_executable: srcds.exe
+  working_dir: .
+  env:
+    # The engine opens libtier0_srv.so, libsteam_api.so and the rest from the
+    # install root and bin/, which a Linux loader does not search on its own.
+    LD_LIBRARY_PATH: "{{ .install_dir }}:{{ .install_dir }}/bin"
+    # The server authenticates as the game, 550, not as the Tool it was
+    # installed from.
+    SteamAppId: "550"
+  args:
+    # The panel's console is this process's standard input.
+    - "-console"
+    # The game folder: it names both the directory the engine loads and the
+    # client's own game folder, so it is not optional.
+    - "-game"
+    - "left4dead2"
+    - "-port"
+    - "{{ .game_port }}"
+    # The socket the server's own client side binds; the engine opens UDP 27005
+    # whether or not it is passed, and two instances on one host that both keep
+    # the default fight over it. clientport is a cvar, so it is set with a +
+    # command: measured on this panel's Source 2009 siblings (half-life-2-
+    # deathmatch and day-of-defeat-source) the -clientport spelling left the cvar
+    # at 27005 and held no socket, while +clientport bound the port it was given.
+    # Not measured on this title.
+    - "+clientport"
+    - "{{ .client_port }}"
+    # The port SourceTV would listen on. The engine reads tv_port at start but
+    # tv_enable defaults to 0, so nothing is broadcast until an operator turns it
+    # on from the console; the port is allocated anyway so the firewall already
+    # admits it when they do.
+    - "+tv_port"
+    - "{{ .source_tv_port }}"
+    - "-maxplayers"
+    - "{{ .max_players }}"
+    # Opens the Source RCON listener on the game port for an operator's client.
+    - "-usercon"
+    # The engine's crash handler is the only thing this turns off; a server that
+    # runs under a supervisor has no use for a second one that writes to disk.
+    - "-nobreakpad"
+    # server.cfg is the script the game executes at start and at every map load.
+    - "+exec"
+    - "server.cfg"
+    # The mode is a launcher-flagged cvar: the game's own table flags
+    # mp_gamemode "launcher", which is the flag that says a value is only taken
+    # from the command line, and writes the others through SourceMod's sm_cvar
+    # for that reason. It therefore belongs on this line, not in server.cfg, and
+    # it is set before the map loads so the first chapter opens in it.
+    - "+mp_gamemode"
+    - "{{ .game_mode }}"
+    - "+map"
+    - "{{ .start_map }}"
+    - "+sv_logfile"
+    - "1"
+    - "+log"
+    - "on"
+  stop:
+    # The engine has no handler for either signal and saves nothing on the way
+    # out; the timeout only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, two protocols: game traffic and Steam's A2S queries arrive on
+  # UDP, and the Source RCON listener opened by -usercon is TCP on the same one.
+  - { key: game, label: Game and Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON on the game port, protocol: tcp, default: 27015 }
+  - { key: client, label: Client port, protocol: udp, default: 27005 }
+  - { key: source_tv, label: SourceTV, protocol: udp, default: 27020 }
+
+queries:
+  # Steam's own server browser reads A2S on the game port, and the engine answers
+  # it without a plugin, so that is the query the panel binds too.
+  - { type: a2s, port_key: game, timeout: 5s }
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group and the next two is one command in
+  # left4dead2/cfg/server.cfg, the console script the game executes at start and
+  # at every map load. The depot ships no server.cfg, so the panel writes the
+  # file from these declarations and edits one command's value in place on a
+  # save; a command this module does not declare, a comment and the file's own
+  # order survive.
+  #
+  # The bound set is deliberately the commands this game takes from its own
+  # script without a plugin. Valve's list of Left 4 Dead 2 console commands and
+  # variables flags a second group — mp_timelimit, mp_friendlyfire,
+  # net_maxfilesize, the update rates and the SourceTV cvars among them — with
+  # "launcher", which means only the command line sets them; that is why the
+  # community's reference scripts write them through SourceMod's sm_cvar. This
+  # module installs no plugin, so it binds only commands the list gives no
+  # launcher or cheat flag, and puts the one launcher-flagged setting it does own
+  # (mp_gamemode) on the launch line. A line the file already carries for one of
+  # the others is preserved untouched.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the in-game browser and in Steam's server list.
+      Written to left4dead2/cfg/server.cfg as hostname.
+    type: string
+    required: true
+    default: "Left 4 Dead 2 Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect; empty leaves the server open.
+      Written to left4dead2/cfg/server.cfg as sv_password, which the engine keeps
+      in clear text; the panel masks the field. It is not the RCON password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an external RCON client sends to the server's TCP port. The
+      panel's own console does not use it, because that is the engine's standard
+      input; this is for an operator's RCON tool. Empty turns remote console
+      access off. Written to left4dead2/cfg/server.cfg as rcon_password.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: rcon_password }
+
+  - key: game_server_token
+    label: Steam game server token
+    description: >-
+      Login token (GSLT) generated on Steam's game server account page with app
+      id 550; it is what lets the server be listed when it connects through the
+      anonymous account. Empty runs anonymously. Written to
+      left4dead2/cfg/server.cfg as sv_setsteamaccount; the panel masks the field.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[0-9A-Fa-f]*$'
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_setsteamaccount }
+
+  - key: server_tags
+    label: Server tags
+    description: >-
+      Comma-separated tags Steam's server browser filters on (for example
+      "coop,fun"). Written to left4dead2/cfg/server.cfg as sv_tags; empty leaves
+      the server untagged.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_tags }
+
+  - key: search_key
+    label: Lobby search key
+    description: >-
+      Key the server publishes so that a matchmaking lobby whose search key
+      matches it can place its players here. Empty, the game's own value, keeps
+      the server out of lobby matchmaking. Written to left4dead2/cfg/server.cfg as
+      sv_search_key.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9._\-]*$'
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_search_key }
+
+  - key: steam_group
+    label: Steam group id
+    description: >-
+      Steam group the server joins, shown on the group's page; 0 claims none.
+      Written to left4dead2/cfg/server.cfg as sv_steamgroup.
+    type: int
+    default: 0
+    group: Server
+    validation: { min: 0, max: 99999999999 }
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_steamgroup }
+
+  - key: motd_enabled
+    label: Show the message of the day
+    description: >-
+      Shows left4dead2/motd.txt to a player when they connect. On is the game's
+      own value. Written to left4dead2/cfg/server.cfg as motd_enabled.
+    type: bool
+    default: true
+    group: Server
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: motd_enabled }
+
+  - key: lan_only
+    label: LAN server
+    description: >-
+      Runs the server as a LAN server: no heartbeat to Steam, no Steam
+      authentication and clients from outside the local network cannot connect.
+      Written to left4dead2/cfg/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server advertises in Steam's queries; -1, the game's own
+      value, claims nothing, 0 is US East, 1 US West, 2 South America, 3 Europe,
+      4 Asia, 5 Australia, 6 the Middle East, 7 Africa and 255 the whole world.
+      Written to left4dead2/cfg/server.cfg as sv_region.
+    type: int
+    default: -1
+    group: Server
+    validation: { min: -1, max: 255 }
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_region }
+
+  - key: visible_max_players
+    label: Player count shown to clients
+    description: >-
+      Player slot count the server reports to prospective clients and to the
+      browser, whatever the real limit is; -1, the game's own value, reports the
+      real one. Written to left4dead2/cfg/server.cfg as sv_visiblemaxplayers.
+    type: int
+    default: -1
+    group: Server
+    validation: { min: -1, max: 32 }
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_visiblemaxplayers }
+
+  - key: lobby_connect_only
+    label: Lobby connections only
+    description: >-
+      Refuses a direct client connection and admits only players a matchmaking
+      lobby sends here. On is the game's own value; off lets a player connect by
+      address, which a private or friends-only server wants. Written to
+      left4dead2/cfg/server.cfg as sv_allow_lobby_connect_only.
+    type: bool
+    default: true
+    group: Server
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_allow_lobby_connect_only }
+
+  - key: pure_kick_clients
+    label: Kick clients with modified files
+    description: >-
+      With pure server mode on, a client whose files differ from the server's is
+      kicked instead of warned. On is the game's own value. Written to
+      left4dead2/cfg/server.cfg as sv_pure_kick_clients.
+    type: bool
+    default: true
+    group: Server
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_pure_kick_clients }
+
+  - key: file_consistency
+    label: Require file consistency
+    description: >-
+      Enforces consistency for the critical files the game checks. On is the
+      game's own value. Written to left4dead2/cfg/server.cfg as sv_consistency.
+    type: bool
+    default: true
+    group: Server
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_consistency }
+
+  - key: cheats
+    label: Allow cheats
+    description: >-
+      Enables the engine's cheat commands for everyone. Leave it off on a public
+      server: it also keeps the server out of secure mode. Written to
+      left4dead2/cfg/server.cfg as sv_cheats.
+    type: bool
+    default: false
+    group: Server
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_cheats }
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  # ---------------------------------------------------------------------------
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      Difficulty a campaign starts on. The file spells it with the game's own
+      four tokens: Easy, Normal, Hard (the menu's Advanced) and Impossible (the
+      menu's Expert). Written to left4dead2/cfg/server.cfg as z_difficulty.
+    type: select
+    default: Normal
+    group: Gameplay
+    options: [Easy, Normal, Hard, Impossible]
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: z_difficulty }
+
+  - key: allowed_game_modes
+    label: Allowed game modes
+    description: >-
+      Comma-separated modes a matchmaking lobby may run here: coop, realism,
+      survival, versus, scavenge, dash, holdout, shootzones. The game's own value
+      lists all eight. Written to left4dead2/cfg/server.cfg as sv_gametypes.
+    type: string
+    default: "coop,realism,survival,versus,scavenge,dash,holdout,shootzones"
+    group: Gameplay
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[a-z]+(,[a-z]+)*$'
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_gametypes }
+
+  - key: game_mode
+    label: Game mode to start
+    description: >-
+      Mode the server starts in, and it must be one of the allowed modes above.
+      Passed as +mp_gamemode on the launch line rather than written to the file:
+      the game's own table flags mp_gamemode launcher, the flag that means only
+      the command line sets it, and it documents six values - coop, realism,
+      versus, survival, scavenge and holdout. The map command also takes the mode
+      as its second argument (map c1m1_hotel versus), which is the other
+      documented way to choose it.
+    type: select
+    default: coop
+    group: Gameplay
+    options: [coop, realism, versus, survival, scavenge, holdout]
+
+  - key: versus_round_limit
+    label: Versus round limit
+    description: >-
+      Rounds a versus match plays before the map changes; 3 is the game's own
+      value. Written to left4dead2/cfg/server.cfg as mp_roundlimit.
+    type: int
+    default: 3
+    group: Gameplay
+    validation: { min: 1, max: 20 }
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: mp_roundlimit }
+
+  - key: allow_pause
+    label: Allow pause
+    description: >-
+      Whether a player may pause the game. Off is the game's own value. Written
+      to left4dead2/cfg/server.cfg as sv_pausable.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_pausable }
+
+  - key: allow_wait_command
+    label: Allow the wait command
+    description: >-
+      Lets a client's scripts use the engine's wait command, which runs one
+      command per frame. On is the game's own value; turning it off stops some
+      scripted client exploits and some legitimate binds. Written to
+      left4dead2/cfg/server.cfg as sv_allow_wait_command.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_allow_wait_command }
+
+  - key: voice_enable
+    label: Voice chat
+    description: >-
+      Whether the server relays voice at all. On is the game's own value.
+      Written to left4dead2/cfg/server.cfg as sv_voiceenable.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_voiceenable }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice and text from every player to every player instead of to their
+      team only. Off is the game's own value. Written to
+      left4dead2/cfg/server.cfg as sv_alltalk.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_alltalk }
+
+  - key: alternate_ticks
+    label: Alternate ticks
+    description: >-
+      Runs the simulation on alternating ticks instead of every tick, which
+      halves the CPU a busy server spends on physics at the cost of accuracy.
+      Off is the game's own value. Written to left4dead2/cfg/server.cfg as
+      sv_alternateticks.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_alternateticks }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: min_rate
+    label: Minimum rate
+    description: >-
+      Smallest bandwidth in bytes per second a client may ask for; 0 means no
+      floor. The game's own value is 5000. Written to left4dead2/cfg/server.cfg
+      as sv_minrate.
+    type: int
+    default: 5000
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_rate
+    label: Maximum rate
+    description: >-
+      Largest bandwidth in bytes per second a client may ask for; 0 applies no
+      ceiling, which is the game's own value. Written to
+      left4dead2/cfg/server.cfg as sv_maxrate.
+    type: int
+    default: 0
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_maxrate }
+
+  - key: force_preload
+    label: Force preloading
+    description: >-
+      Preloads the map's content on the server instead of streaming it as
+      players approach. Off is the game's own value; on costs memory at start and
+      saves the hitch when a chapter changes. Written to
+      left4dead2/cfg/server.cfg as sv_forcepreload.
+    type: bool
+    default: false
+    group: Network
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_forcepreload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address clients download custom content from instead of the game
+      server, the usual FastDL web host. Empty, the game's own value, serves the
+      tree from the server itself. Written to left4dead2/cfg/server.cfg as
+      sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 400
+      pattern: '^(|https?://[^\s"]+)$'
+    file: { path: left4dead2/cfg/server.cfg, format: source, key: sv_downloadurl }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as -maxplayers. Four is a co-op campaign's
+      own size and eight fills a versus match, four survivors and four infected;
+      a co-op group past four, or a mode past eight, needs L4DToolZ, whose
+      sv_setmax and sv_maxplayers raise the engine's own eighteen-client
+      ceiling.
+    type: int
+    default: 4
+    group: Launch
+    validation: { min: 1, max: 18 }
+    flag: -maxplayers
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map. c1m1_hotel is the first chapter
+      of Dead Center, the campaign the game's own menu starts on; another map is
+      named the same way, by its file name without the extension, once its .bsp is
+      in left4dead2/maps.
+    type: string
+    required: true
+    default: c1m1_hotel
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+health:
+  # Readiness is the console line the engine prints once it has registered with
+  # Steam; the sockets are bound before it, so the line is the gate. On Windows
+  # the runtime keeps pipes rather than the pseudo-terminal a stdin-console
+  # module gets on Linux, and this engine block-buffers its console when stdout
+  # is a pipe, so that gate waits out ready_timeout there.
+  type: none
+  log_pattern: '^Connection to Steam servers successful\.$'
+  interval: 1s
+  ready_timeout: 3m
+
+console:
+  # The engine reads console commands from standard input and answers on
+  # standard output when that standard input is a terminal; the runtime attaches
+  # the standard streams of a stdin-console module to a pseudo-terminal.
+  mode: stdin
+
+backup:
+  # The engine and the shipped content come back with app_update 222840, so they
+  # are not in this set. What an operator cannot get back is the configuration
+  # in left4dead2/cfg, the bans the game appends to, and custom maps and addons.
+  include:
+    - left4dead2/cfg
+    - left4dead2/maps
+    - left4dead2/addons
+    - left4dead2/materials
+    - left4dead2/models
+    - left4dead2/sound
+
+mods:
+  # This game has no ordered mod list the panel can own. Its server-side mods are
+  # SourceMod and MetaMod:Source under left4dead2/addons, which the game loads
+  # through its own VDF, so the module declares the manual source only and the
+  # Mods view shows what is installed without an order.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a plugin archive

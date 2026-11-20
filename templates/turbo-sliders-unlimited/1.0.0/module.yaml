@@ -1,0 +1,144 @@
+schema: 1
+id: turbo-sliders-unlimited
+name: Turbo Sliders Unlimited
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1478340/Turbo_Sliders_Unlimited/
+description: >-
+  Turbo Sliders Unlimited dedicated server, the free Steam Tool app 1815810
+  beside game app 1478340. SteamCMD writes a self-contained build into
+  1815810/ (TSUs.x86_64 on Linux, TSUs.exe on Windows) that takes its whole
+  session description on the command line: the two sockets, the bind address,
+  the server name and info line, and whether the server is listed. It has no
+  settings file this module binds, so every operator value below is an
+  argument.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The Tool lists a Windows depot (1815811) and a Linux one (1815812), both
+    x86-64, and no arm64 depot. No card has tried this build under an emulator,
+    so this module claims no arm64 host.
+steam:
+  app_id: 1815810
+  install_dir: "1815810"
+
+# Read from api.steamcmd.net/v1/info/1815810 on 2026-11-18: type Tool ("Turbo
+# Sliders Unlimited Dedicated Server"), public build 25833465, one `beta`
+# branch carrying the next version. Depot 1815812 is the Linux build
+# (331,717,109 bytes), 1815811 the Windows one (291,904,553), and 1006/1004 are
+# the borrowed Steam library depots from app 1007 (111,284,048 Linux,
+# 67,863,136 Windows). A Linux install is 1815812 + 1006 = 443,001,157 bytes,
+# the figure the catalogue row carries; a Windows install is 1815811 + 1004 =
+# 359,767,689.
+install:
+  - { type: steamcmd, app_id: 1815810 }
+update:
+  - { type: steamcmd, app_id: 1815810, validate: true }
+
+runtime:
+  executable: 1815810/TSUs.x86_64
+  windows_executable: 1815810/TSUs.exe
+  # The build reads config/ and the game's own data folders relative to its
+  # directory, which is the one SteamCMD wrote.
+  working_dir: "1815810"
+  env:
+    SteamAppId: "1478340"
+  args:
+    # The game socket, the query socket and the bind address. Both ports are
+    # separate numbers; the server does not derive one from the other.
+    - -port
+    - "{{ .game_port }}"
+    - -queryPort
+    - "{{ .query_port }}"
+    - -ip
+    - 0.0.0.0
+    # The name and the info line the server browser shows. Each is its own
+    # argv token because the build parses `-flag value` pairs.
+    - -name
+    - "{{ .server_name }}"
+    - -info
+    - "{{ .server_info }}"
+    # Listed or hidden, as one flag built from the selector so an empty value
+    # can never become an empty argument.
+    - "-{{ .listed }}"
+  stop:
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  - key: game
+    label: Game (UDP)
+    default: 7755
+    protocol: udp
+  - key: query
+    label: Steam query (UDP)
+    default: 7756
+    protocol: udp
+
+variable_groups:
+  - name: Server
+  - name: Launch
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server lists under. Passed as `-name <value>`, which is the pair
+      the build parses; it is not written to a file.
+    type: string
+    required: true
+    default: Turbo Sliders Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 60
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: server_info
+    label: Server info line
+    description: >-
+      Second line the server browser shows under the name — a track or mode
+      note is the usual content. Passed as `-info <value>`; empty passes an
+      empty token, which the build reads as no info line.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: listed
+    label: Server list visibility
+    description: >-
+      Whether the server appears in the game's public server list. The build
+      takes `-public` or `-hidden` and no value, so the selector is the flag
+      name itself; hidden keeps the server reachable by address only.
+    type: select
+    default: public
+    options: [public, hidden]
+    group: Launch
+
+health:
+  # The build's own line once the first round is up.
+  type: none
+  log_pattern: 'Operation Starting game\.\.\. finished in \d+ ms\.'
+  ready_timeout: 2m
+
+console:
+  mode: stdin
+
+backup:
+  # The build comes back with app_update; what an operator cannot get back is
+  # the server's own data directory, tracks and the game.json it writes beside
+  # the binary.
+  include:
+    - 1815810/data
+    - 1815810/config
+
+mods:
+  # Tracks and vehicles are folders the server loads; there is no activation
+  # list in a file this schema binds.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a track or vehicle archive

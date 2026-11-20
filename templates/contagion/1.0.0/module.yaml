@@ -1,0 +1,518 @@
+schema: 1
+id: contagion
+name: Contagion
+version: 1.0.0
+homepage: https://store.steampowered.com/app/238430/
+description: >-
+  Contagion dedicated server (Steam app 293030, the free "Contagion Dedicated
+  Server" tool whose parent game is 238430). It is a Source-engine server that
+  ships only for Windows: contagionds.exe beside the game folder contagion/,
+  started with -game contagion. One UDP port carries the game and Steam's
+  queries and the same number answers RCON on TCP once -usercon is passed. A
+  round is a map: the map file's name prefix picks the mode (ce Escape,
+  cx Extraction, ch Hunted, cf Flatline, chm Horde, cpc Panic Classic, cpo
+  Panic Objective), and the settings live in contagion/cfg/server.cfg, a
+  console script the engine executes at start and again after every map load.
+  This module binds the commands it exposes in that file, so a value set on the
+  page is the value the game runs with and every command it does not declare
+  survives. There is no Linux server: the module claims Windows only and the
+  Wine lane is recorded on the page.
+platforms: [windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The app's content depots carry a Windows x86 program — contagionds.exe is a
+    32-bit Source 2013 build — and the only other content depot is a 610 KiB
+    Linux shim depot with no server in it. Valve publishes no arm64 build.
+    Emulating the Windows binary with Wine plus box64 or FEX was not attempted
+    and is not claimed.
+
+# One SteamCMD application installs the server: depot 293031 is the shared game
+# content (maps, materials, sound), 293032 the Windows binaries and the
+# Steamworks redist is installed with it. About 16.8 GB on disk (the public
+# manifest's 16,637,892,178 + 126,424,106 bytes plus the 67,863,136-byte
+# redistributable), so a host needs roughly 24 GB free and 4.7 GB to download.
+# The app is type Tool with freetodownload set, which is what makes an
+# anonymous SteamCMD login enough; a SteamCMD client on Windows fetches the
+# Windows depot without being told to.
+steam:
+  app_id: 293030
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 293030 }
+update:
+  - { type: steamcmd, app_id: 293030, validate: true }
+
+runtime:
+  # The Windows binary; there is no Linux one. contagionds.exe is the server
+  # itself, not a wrapper, so the panel's stop reaches the engine.
+  windows_executable: contagionds.exe
+  # The engine resolves -game contagion and contagion/cfg/server.cfg against
+  # the directory it starts in, which is the install root.
+  working_dir: .
+  args:
+    # Keep the console attached so the panel's log is the server's output
+    # rather than a separate window's.
+    - "-console"
+    # The game folder, never a setting: -game names the directory the server
+    # reads contagion/cfg from.
+    - "-game"
+    - "contagion"
+    # Accept an RCON connection on the game port's TCP side. The panel's
+    # console uses it.
+    - "-usercon"
+    # The game port. Source carries the game and A2S on UDP under this number
+    # and RCON on TCP under the same one, which is why the rcon port below is
+    # the same value.
+    - "-port"
+    - "{{ .game_port }}"
+    # maxplayers is a console command, not an engine parameter, so it is
+    # passed with + and invoked at startup. The seed's -maxplayers is the
+    # Half-Life 1 form and is ignored here.
+    - "+maxplayers"
+    - "{{ .max_players }}"
+    # The rules are in force for the first map, and the engine runs the same
+    # file again on every map load.
+    - "+exec"
+    - "server.cfg"
+    # A map has to be named here: with no +map the server loads nothing and
+    # accepts no connection. The file's prefix selects the mode.
+    - "+map"
+    - "{{ .start_map }}"
+  stop:
+    # A Source console server shuts down on the console interrupt. Nothing
+    # else needs saving — a round's state is the round — so the timeout only
+    # bounds how long the log file is given to flush.
+    signal: SIGINT
+    timeout: 30s
+
+ports:
+  # The game port answers the game protocol and Steam's queries on UDP; the
+  # same number answers RCON on TCP, which is why rcon's default is identical.
+  # A server started without -usercon still opens the game port, so moving one
+  # number moves both protocols.
+  - { key: game, label: Game and Steam query, default: 27015, protocol: udp }
+  - { key: rcon, label: RCON (same number as the game port), default: 27015, protocol: tcp }
+
+variable_groups:
+  - name: Server
+  - name: Session
+  - name: Rules
+  - name: Network
+  - name: Logging
+  - name: Launch
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in Contagion's server browser and in Steam's server
+      list. Written to server.cfg as hostname, which the engine executes on
+      every map load.
+    type: string
+    required: true
+    default: Contagion server
+    group: Server
+    file: { path: contagion/cfg/server.cfg, format: source, key: hostname }
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must enter to join; empty leaves the server open. The
+      game keeps it as plain text in server.cfg, so this is an ordinary field
+      rather than a masked secret. It is not the RCON password, which controls
+      the console.
+    type: string
+    default: ""
+    group: Server
+    file: { path: contagion/cfg/server.cfg, format: source, key: sv_password }
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the panel's console and any external RCON client send. The game
+      stores it in server.cfg in plain text and refuses remote console access
+      while it is empty, so the field is required. It is a secret variable: the
+      panel redacts it everywhere it reports a value and writes it on every save
+      and start.
+    type: password
+    required: true
+    group: Server
+    file: { path: contagion/cfg/server.cfg, format: source, key: rcon_password }
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server reports itself in. Source's codes are -1 for none,
+      0 East Coast US, 1 West Coast US, 2 South America, 3 Europe, 4 Asia,
+      5 Australia, 6 Middle East, 7 Africa and 255 the whole world. -1 is the
+      game's own default and leaves the entry out of every regional filter.
+    type: int
+    default: -1
+    group: Server
+    file: { path: contagion/cfg/server.cfg, format: source, key: sv_region }
+    validation:
+      min: -1
+      max: 255
+
+  - key: contact
+    label: Contact address
+    description: >-
+      Address Steam shows as the server's contact, for a player who needs to
+      report an admin rather than a bug. Empty is the game's default and shows
+      nothing.
+    type: string
+    default: ""
+    group: Server
+    file: { path: contagion/cfg/server.cfg, format: source, key: sv_contact }
+    validation:
+      max_length: 128
+      pattern: '^[^"\x00\r\n]*$'
+
+  # ---------------------------------------------------------------------------
+  # Session
+  # ---------------------------------------------------------------------------
+  - key: time_limit
+    label: Map time limit
+    description: >-
+      Game time on one map before it changes, in MINUTES: Contagion counts this
+      value in minutes, so 25 is twenty-five minutes. 0 disables the limit. The
+      game's own default is 25. A community server guide records that only the
+      Hunted mode visibly honours it; every mode keeps the value in the file.
+    type: int
+    default: 25
+    group: Session
+    file: { path: contagion/cfg/server.cfg, format: source, key: mp_timelimit }
+    validation:
+      min: 0
+      max: 120
+
+  - key: round_limit
+    label: Round limit
+    description: >-
+      Rounds that finish a map, after which the server moves on and the round
+      counter restarts. The game's own default is 8. In Escape the map ends when
+      the survivors escape whatever this says; Extraction and Hunted are the
+      modes the counter visibly governs.
+    type: int
+    default: 8
+    group: Session
+    file: { path: contagion/cfg/server.cfg, format: source, key: mp_roundlimit }
+    validation:
+      min: 1
+      max: 100
+
+  - key: stalemate_at_time_limit
+    label: End the match at the time limit
+    description: >-
+      On, the map ends when the time limit is reached even if a round is still
+      running. Off is the game's default and waits for the round to finish,
+      which then has its own ceiling from the stale-round timer.
+    type: bool
+    default: false
+    group: Session
+    file: { path: contagion/cfg/server.cfg, format: source, key: mp_stalemate_at_timelimit }
+
+  - key: stale_round_time
+    label: Stale round ceiling
+    description: >-
+      Seconds the last round may run past the time limit once the match is
+      already over. The game's own value is 240, and it matters only while
+      "End the match at the time limit" is off.
+    type: int
+    default: 240
+    group: Session
+    unit: seconds
+    file: { path: contagion/cfg/server.cfg, format: source, key: mp_stalemate_timelimit }
+    validation:
+      min: 0
+      max: 3600
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      Overall difficulty, which the game applies as a table of per-difficulty
+      values for zombie health and damage, infection chance and the timers of
+      each mode. 0 easy, 1 normal, 2 hard, 3 extreme, 4 nightmare. 1 is the
+      game's own default.
+    type: int
+    default: 1
+    group: Rules
+    file: { path: contagion/cfg/server.cfg, format: source, key: difficulty }
+    validation:
+      min: 0
+      max: 4
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Let survivors damage each other. Off is the game's default. On a Hunted
+      server the two sides are already opposed, so this changes what a survivor
+      can do to their own team rather than between teams.
+    type: bool
+    default: false
+    group: Rules
+    file: { path: contagion/cfg/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: infection_disabled
+    label: Disable infection
+    description: >-
+      On, a bite cannot turn a survivor into a zombie and infection stops being
+      a countdown. Off is the game's default. The setting is read by the game's
+      rules at the start of a round, so a change takes effect on the next map.
+    type: bool
+    default: false
+    group: Rules
+    file: { path: contagion/cfg/server.cfg, format: source, key: cg_infection_disabled }
+
+  - key: zombie_ai_only
+    label: AI zombies only
+    description: >-
+      On, no player takes the zombie side: everyone plays a survivor and a dead
+      player spectates instead of respawning as a zombie. Off is the game's
+      default, which is the asymmetric mode the game was built around.
+    type: bool
+    default: false
+    group: Rules
+    file: { path: contagion/cfg/server.cfg, format: source, key: cg_zombie_ai_only }
+
+  - key: max_horde
+    label: Zombies per horde
+    description: >-
+      The engine's own ceiling on how many AI zombies move together as one
+      horde; the game's default is 15. It caps a group rather than the total on
+      the map, so a large server raises it for pressure and a small one leaves
+      it alone.
+    type: int
+    default: 15
+    group: Rules
+    file: { path: contagion/cfg/server.cfg, format: source, key: z_max_followers }
+    validation:
+      min: 1
+      max: 64
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: all_talk
+    label: All talk
+    description: >-
+      Voice chat reaches every player instead of the player's own side. Off is
+      the game's default; on makes a Hunted round readable to both teams, which
+      is a choice for a friendly server rather than a public one.
+    type: bool
+    default: false
+    group: Network
+    file: { path: contagion/cfg/server.cfg, format: source, key: sv_alltalk }
+
+  - key: voice_enable
+    label: Voice chat
+    description: >-
+      Allow voice communication at all. On is the game's default; off silences
+      the server, which is what a host with a bandwidth cap or a tournament
+      server often wants.
+    type: bool
+    default: true
+    group: Network
+    file: { path: contagion/cfg/server.cfg, format: source, key: sv_voiceenable }
+
+  - key: allow_download
+    label: Allow clients to download files
+    description: >-
+      Let a client fetch files the server has and it lacks over the game
+      connection. Off is the game's default, and it is the right one here:
+      Contagion serves custom maps through the Steam Workshop, so a player who
+      has not subscribed is refused with the map's name rather than waiting on a
+      slow download.
+    type: bool
+    default: false
+    group: Network
+    file: { path: contagion/cfg/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: allow_upload
+    label: Allow clients to upload files
+    description: >-
+      Accept the customisation files a client offers to upload, sprays among
+      them. On is the game's default. Off keeps an unknown client from adding a
+      file to the server.
+    type: bool
+    default: true
+    group: Network
+    file: { path: contagion/cfg/server.cfg, format: source, key: sv_allowupload }
+
+  - key: max_rate
+    label: Maximum client rate
+    description: >-
+      Highest bandwidth in bytes per second the server grants one client; 0 is
+      unlimited and is the game's default. A public server with many players
+      sets a ceiling here rather than letting one client take the host's
+      upstream.
+    type: int
+    default: 0
+    group: Network
+    file: { path: contagion/cfg/server.cfg, format: source, key: sv_maxrate }
+    validation:
+      min: 0
+      max: 1000000
+
+  - key: min_rate
+    label: Minimum client rate
+    description: >-
+      Floor on the bandwidth one client is allowed to ask for, in bytes per
+      second; 0 means no floor. The game's own default is 5000. It is what stops
+      a client configured for a dial-up rate from lagging the whole round.
+    type: int
+    default: 5000
+    group: Network
+    file: { path: contagion/cfg/server.cfg, format: source, key: sv_minrate }
+    validation:
+      min: 0
+      max: 1000000
+
+  # ---------------------------------------------------------------------------
+  # Logging
+  # ---------------------------------------------------------------------------
+  - key: log_file
+    label: Write a log file
+    description: >-
+      Write the console output to a file under contagion/logs. The panel keeps
+      its own console log, so this is for the operator who wants the server's
+      copy with its timestamps. On is the game's default.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: contagion/cfg/server.cfg, format: source, key: sv_logfile }
+
+  - key: log_echo
+    label: Echo log lines to the console
+    description: >-
+      Repeat each logged line in the console as well as the file. On is the
+      game's default and is what makes the panel's console show what the server
+      is writing.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: contagion/cfg/server.cfg, format: source, key: sv_logecho }
+
+  - key: log_bans
+    label: Log bans
+    description: >-
+      Write a ban and its reason to the log as well as to the ban file. Off is
+      the game's default.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: contagion/cfg/server.cfg, format: source, key: sv_logbans }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed to the game as +maxplayers — the game
+      registers maxplayers as a console command, so the + form is the one it
+      runs. 8 is what the community server packs default to; this field allows
+      1-16, the range the community AMP template uses for this title.
+    type: int
+    default: 8
+    group: Launch
+    validation:
+      min: 1
+      max: 16
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map. The file name's prefix picks
+      the mode: ce_ Escape, cx_ Extraction, ch_ Hunted, cf_ Flatline,
+      chm_ Horde, cpc_ Panic Classic, cpo_ Panic Objective. A map from the
+      Workshop is named the same way, by its file name without the .bsp
+      extension, once its VPK is in contagion/addons.
+    type: string
+    required: true
+    default: ce_barlowe
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_-]+$'
+
+# server.cfg is the game's own console script, so nothing renders it: every
+# setting above is bound to the command it sets and the panel edits that one
+# value in place. Hand-written commands, comments and the file's order survive a
+# save by construction. The file is the settings store because the engine
+# re-executes it on every map load, which is also why a value here beats the
+# same value passed as +cvar on the command line.
+
+health:
+  # Source answers A2S on the game port; that is how the game's server browser
+  # lists a server, so a server that answers nothing fails its start here
+  # instead of sitting "running" and unjoinable. There is no documented ready
+  # line for this title, and a pattern that never matches fails a start.
+  type: a2s
+  port_key: game
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 3m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # A Windows GUI-subsystem console program reads nothing from the panel's
+  # standard input; RCON answers on the game port's TCP side once -usercon is
+  # passed, and that is what the console talks to.
+  mode: rcon
+  rcon:
+    port_key: rcon
+    password_variable: rcon_password
+
+backup:
+  # The install is re-downloadable and the official maps come with it, so
+  # contagion/maps is left out: it is the bulk of the 16.8 GB. What an operator
+  # cannot get back is the configuration the panel wrote, the ban lists the game
+  # appends to, and any addon VPK placed by hand — a Workshop item can be
+  # re-subscribed on a client but not on the server.
+  include:
+    - contagion/cfg
+    - contagion/addons
+
+mods:
+  # Contagion mounts every VPK it finds in contagion/addons and has no
+  # server-side ordered list to write, so nothing here declares an activation
+  # block: the folder is the whole activation state, and the Mods view shows the
+  # installed items without an order. See docs/games/contagion.md.
+  loader: none
+  sources:
+    - provider: workshop
+      app_id: 238430
+      label: Steam Workshop
+    - provider: manual
+      label: Upload an addon
+workshop:
+  # The client app id, which is the id +workshop_download_item and the
+  # Workshop's own item list take. Items are VPKs the game mounts from
+  # contagion/addons; a client still has to subscribe to play a custom map,
+  # because this title has no client download path.
+  enabled: true
+  app_id: 238430
+  mod_dir: contagion/addons

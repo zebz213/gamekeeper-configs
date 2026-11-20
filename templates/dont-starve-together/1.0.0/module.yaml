@@ -1,0 +1,455 @@
+schema: 1
+id: dont-starve-together
+name: Don't Starve Together
+version: 1.0.0
+homepage: https://www.klei.com/games/dont-starve-together
+description: >-
+  Klei's co-operative survival game, run as the free dedicated-server Tool app
+  343050. SteamCMD writes two native builds into the install root, a 32-bit bin/
+  and a 64-bit bin64/, and the module starts the 64-bit build from bin64 - the
+  executable the depot lists as
+  bin64/dontstarve_dedicated_server_nullrenderer_x64 and the one every start
+  script in Klei's own guide runs. One instance is one shard: the cluster and
+  its Master shard are read from the game's own ini files, located with
+  -persistent_storage_root inside the instance so a backup carries the world,
+  and the Klei cluster token every server needs is rendered into
+  cluster_token.txt from a masked field. The server answers no query protocol,
+  and its console is standard input, where c_save(), c_announce() and
+  c_shutdown() are typed; the stop is SIGINT, the signal Klei's own Ctrl+C
+  shutdown path handles while it writes the world to disk.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 343050's Linux depot (343052) carries a 32-bit and a 64-bit x86_64 ELF
+    build and nothing else, and its Windows depot (343051) an x86_64 PE. The app
+    metadata names no arm64 architecture and no arm64 depot, and nothing was
+    attempted under box64 or under Windows-on-arm64.
+
+# Read from api.steamcmd.net/v1/info/343050 on 2026-11-18: type Tool,
+# freetodownload 1, oslist windows,macos,linux, installdir "Don't Starve Together
+# Dedicated Server". Content depots are 343052 (Linux, 4,483,077,576 bytes on
+# disk from a 3,089,758,992-byte download) and 343051 (Windows, 4,555,969,652
+# from 3,187,599,424), each beside the shared Steam library depot borrowed from
+# app 1007 (1006 Linux 111,284,048; 1004 Windows 67,863,136). The Linux install
+# is therefore 4,594,361,624 bytes, about 4.28 GiB, which is the catalogue's
+# figure; 1.5x it is 6.4 GiB of free space for an install and its SteamCMD
+# cache.
+steam:
+  app_id: 343050
+  install_dir: .
+
+runtime:
+  # Both builds are in the depot: bin/dontstarve_dedicated_server_nullrenderer
+  # is 32-bit (what LinuxGSM still runs) and
+  # bin64/dontstarve_dedicated_server_nullrenderer_x64 is the 64-bit one, which
+  # is the pair Steam's own launch entries name on Windows and the binary the
+  # depot's bin64/scripts/launch_dedicated_server.sh starts. The module starts
+  # the binary, not that script: the panel signals the process it started, and a
+  # wrapper would take the stop signal instead of the server.
+  executable: bin64/dontstarve_dedicated_server_nullrenderer_x64
+  windows_executable: bin64/dontstarve_dedicated_server_nullrenderer_x64.exe
+  # The build resolves its own libraries (bin64/lib64) beside the executable and
+  # its assets relative to the install root, so the working directory is the
+  # one Steam's launch entry names: bin64.
+  working_dir: bin64
+  args:
+    # The server's console is the terminal it was started in. Without it the
+    # process still logs, but the Lua prompt an operator uses for c_save() and
+    # c_announce() never reads standard input, which is the panel's console.
+    - -console
+    # Every persistent path hangs off this root, and a relative one keeps the
+    # instance portable: ../dst resolves from the working directory (bin64) to
+    # <instance>/dst, so the cluster, the mods and the world are inside the
+    # instance and inside every backup and restore.
+    - -persistent_storage_root
+    - ../dst
+    # The directory below that root the game calls its configuration directory.
+    # The name is Klei's default and is not a variable: a setting that renamed it
+    # would silently point the file bindings at a directory the running server
+    # does not read.
+    - -conf_dir
+    - DoNotStarveTogether
+    # One instance is one cluster. A Caves shard is a second server process with
+    # its own cluster folder on the same machine, which is a second instance and
+    # its own ports; nothing in this module starts two shards.
+    - -cluster
+    - Cluster_1
+    # The shard folder inside the cluster that server.ini is read from. The
+    # Master shard is the one players join; a standalone cluster needs
+    # shard_enabled off (the game's default) and no is_master key, which is the
+    # layout the module writes.
+    - -shard
+    - Master
+  env:
+    # The server downloads the Workshop items its mod setup file lists, and it
+    # does that as the *client* app: the dedicated server app 343050 has no
+    # Workshop of its own. Klei's server reads the id from this variable, which
+    # is also how AMP's template runs it. Without it a mod download fails with
+    # an app it cannot fetch.
+    SteamAppId: "322330"
+  stop:
+    # Measured against Klei's own build by the projects that run it: Ctrl+C
+    # (SIGINT) is the graceful path, and the server answers it by saving the
+    # world and exiting, which can take minutes on a grown map. SIGTERM ends the
+    # process without that save, so it is not the stop.
+    signal: SIGINT
+    timeout: 5m
+  # The first start generates the world before the server is ready; the health
+  # gate below owns that wait, so the supervisor only needs to see the process
+  # survive its exec.
+  ready_delay: 5s
+
+ports:
+  # The three sockets the server binds, all UDP. 10999 is the game port every
+  # guide and every client uses; 8766 and 27016 are the Steam client library's
+  # authentication and master-server ports, which Klei requires to differ per
+  # server on one machine - the allocator gives each instance its own numbers.
+  # 10999-11018 is the range Klei documents for a shard to appear in the LAN
+  # listing, which is why the game port is the first of the three.
+  - { key: game, label: Game, default: 10999, protocol: udp }
+  - { key: steam_auth, label: Steam authentication, default: 8766, protocol: udp }
+  - { key: steam_master, label: Steam master server, default: 27016, protocol: udp }
+
+variable_groups:
+  - name: Cluster
+  - name: Gameplay
+  - name: Network
+  - name: Steam
+  - name: Advanced
+
+variables:
+  # ---- the token, rendered into the file Klei's server reads it from ----
+  - key: cluster_token
+    label: Klei cluster token
+    description: >-
+      The server token Klei issues for this machine: sign in at
+      accounts.klei.com, open Game Servers, add a server and copy its token.
+      The server will not start without one, and a wrong one prints
+      E_INVALID_TOKEN and never registers. The panel writes it into
+      cluster_token.txt beside the cluster's ini files, in plain text and
+      readable only by the account the server runs as, because that is the file
+      Klei's server reads.
+    type: password
+    required: true
+    group: Cluster
+
+  # ---- cluster.ini ----
+  - key: cluster_name
+    label: Server name
+    description: >-
+      The name the server is listed under in Browse Games, and the name a player
+      searches for. It is the cluster's, so both shards of a cluster would show
+      it.
+    type: string
+    required: true
+    default: Don't Starve Together
+    group: Cluster
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: NETWORK, key: cluster_name }
+    validation:
+      min_length: 1
+      pattern: '^[^\x00\r\n]+$'
+  - key: cluster_description
+    label: Description
+    description: >-
+      The text shown beside the server in the Browse Games detail panel. Klei's
+      default is empty.
+    type: string
+    default: ""
+    group: Cluster
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: NETWORK, key: cluster_description }
+    validation:
+      pattern: '^[^\x00\r\n]*$'
+  - key: cluster_password
+    label: Join password
+    description: >-
+      The password a player must enter to join. Empty leaves the server open.
+      The panel owns this key: it writes the stored value into cluster.ini on
+      every save and start, so a password typed into the file by hand is
+      replaced by whatever the panel holds.
+    type: password
+    group: Cluster
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: NETWORK, key: cluster_password }
+  - key: cluster_intention
+    label: Play style
+    description: >-
+      The intent shown in the server browser, which filters players look
+      through: cooperative for a shared camp, competitive or madness for player
+      conflict, social for a world without a survival goal.
+    type: select
+    default: cooperative
+    options: [cooperative, social, competitive, madness]
+    group: Cluster
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: NETWORK, key: cluster_intention }
+
+  # ---- cluster.ini, [GAMEPLAY] ----
+  - key: game_mode
+    label: Game mode
+    description: >-
+      Survival is the game's standard run: a death is permanent and the world
+      ends with the last player. Endless respawns players at the florid postern
+      so a world keeps going, and Wilderness drops players into a world with
+      nothing built and no start kit.
+    type: select
+    default: survival
+    options: [survival, endless, wilderness]
+    group: Gameplay
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: GAMEPLAY, key: game_mode }
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once. Klei documents 16 as the
+      default and the game client allows up to 64; a world with more players
+      needs more CPU and memory for the simulation, not more bandwidth.
+    type: int
+    default: 16
+    group: Gameplay
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: GAMEPLAY, key: max_players }
+    validation:
+      min: 1
+      max: 64
+  - key: pvp
+    label: Player versus player
+    description: >-
+      Lets players damage each other, which the game otherwise forbids outside
+      a few scripted events.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: GAMEPLAY, key: pvp }
+  - key: pause_when_empty
+    label: Pause when empty
+    description: >-
+      Stops the simulation while nobody is connected, so a world nobody plays
+      does not spend the host's CPU. The catch is the browser: a paused server
+      is listed as paused and hidden by the Hide Paused Servers filter, which
+      players often read as the server being down.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: GAMEPLAY, key: pause_when_empty }
+  - key: vote_enabled
+    label: Voting
+    description: >-
+      Allows the in-game vote commands, including a vote to kick a player.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: GAMEPLAY, key: vote_enabled }
+  - key: autosaver_enabled
+    label: Autosave each day
+    description: >-
+      Saves the world at the start of every in-game day. Off, the world is only
+      written when someone runs c_save() or the server shuts down, so a crash
+      costs every day since the last save.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: NETWORK, key: autosaver_enabled }
+  - key: tick_rate
+    label: Network tick rate
+    description: >-
+      How many times a second the server sends updates to clients. Klei's
+      default is 15 and is what it recommends: raising it costs bandwidth and
+      CPU per player, and only a LAN or a well-connected small group benefits.
+    type: select
+    default: "15"
+    options: ["15", "20", "30", "60"]
+    group: Gameplay
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: NETWORK, key: tick_rate }
+  - key: whitelist_slots
+    label: Reserved slots
+    description: >-
+      How many of the player slots only whitelisted players may take. The list
+      itself is whitelist.txt beside cluster.ini, one Klei user id per line;
+      the panel does not edit it, so a reserved slot with an empty list is a
+      slot nobody can use.
+    type: int
+    default: 0
+    group: Gameplay
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: NETWORK, key: whitelist_slots }
+    validation:
+      min: 0
+      max: 64
+
+  # ---- server.ini: the ports the panel allocates ----
+  - key: server_port
+    label: Game port
+    description: >-
+      The UDP port this shard listens on and the number players join by. Klei's
+      default is 10999, and a port between 10998 and 11018 is the range its
+      documentation names for the shard to appear in a LAN listing.
+    type: int
+    group: Network
+    port: game
+    file: { path: dst/DoNotStarveTogether/Cluster_1/Master/server.ini, format: ini, section: NETWORK, key: server_port }
+  - key: authentication_port
+    label: Steam authentication port
+    description: >-
+      The UDP port the Steam client library inside the server uses for
+      authentication. Klei requires it to differ for every server on one
+      machine, which is why it is an allocation rather than a constant.
+    type: int
+    group: Network
+    port: steam_auth
+    file: { path: dst/DoNotStarveTogether/Cluster_1/Master/server.ini, format: ini, section: STEAM, key: authentication_port }
+  - key: master_server_port
+    label: Steam master port
+    description: >-
+      The UDP port the server registers with Steam's master server on. Like the
+      authentication port it must be unique per server on a host.
+    type: int
+    group: Network
+    port: steam_master
+    file: { path: dst/DoNotStarveTogether/Cluster_1/Master/server.ini, format: ini, section: STEAM, key: master_server_port }
+
+  # ---- cluster.ini, [STEAM] ----
+  - key: steam_group_only
+    label: Steam group only
+    description: >-
+      Accepts only players who belong to the Steam group named by the group id
+      below. A wrong or empty group turns every join away with "you must be a
+      member of the server's clan".
+    type: bool
+    default: false
+    group: Steam
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: STEAM, key: steam_group_only }
+  - key: steam_group_id
+    label: Steam group id
+    description: >-
+      The 64-bit id of the Steam group the two switches beside this one read.
+      Zero means no group; Klei's page on associating a server with a group
+      shows where the number comes from.
+    type: int
+    default: 0
+    group: Steam
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: STEAM, key: steam_group_id }
+    validation:
+      min: 0
+  - key: steam_group_admins
+    label: Group admins are server admins
+    description: >-
+      Gives every admin of the Steam group above admin rights on the server.
+      Off, admins are only the Klei user ids in adminlist.txt beside cluster.ini.
+    type: bool
+    default: false
+    group: Steam
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: STEAM, key: steam_group_admins }
+
+  # ---- cluster.ini, [MISC] ----
+  - key: max_snapshots
+    label: Rollback snapshots kept
+    description: >-
+      How many snapshots the game keeps for the Rollback tab of the Host Game
+      screen. One is written at every save, so the count times the world size is
+      the disk they take; Klei's default is 6.
+    type: int
+    default: 6
+    group: Advanced
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: MISC, key: max_snapshots }
+    validation:
+      min: 0
+      max: 64
+  - key: console_enabled
+    label: Console commands
+    description: >-
+      Lets the terminal the server runs in execute Lua commands, which is the
+      panel's console: c_save(), c_announce() and c_shutdown() all arrive this
+      way. Turned off, the console panel accepts input and nothing happens.
+    type: bool
+    default: true
+    group: Advanced
+    file: { path: dst/DoNotStarveTogether/Cluster_1/cluster.ini, format: ini, section: MISC, key: console_enabled }
+
+config:
+  # The token file Klei's server reads at every start, rendered from the masked
+  # field above rather than bound: it is one bare line with no key, comments or
+  # sections, which is not a format the binding engine speaks. Rendering it on
+  # every start means a token replaced in the panel reaches the server on the
+  # next start, and 0600 keeps it to the account the server runs as.
+  - path: dst/DoNotStarveTogether/Cluster_1/cluster_token.txt
+    mode: "0600"
+    template: "{{ .cluster_token }}"
+
+mods:
+  # No loader of ours: the server downloads the Workshop items it names and each
+  # shard enables them in its own modoverrides.lua, a Lua table returned whole.
+  # There is no store for the panel to install from, so none is declared: the
+  # download list (mods/dedicated_server_mods_setup.lua) is edited on the Files
+  # tab, and the Mods tab switches on what the server has downloaded.
+  loader: none
+  activation:
+    mode: set
+    # The Master shard's own activation file. A Caves shard is a second
+    # instance, so it has its own.
+    file: dst/DoNotStarveTogether/Cluster_1/Master/modoverrides.lua
+    format: lua
+    # The table is keyed by the published file id with the game's own prefix.
+    entry: workshop
+    set:
+      # Where the server unpacks each downloaded item: mods/workshop-<id>/.
+      # The Mods view reads it to list a mod the shard does not enable.
+      dir: dst/DoNotStarveTogether/mods
+      # The value each key holds. The panel writes it as a quoted Lua key:
+      # ["workshop-<id>"].
+      template: workshop-<id>
+      # Each entry is its own table and this field is the switch the game reads.
+      # Writing it in place is what keeps a mod's configuration_options.
+      field: enabled
+      enabled: "true"
+      # false keeps the entry and its options in the file, switched off.
+      disabled: "false"
+
+install:
+  - { type: steamcmd }
+  # The cluster the launch line reads, created before the first start so the
+  # backup has a path to walk and the settings page finds the files' directory.
+  # The panel writes the ini files and the token into it from the declarations
+  # above; the game creates save/, its own backup/ snapshots and the world there.
+  - { type: mkdir, path: dst/DoNotStarveTogether/Cluster_1/Master }
+  # Where the server puts the Workshop items it downloads and the
+  # dedicated_server_mods_setup.lua list that names them.
+  - { type: mkdir, path: dst/DoNotStarveTogether/mods }
+update:
+  # validate re-reads the 4.3 GiB the depot carries and repairs a file SteamCMD
+  # wrote badly; it cannot touch the cluster, the mods or the world, which live
+  # under dst/ outside the install SteamCMD owns.
+  - { type: steamcmd, validate: true }
+
+console:
+  # The server reads Lua from standard input: c_save(), c_announce("..."),
+  # c_shutdown(). The seeded community template stops the server by typing
+  # c_shutdown(true), which is the same channel; the panel's stop uses SIGINT
+  # (above) so a stop works without a console command.
+  mode: stdin
+
+queries:
+  # Declared empty on purpose. The server answers no A2S and no other query
+  # protocol on any of its three sockets: LinuxGSM treats it as "session only",
+  # and Steam's server browser reaches it through the Steam lobby the server
+  # registers with, not by querying the game port. A query block here would
+  # report an unreachable server on a healthy one.
+
+health:
+  # No probe exists to poll, so readiness is a console line. The server prints
+  # "Server registered via geo DNS in <region>" once the world exists and its
+  # lobby is registered - the moment a player can find and join it. A rejected
+  # token prints E_INVALID_TOKEN and "!!!! Your Server Will Not Start !!!!"
+  # instead, so the gate fails the start instead of reporting a server nobody
+  # can join. The timeout covers the first start, which generates the world.
+  type: none
+  log_pattern: '^\[[0-9:]+\]: Server registered via geo DNS in '
+  ready_timeout: 15m
+
+backup:
+  # What a restore needs: cluster.ini, server.ini, the token, modoverrides.lua,
+  # adminlist/whitelist/blocklist and the world under save/. The mods directory
+  # is included because it holds the download list and the items themselves; a
+  # restore that left it out would enable mods the server no longer has.
+  include:
+    - dst/DoNotStarveTogether/Cluster_1
+    - dst/DoNotStarveTogether/mods
+  # The game's own rollback snapshots: max_snapshots copies of the world, not
+  # the world itself, and re-creatable by playing.
+  exclude:
+    - dst/DoNotStarveTogether/Cluster_1/backup

@@ -1,0 +1,494 @@
+schema: 1
+id: astroneer
+name: Astroneer
+version: 1.0.0
+homepage: https://astroneer.space/dedicatedserver/
+description: >-
+  Astroneer dedicated server (Steam tool 728470; the game is app 361420). System
+  Era ships a Windows Unreal Engine build with no Linux depot, and the server
+  keeps its whole configuration in two ini files it writes beside the game data
+  on its first start: the listening port is the single key under [URL] in
+  Engine.ini, and the session identity, the player cap, the save rules, the
+  whitelist switch and the remote console are keys in AstroServerSettings.ini
+  under one section. The module renders the port into Engine.ini so a
+  panel-allocated port is the number the game binds, passes the same numbers on
+  the launch line, and binds the settings file key by key so a value the page
+  never saw survives a save. The server writes no log at all, so readiness is a
+  fixed delay rather than a line to wait for. The tool app carries only a
+  Windows build; on Linux the panel runs it under Proton, which it downloads
+  into the instance.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports app 728470 as oslist windows, osarch 64, with one content
+    depot (728471) that carries an x86_64 PE build and no arm64 target. AMP runs
+    the Windows build under Proton on Linux, and this module claims that lane on
+    linux-amd64; Proton publishes no arm64 build. Emulating the Windows binary
+    on arm64 with Wine and box64 was not attempted and is not claimed.
+
+# SteamCMD installs the tool into the instance root: the app has one content
+# depot (728471) plus the shared Steamworks redistributable depots borrowed from
+# app 1007, and every path in the game is relative to that root, so
+# AstroServer.exe ends up beside the Astro/ directory that holds the binary and
+# Saved/.
+steam:
+  app_id: 728470
+  install_dir: .
+  # The app is a Windows-only Tool with a Linux depot that carries nothing but
+  # the Steamworks redistributables, so SteamCMD on a Linux host installs 111 MB
+  # of .so files and no server unless the depot platform is forced. Measured:
+  # without this, an install reported "fully installed" with no AstroServer.exe.
+  force_platform: windows
+
+# Proton on Linux only: the same Windows build runs natively on Windows, so the
+# panel adds no wrapper there. Proton is downloaded into the instance; the
+# module names the program and never a wrapper script. The build is pinned older
+# than the panel's default on purpose: 11-12 stalls before the server starts.
+runtimes:
+  - kind: proton
+    builds: [GE-Proton10-34]
+    platforms: [linux-amd64]
+
+runtime:
+  # The same Windows program on both platforms: on Linux the panel runs it as
+  # `runtime/proton/<build>/proton run <program>` with the compatibility data
+  # path inside the instance.
+  executable: Astro/Binaries/Win64/AstroServer-Win64-Shipping.exe
+  # The depot ships two executables: AstroServer.exe at the install root, which
+  # starts the shipping binary, and the binary itself under Astro/Binaries. The
+  # module starts the shipping binary directly so the process the supervisor
+  # signals is the one that holds the world, and no bootstrap can wait for an
+  # answer nobody is there to give on a panel-managed host.
+  windows_executable: Astro/Binaries/Win64/AstroServer-Win64-Shipping.exe
+  args:
+    # The port is a key in Engine.ini, and this module renders that file too, so
+    # the allocated number reaches the game by its documented channel. The same
+    # number is passed here as well, the way the community template starts the
+    # server, because Unreal parses "Port=" from the command line with or without
+    # a leading dash: a build that ignores the file still binds the port the panel
+    # allocated instead of the file's default on every instance of the host. One
+    # number, two carriers — never two authorities.
+    - "-Port={{ .game_port }}"
+    # The console port is the panel's allocation, written into ConsolePort by a
+    # port-carrying variable; it is passed here too so a build that reads only
+    # the command line still listens on the number the panel dials for the stop.
+    - "-ConsolePort={{ .console_port }}"
+  # The engine resolves Astro/Saved/ from the executable's own path, and the
+  # server was authored to run from the binary's directory.
+  working_dir: Astro/Binaries/Win64
+  env:
+    # The tool's parent is the game, and its Steam integration registers as the
+    # game: the community template sets this value for the same reason, and the
+    # in-game server list keys off the game's app id rather than the tool's.
+    SteamAppId: "361420"
+  stop:
+    # The world is written by the autosave timer or by the game's own console
+    # commands, and no signal handler is documented. The panel therefore asks
+    # the game first: DSSaveGame writes the world now and DSServerShutdown saves
+    # and exits, both over the console the console block declares. The signal
+    # below is the fallback for a console that never answers, and the timeout is
+    # the budget for the exchange and for the wait that follows it.
+    signal: SIGTERM
+    timeout: 60s
+    commands:
+      - DSSaveGame
+      - DSServerShutdown
+  ready_delay: 45s
+
+ports:
+  # The port players connect to: UDP game traffic, documented as the Engine.ini
+  # [URL] Port value. 8777 is the number System Era's own guide uses.
+  - { key: game, label: Game, default: 8777, protocol: udp }
+  # The remote console is a TCP socket the game itself listens on, so it is a
+  # declared port: the panel allocates the number, the module writes it into
+  # ConsolePort, and the panel dials it for the console-first stop. It is an
+  # administrative socket with a clear-text password, so keep it on the host or
+  # a trusted network rather than publishing it.
+  - { key: console, label: Console, default: 1234, protocol: tcp }
+
+console:
+  # The game reads nothing from standard input. Its remote console is a raw TCP
+  # socket that takes the password as the first newline-terminated line and then
+  # DS* commands, with one JSON reply line per command. That is not Source RCON,
+  # so the module declares the line console by its own name: the panel speaks it
+  # for the console-first stop and for an operator's command.
+  mode: tcp
+  tcp:
+    port_key: console
+    password_variable: console_password
+
+backup:
+  # The world is the only state worth backing up: the install is Steam content
+  # and comes back with a validate update, Engine.ini is rendered from the
+  # allocation, and AstroServerSettings.ini is written from the values the panel
+  # stores. Astro/Saved/SaveGames holds the save files, one Name$date.savegame
+  # per save, which is what the game's own guide calls the save directory.
+  include:
+    - Astro/Saved/SaveGames
+
+health:
+  # No probe and no log line. The retail server writes no log — measured on build
+  # 1.43.2.0, where both the wrapper and the shipping binary left Astro/Saved/Logs
+  # empty and printed nothing even with -log in their arguments — so there is no
+  # line to match. The game port is UDP and cannot be probed for readiness, and
+  # the console socket is the only thing that answers on TCP, but only when a
+  # console password is set and a TCP accept says nothing about the world having
+  # loaded. A declared probe that cannot answer keeps a healthy server marked
+  # starting, so the fixed delay below is the honest readiness signal and a
+  # process that exits early is what the supervisor reports.
+  type: none
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Players
+  - name: Saves
+  - name: Network
+  - name: Console
+  - name: Performance
+  - name: Behaviour
+
+variables:
+  # Everything below is file-backed: Astro/Saved/Config/WindowsServer/
+  # AstroServerSettings.ini, section /Script/Astro.AstroServerSettings. The game
+  # writes that file on its first start and rewrites it when it exits, so a save
+  # from the page is a read-modify-write of the keys the operator changed and
+  # every other line survives.
+  - key: server_name
+    label: Server name
+    description: >-
+      The name players see in the in-game server list. The game ships the
+      default "Astroneer Dedicated Server"; it does not document a length limit,
+      so the field accepts any single-line value.
+    type: string
+    required: true
+    default: Astroneer Dedicated Server
+    group: Server
+    validation:
+      min_length: 1
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: ServerName
+  - key: server_advertised_name
+    label: Advertised name
+    description: >-
+      Overrides the name the server advertises once it is set. Empty shows
+      Server name, which is what the game's own file carries for this key.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: ServerAdvertisedName
+  - key: owner_name
+    label: Owner Steam name
+    description: >-
+      The exact Steam display name of the player who becomes the server's owner
+      and gains the in-game Server Admin menu. System Era's guide has the
+      operator set this and leave OwnerGuid at 0; the first player to join with
+      that name is written into the file as the owner. An empty value would hand
+      ownership to whoever connects first, which is why the field is required.
+    type: string
+    required: true
+    group: Server
+    validation:
+      min_length: 1
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: OwnerName
+
+  - key: server_password
+    label: Join password
+    description: >-
+      Password a player must enter before the server accepts them. Empty leaves
+      the server open to anyone who knows the address. The value is stored in the
+      settings file in clear text, where anyone with file access can read it, so
+      the panel shows it rather than masking it: a masked field would hide only
+      the input box.
+    type: string
+    default: ""
+    group: Access
+    validation:
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: ServerPassword
+  - key: deny_unlisted_players
+    label: Whitelist only
+    description: >-
+      Refuse any player who is not on the server's player list. The list itself
+      is managed in the game's Server Admin menu, not in this file, so turning
+      this on without listing the players first locks everyone out.
+    type: bool
+    default: false
+    group: Access
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: DenyUnlistedPlayers
+
+  - key: max_players
+    label: Maximum players
+    description: >-
+      Player slots the server accepts. The engine's ceiling is 8 — the game
+      silently clamps anything above it — so the field stops there. The game's
+      own default is 8.
+    type: int
+    default: 8
+    group: Players
+    validation:
+      min: 1
+      max: 8
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: MaximumPlayerCount
+  - key: player_activity_timeout
+    label: Idle kick after
+    description: >-
+      Seconds of inactivity before a player is disconnected. 0, the game's
+      default, never kicks anyone for being idle.
+    type: int
+    default: 0
+    unit: seconds
+    group: Players
+    validation:
+      min: 0
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: PlayerActivityTimeout
+
+  - key: load_autosave
+    label: Load the newest autosave
+    description: >-
+      On, the server loads its most recent autosave when it starts. Off, it loads
+      the save named by Active save name if that file exists, and otherwise
+      creates a new one.
+    type: bool
+    default: true
+    group: Saves
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: bLoadAutoSave
+  - key: active_save_name
+    label: Active save name
+    description: >-
+      Which save the server loads when Load the newest autosave is off. The game
+      names a save file "NAME$date.savegame", so this is the part left of the
+      dollar sign; a value containing one would be read as a different save name
+      and is refused here.
+    type: string
+    default: SAVE_1
+    group: Saves
+    validation:
+      min_length: 1
+      pattern: '^[^$\x00\r\n]+$'
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: ActiveSaveFileDescriptiveName
+  - key: autosave_interval
+    label: Autosave interval
+    description: >-
+      Seconds between the game's automatic saves. The game's default is 900, a
+      quarter of an hour; a longer interval means more progress lost if the
+      server dies, and a stop that is not the game's own console command saves
+      nothing at all.
+    type: int
+    default: 900
+    unit: seconds
+    group: Saves
+    validation:
+      min: 1
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: AutoSaveGameInterval
+  - key: backup_save_interval
+    label: Save backup interval
+    description: >-
+      Seconds between the game's own backup copies of the active save, separate
+      from the panel's backup job. The game's default is 7200, two hours.
+    type: int
+    default: 7200
+    unit: seconds
+    group: Saves
+    validation:
+      min: 1
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: BackupSaveGamesInterval
+
+  - key: public_ip
+    label: Public IP
+    description: >-
+      The address clients type into the server list, as a bare IPv4 address with
+      no port: a port suffix makes the server start and then close. This is the
+      one setting the server cannot do without — a maintained container image
+      measured the server exiting by itself about ten seconds after start with an
+      empty or private address — and the game's own guide has the operator read
+      their address from a "what is my IP" page. Empty is not offered: some
+      hosting guides say an empty value makes the server detect its own address,
+      which the measurement above contradicts.
+    type: string
+    required: true
+    group: Network
+    validation:
+      pattern: '^(\d{1,3}\.){3}\d{1,3}$'
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: PublicIP
+
+  - key: remote_console_port
+    label: Console port
+    description: >-
+      The TCP port the remote console listens on. It is read-only: the panel
+      allocates it as the console port, this binding writes it into the game's
+      ConsolePort key, and the panel dials the same number for the console-first
+      stop. The game's own default is 1234, and the socket takes a clear-text
+      password, so keep it on the host or a trusted network rather than
+      publishing it. Tools such as AstroLauncher connect to it.
+    type: int
+    group: Console
+    port: console
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: ConsolePort
+  - key: console_password
+    label: Console password
+    description: >-
+      The password a console client sends as its first line. It must not be
+      empty: a server started with an empty ConsolePassword writes its own
+      password into the file, and the panel cannot read it back, so the
+      console-first stop would never authenticate. Like the join password it is
+      stored in the file in clear text and shown rather than masked, so treat it
+      as a password for the socket and nothing more.
+    type: string
+    required: true
+    group: Console
+    validation:
+      min_length: 8
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: ConsolePassword
+
+  - key: max_server_framerate
+    label: Frame rate cap
+    description: >-
+      Cap on the server's frame rate while players are connected, 30 in the
+      game's default file. A server left uncapped takes all the CPU it can; 60
+      roughly doubles the cost of the default.
+    type: int
+    default: 30
+    group: Performance
+    validation:
+      min: 1
+      max: 240
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: MaxServerFramerate
+  - key: max_server_idle_framerate
+    label: Idle frame rate cap
+    description: >-
+      Cap on the server's frame rate while nobody is connected, 3 in the game's
+      default file. It is what keeps an empty server cheap.
+    type: int
+    default: 3
+    group: Performance
+    validation:
+      min: 0
+      max: 240
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: MaxServerIdleFramerate
+
+  - key: disable_server_travel
+    label: Block interplanetary travel
+    description: >-
+      The game's bDisableServerTravel switch. On stops the server travelling
+      between planets, which is an advanced setting whose effect on a running
+      colony should be tried on a copy first; the game's default is off.
+    type: bool
+    default: false
+    group: Behaviour
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: bDisableServerTravel
+  - key: wait_for_players_before_shutdown
+    label: Wait for players before shutdown
+    description: >-
+      The game's bWaitForPlayersBeforeShutdown switch: hold a shutdown until the
+      connected players have left. The game's default is off.
+    type: bool
+    default: false
+    group: Behaviour
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: bWaitForPlayersBeforeShutdown
+  - key: verbose_player_properties
+    label: Verbose player properties
+    description: >-
+      The game's VerbosePlayerProperties switch: log each player's properties in
+      more detail. It is a diagnostic switch, not a gameplay one, and the
+      shipping build writes no log to put them in.
+    type: bool
+    default: false
+    group: Behaviour
+    file:
+      path: Astro/Saved/Config/WindowsServer/AstroServerSettings.ini
+      format: ini
+      section: /Script/Astro.AstroServerSettings
+      key: VerbosePlayerProperties
+
+config:
+  # Engine.ini is the port's own home: System Era's guide is explicit that the
+  # server reads [URL] Port from this file, and a first start creates it nearly
+  # empty. Rendering it from the allocation keeps the panel's number and the
+  # game's number the same thing; the file holds one key, so a whole-file render
+  # costs the operator nothing the module does not already own. The [URL] section
+  # is also the place any engine-level key would go, which is why the page does
+  # not offer them (see docs/games/astroneer.md).
+  - path: Astro/Saved/Config/WindowsServer/Engine.ini
+    mode: "0644"
+    template: |
+      ; Written by Gamekeeper from this instance's allocated game port.
+      [URL]
+      Port={{ .game_port }}

@@ -1,0 +1,326 @@
+schema: 1
+id: subnautica-nitrox-mod
+name: "Subnautica (Nitrox Mod) Dedicated Server"
+version: 1.0.0
+homepage: https://nitrox.rux.gg/
+description: >-
+  The Nitrox multiplayer server for Subnautica. It is not a Steam app: the
+  server is a framework-dependent .NET 9 program published on GitHub releases,
+  and the install has two halves. First the game's own files from Steam app
+  264710, which is paid and ships Windows and macOS depots only - the install
+  therefore forces the Windows depot, because the managed assemblies Nitrox
+  patches are the same on every host, and it needs a Steam account that owns
+  the game. Then the pinned Nitrox release, which supplies the apphost
+  Nitrox.Server.Subnautica beside lib/. The panel provisions the .NET 10
+  runtime and rolls the app's 9 line forward onto it. Settings live in
+  NitroxData/saves/nitrox_world/server.cfg, one key=value file per save; the
+  panel edits its keys in place and leaves the comments alone.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Nitrox publishes a linux_arm64 release, but the game depot is Windows-only
+    and the panel's pinned .NET builds cover linux-amd64 and windows-amd64 only.
+    No arm64 host was tried, so the module claims none.
+
+# Read from api.steamcmd.net/v1/info/264710 on 2026-11-19: type Game, oslist
+# windows,macos, osarch 64, not free to download. The Windows content depot
+# 264712 is 7,038,266,148 bytes and the shared Steamworks redistributable
+# 228985 is 13,699,237. There is no Linux depot, so a Linux host needs the
+# Windows files: the vendor template installs the same app on both platforms
+# and the community Linux setups pass +@sSteamCmdForcePlatformType windows. An
+# anonymous login cannot read a paid app; the panel's credential store supplies
+# an account that owns it.
+steam:
+  app_id: 264710
+  install_dir: .
+
+# Nitrox 1.8.1.0 is net9.0 / Microsoft.NETCore.App 9.0.0 (read from
+# Nitrox.Server.Subnautica.runtimeconfig.json in the linux_x64 asset). .NET 9
+# is out of support, so the panel provisions the pinned 10 line and sets
+# DOTNET_ROLL_FORWARD=Major; measured on 2026-11-19, the server starts on
+# 10.0.15 and refuses without the variable.
+runtimes:
+  - kind: dotnet
+    versions: [9]
+
+runtime:
+  # The release's root is flat - Nitrox.Server.Subnautica, its .dll and
+  # runtimeconfig, lib/, Resources/ and the two native Skia/HarfBuzz libraries -
+  # so it extracts into Nitrox/ beside the game files. The apphost is a native
+  # launcher and the zip stores it 0755, which the extractor keeps; the panel
+  # sets DOTNET_ROOT to the runtime it provisioned.
+  executable: Nitrox/Nitrox.Server.Subnautica
+  windows_executable: Nitrox/Nitrox.Server.Subnautica.exe
+  # The community Linux startup runs the server from the directory that holds
+  # both the game and Nitrox/, which is the instance root here.
+  working_dir: .
+  args:
+    # Nitrox keeps logs, cache and saves under --data-path. The vendor template
+    # points it at <base>/NitroxData, which keeps it inside the instance and
+    # inside the backup.
+    - --data-path
+    - "{{ .install_dir }}/NitroxData"
+    # The game files: the root the SteamCMD step installed into. The environment
+    # variable below is the same fact in the form Nitrox also reads.
+    - --game-path
+    - "{{ .install_dir }}"
+    # A fixed save name: the settings binding addresses one path, and a
+    # variable in a file path is not a shape the schema supports.
+    - --save
+    - nitrox_world
+  env:
+    SUBNAUTICA_INSTALLATION_PATH: "{{ .install_dir }}"
+  stop:
+    # .NET's generic host turns SIGINT into a clean save and shutdown, which is
+    # the community Linux stop path. Unmeasured here beyond startup: this module
+    # claims rendered, not runtime-verified.
+    signal: SIGINT
+    timeout: 60s
+  ready_delay: 10s
+
+ports:
+  # One UDP socket carries game traffic. The vendor's port list has the single
+  # ServerPort key at 11000.
+  - { key: game, label: Game traffic, default: 11000, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: Saves
+  - name: Network
+  - name: Gameplay
+
+variables:
+  # ---- NitroxData/saves/nitrox_world/server.cfg ----
+  - key: server_password
+    label: Server password
+    description: >-
+      The password players type to join. Empty leaves the server open. The
+      panel stores the value encrypted and redacts it from previews and API
+      responses; the file carries it in the clear because the server reads it
+      there.
+    type: password
+    group: Server
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: ServerPassword }
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password an operator uses to log in to the server's admin console
+      from inside the game. Without one, the first player to press the admin
+      keys is not authenticated. Write-only in the panel: the file keeps the
+      value, the panel never reads it back.
+    type: password
+    group: Server
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: AdminPassword }
+  - key: game_mode
+    label: Game mode
+    description: >-
+      The mode a new world starts in. SURVIVAL is the normal game, FREEDOM drops
+      the food and water needs, HARDCORE is survival with one life, and
+      CREATIVE starts every blueprint unlocked. It applies to a new world and is
+      what the save records for an existing one.
+    type: select
+    options: [SURVIVAL, FREEDOM, HARDCORE, CREATIVE]
+    default: SURVIVAL
+    group: Server
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: GameMode }
+  - key: max_connections
+    label: Player limit
+    description: >-
+      How many players may be connected at once. The server writes 100 into a
+      new file; the real ceiling is what the host's CPU carries, because every
+      client is simulated by the server.
+    type: int
+    default: 100
+    group: Server
+    validation: { min: 1, max: 250 }
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: MaxConnections }
+  - key: default_player_perm
+    label: Default permission
+    description: >-
+      The permission level a player who has not been promoted gets. PLAYER can
+      play, MODERATOR can kick and mute, ADMIN can also op, and CONSOLE has no
+      player entity. NONE refuses commands entirely.
+    type: select
+    options: [NONE, PLAYER, MODERATOR, ADMIN, CONSOLE]
+    default: PLAYER
+    group: Server
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: DefaultPlayerPerm }
+
+  - key: save_interval
+    label: Autosave interval
+    description: >-
+      Milliseconds between automatic saves, as the server's own file measures
+      it: 120000 is two minutes. A short interval costs a pause on a large
+      world; a long one costs progress if the host dies between saves.
+    type: int
+    default: 120000
+    unit: milliseconds
+    group: Saves
+    validation: { min: 30000 }
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: SaveInterval }
+  - key: disable_autosave
+    label: Disable autosave
+    description: >-
+      Turns the timed save off. A server with autosave off only writes the world
+      when an admin saves or the server stops cleanly, so a crash loses every
+      change since the last save.
+    type: bool
+    default: false
+    group: Saves
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: DisableAutoSave }
+  - key: max_backups
+    label: Backups kept
+    description: >-
+      How many copies of the world the server keeps beside the save. Each copy
+      is a full world, so this is disk space spent on being able to roll back.
+    type: int
+    default: 10
+    group: Saves
+    validation: { min: 0 }
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: MaxBackups }
+  - key: disable_autobackup
+    label: Disable automatic backups
+    description: >-
+      Turns off the server's own backup copies. With them off the panel's
+      instance backup is the only copy of the world.
+    type: bool
+    default: false
+    group: Saves
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: DisableAutoBackup }
+
+  - key: server_port
+    label: Game port (UDP)
+    description: >-
+      The UDP port the server binds and the port players connect to. The panel
+      allocates it and writes it into the file on create and on every start, so
+      the number the firewall lists, the number the conflict check reserved and
+      the number the server binds are one number. Read-only in the form.
+    type: int
+    port: game
+    group: Network
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: ServerPort }
+  - key: lan_discovery_enabled
+    label: Answer LAN discovery
+    description: >-
+      Whether the server replies to LAN discovery broadcasts. On is what a
+      player on the same network needs to see the server without typing an
+      address; off is right for a host that only serves the internet.
+    type: bool
+    default: true
+    group: Network
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: LANDiscoveryEnabled }
+  - key: auto_port_forward
+    label: Try UPnP port forwarding
+    description: >-
+      Asks the router to open the game port through UPnP. A panel-managed host
+      usually forwards ports itself, so this starts off; the game's shipped file
+      has it on.
+    type: bool
+    default: false
+    group: Network
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: AutoPortForward }
+
+  - key: pvp_enabled
+    label: Player versus player
+    description: >-
+      Whether players can damage and interact with each other. Off makes the
+      server a co-op world where players cannot hurt one another.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: PvPEnabled }
+  - key: keep_inventory_on_death
+    label: Keep inventory on death
+    description: >-
+      Whether a player drops the inventory on death or keeps it. Off is the
+      game's normal rule; on is the forgiving server.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: KeepInventoryOnDeath }
+  - key: safe_building
+    label: Safe building
+    description: >-
+      Rejects build actions the server detects as desynced. On avoids ghost
+      pieces in a laggy session; off lets a player place a piece the server
+      disagrees about.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: SafeBuilding }
+  - key: create_full_entity_cache
+    label: Cache the whole map on next run
+    description: >-
+      Builds a cache of every entity the next time the server starts. The cache
+      run takes longer, and players then load areas faster. The server clears
+      the switch itself after the run.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: NitroxData/saves/nitrox_world/server.cfg, format: properties, key: CreateFullEntityCache }
+
+install:
+  # The game first: the Windows depot, on both platforms, because the managed
+  # assemblies Nitrox patches are platform-neutral and no Linux depot exists.
+  - { type: steamcmd, force_platform: windows }
+  - type: download
+    platforms: [linux-amd64]
+    url: "https://github.com/SubnauticaNitrox/Nitrox/releases/download/1.8.1.0/Nitrox_1.8.1.0_linux_x64.zip"
+    path: .dist/nitrox-linux.zip
+    sha256: "12411e27754831564cd1fc01ced830b4a15bce1a1c3963ffee391050af62113c"
+  - type: download
+    platforms: [windows-amd64]
+    url: "https://github.com/SubnauticaNitrox/Nitrox/releases/download/1.8.1.0/Nitrox_1.8.1.0_win_x64.zip"
+    path: .dist/nitrox-windows.zip
+    sha256: "1b9cd0f1e9f0ed9a072d18a1a548ea3b307b5f94b25559e0a58bff3c8a986adc"
+  - type: extract
+    platforms: [linux-amd64]
+    archive: .dist/nitrox-linux.zip
+    path: Nitrox
+  - type: extract
+    platforms: [windows-amd64]
+    archive: .dist/nitrox-windows.zip
+    path: Nitrox
+  # The server writes saves, logs and cache under NitroxData; creating it gives
+  # the settings binding a directory to write into before the first start.
+  - { type: mkdir, path: NitroxData }
+
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+  - type: download
+    platforms: [linux-amd64]
+    url: "https://github.com/SubnauticaNitrox/Nitrox/releases/download/1.8.1.0/Nitrox_1.8.1.0_linux_x64.zip"
+    path: .dist/nitrox-linux.zip
+    sha256: "12411e27754831564cd1fc01ced830b4a15bce1a1c3963ffee391050af62113c"
+  - type: download
+    platforms: [windows-amd64]
+    url: "https://github.com/SubnauticaNitrox/Nitrox/releases/download/1.8.1.0/Nitrox_1.8.1.0_win_x64.zip"
+    path: .dist/nitrox-windows.zip
+    sha256: "1b9cd0f1e9f0ed9a072d18a1a548ea3b307b5f94b25559e0a58bff3c8a986adc"
+  - type: extract
+    platforms: [linux-amd64]
+    archive: .dist/nitrox-linux.zip
+    path: Nitrox
+  - type: extract
+    platforms: [windows-amd64]
+    archive: .dist/nitrox-windows.zip
+    path: Nitrox
+
+console:
+  # The server's console needs a raw terminal and does not read a pipe, so the
+  # panel offers no stdin console for it; admin commands are typed in game.
+  mode: none
+
+health:
+  # Readiness is the line Nitrox prints once the world is loaded and the socket
+  # is open; the vendor's own pattern matches it.
+  type: none
+  log_pattern: 'Server started \('
+  ready_timeout: 15m
+
+backup:
+  # The world, its backups, logs and cache all live under NitroxData. The game
+  # files under the root are the Steam install and an update restores them.
+  include:
+    - NitroxData

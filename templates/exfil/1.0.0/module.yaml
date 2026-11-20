@@ -1,0 +1,340 @@
+schema: 1
+id: exfil
+name: EXFIL
+version: 1.0.0
+homepage: https://store.steampowered.com/app/860020/EXFIL/
+description: >-
+  EXFIL dedicated server (Steam app 3093190, the Tool published under the game
+  app 860020). The build is an Unreal Engine 5 shipping server for Linux and
+  Windows with no arguments for its settings: the dedicated-server file
+  (name, join password, slot count) and the lobby-rules file (auto start,
+  vote kick, tags, view) sit in Exfil/Saved/ServerSettings, and the server
+  writes both with its own defaults on the first start. The game and query
+  ports arrive on the launch line; the build also serves a documented REST
+  status endpoint and speaks Source RCON, which is off until a file enables it.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports app 3093190 as oslist windows,linux with two content depots
+    (3093191 for Linux, 3093192 for Windows) and no arm64 depot, and the
+    publisher ships x86_64 binaries only. Nothing was attempted with box64 or
+    an arm64 Windows host.
+
+steam:
+  app_id: 3093190
+  install_dir: .
+
+runtime:
+  # The depot unpacks Engine/, Exfil/ and the top-level ExfilServer.sh at the
+  # install root; the seed template's app-id directory is AMP's own base
+  # directory, not SteamCMD's, so the instance root is the project directory
+  # the game resolves Exfil/Saved/ against.
+  executable: Exfil/Binaries/Linux/ExfilServer-Linux-Shipping
+  windows_executable: Exfil/Binaries/Win64/ExfilServer-Win64-Shipping.exe
+  args:
+    # The executable takes the map to load as its positional argument. The
+    # shipped ExfilServer.sh passes "Exfil", and the server then loads the
+    # lobby map (/Game/MisultinLobby/Maps/MST_LVL_Lobby), which is where the
+    # dedicated server belongs: matches start from that lobby.
+    - Exfil
+    # Both listeners are named on the command line because the panel allocates
+    # them per instance. The game logs the values it adopted, and the A2S reply
+    # on the query port carries the same port, so the allocation is what a
+    # connecting client is told.
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    # The REST status endpoint binds 127.0.0.1 by default; the panel gives it
+    # the instance's own allocated port so two instances on one host can both
+    # answer. It stays loopback-only, as the game ships it.
+    - "-apiport={{ .api_port }}"
+    # Without these two the engine writes its log to its own file once startup
+    # is over and a redirected console goes quiet: the readiness line below
+    # would never reach the panel.
+    - -stdout
+    - -FullStdOutLogOutput
+  env:
+    # The server is a Steam application that initialises the game-server API
+    # for the *game* app 860020, which is the id the build itself logs; the
+    # seed template names the same value. The measured run reached A2S and a
+    # Steam session without it, so it is a declaration of the app the client
+    # library should assume rather than a switch this module depends on.
+    SteamAppId: "860020"
+    # The depot carries steamclient.so at the install root and the engine's
+    # own runpath resolves it from there; the measured run logged "Loaded local
+    # 'steamclient.so' OK" with no extra environment. The variable is set
+    # anyway so a depot layout that moves the library beside linux64 is still
+    # found, because $ORIGIN is resolved against the executable's own path.
+    LD_LIBRARY_PATH: "$ORIGIN/../../../linux64:$ORIGIN/../../.."
+  stop:
+    # A stop was measured against the real process: SIGTERM produced
+    # "LogExit: Preparing to exit" and a clean "Shutdown handler: cleanup" in
+    # under a second, with no autosave to wait for — a dedicated server keeps
+    # no world state between matches.
+    signal: SIGTERM
+    timeout: 60s
+  ready_delay: 2s
+
+# The game port is the Steam networking virtual port the server advertises and
+# the query port is the socket the engine really binds (measured: one UDP
+# listener on the query port, none on the game port, while the log records the
+# Steam net driver "bound to port 7777"). Both are declared so two instances on
+# one host get different numbers, and the operator-visible explanation is in
+# docs/games/exfil.md. The API port is the loopback REST endpoint the health
+# check dials; the game's own default is 3000.
+ports:
+  - { key: game, label: Game (Steam virtual port), default: 7777, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+  - { key: api, label: Status API (loopback), default: 3000, protocol: tcp }
+
+# Readiness is both signals: the REST endpoint answering /status says the
+# process is serving, and the console line says a dedicated session exists.
+# Measured: the API answers within a second of start, "Dedicated Server
+# Created" about 3.5 s later, and the query port answers A2S at the same moment.
+health:
+  type: http
+  port_key: api
+  path: /status
+  interval: 10s
+  timeout: 3s
+  ready_timeout: 10m
+  log_pattern: 'Dedicated Server Created$'
+
+# The query port speaks Steam A2S (measured: protocol 17, name from
+# DedicatedSettings.JSON, map "Lobby", game "Exfil"), so the panel gets the
+# player count and map from the game itself.
+queries:
+  - { type: a2s, port_key: query }
+
+backup:
+  # Everything the game keeps lives under Exfil/Saved: the two settings files
+  # the panel binds, the per-mode MatchSettings files it creates, its config
+  # and the remote-config cache. Logs and engine crash dumps are the parts a
+  # restore can re-create, so they are left out.
+  include: [Exfil/Saved]
+  exclude: [Exfil/Saved/Logs, Exfil/Saved/Crashes]
+
+# No loader and no store: the depot ships no plugin directory and no ordered
+# activation list, the app has no Workshop item source, and the publisher
+# documents no mod support.
+mods:
+  loader: none
+
+# The game reads no command input on standard input and the panel cannot dial
+# the RCON listener (its password is stored base64 in the file while the
+# handshake needs the decoded text), so the panel console is output only. See
+# docs/games/exfil.md.
+console:
+  mode: none
+
+variable_groups:
+  - name: Server
+  - name: Lobby
+  - name: Vote kick
+  - name: Display and view
+
+variables:
+  # ---- DedicatedSettings.JSON: the dedicated server's own file --------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server is listed under in the server browser and in the A2S
+      reply. The game's own default when it writes the file is "Server Name",
+      which reads like a placeholder, so this module writes a real name. The
+      game documents no length limit; the module caps the field at 128
+      characters and refuses control characters.
+    type: string
+    required: true
+    default: EXFIL Dedicated Server
+    group: Server
+    file: { path: Exfil/Saved/ServerSettings/DedicatedSettings.JSON, format: json, key: ServerName }
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[^\x00\r\n]+$'
+  - key: server_password
+    label: Join password
+    description: >-
+      Password a player must enter to join. Empty means the server is open.
+      The game keeps it in plain text in the same file and the A2S reply does
+      not carry it, so the panel binds it as an ordinary string: a secret that
+      is file-backed cannot be read back, and this one has to be, because the
+      file is the only place the game looks.
+    type: string
+    default: ""
+    group: Server
+    file: { path: Exfil/Saved/ServerSettings/DedicatedSettings.JSON, format: json, key: ServerPassword }
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the session accepts. The file is capped at 32 by this module
+      because that is the number the server advertises: with the file set to 64
+      the REST endpoint and the A2S reply both still reported 32, so a larger
+      value buys nothing.
+    type: int
+    default: 32
+    group: Server
+    file: { path: Exfil/Saved/ServerSettings/DedicatedSettings.JSON, format: json, key: MaxPlayerCount }
+    validation:
+      min: 1
+      max: 32
+
+  # ---- ServerSettings.JSON: the lobby's rules -------------------------------
+  - key: auto_start_timer
+    label: Auto start timer
+    description: >-
+      Countdown before the lobby starts a match on its own. The game's default
+      is 60.
+    type: int
+    default: 60
+    group: Lobby
+    unit: seconds
+    file: { path: Exfil/Saved/ServerSettings/ServerSettings.JSON, format: json, key: AutoStartTimer }
+    validation:
+      min: 0
+      max: 3600
+  - key: min_auto_start_players
+    label: Players needed to auto start
+    description: >-
+      Players that have to be in the lobby for the auto start to count down.
+      The game's default is 2.
+    type: int
+    default: 2
+    group: Lobby
+    file: { path: Exfil/Saved/ServerSettings/ServerSettings.JSON, format: json, key: MinAutoStartPlayers }
+    validation:
+      min: 1
+      max: 32
+  - key: afk_kick_timer
+    label: AFK kick timer
+    description: >-
+      How long a player may stay idle before the server removes them from the
+      session. The game's default is 120.
+    type: int
+    default: 120
+    group: Lobby
+    unit: seconds
+    file: { path: Exfil/Saved/ServerSettings/ServerSettings.JSON, format: json, key: AFKKickTimer }
+    validation:
+      min: 0
+      max: 3600
+  - key: spectator_team_open
+    label: Open spectator team
+    description: >-
+      Whether players may join the spectator team while a match runs. On in the
+      file the game writes.
+    type: bool
+    default: true
+    group: Lobby
+    file: { path: Exfil/Saved/ServerSettings/ServerSettings.JSON, format: json, key: SpectatorTeamOpen }
+
+  - key: vote_kick_percent_threshold
+    label: Vote kick threshold
+    description: >-
+      Share of the players that has to vote yes for a vote kick to pass, as a
+      percentage. The file the game writes starts at 70.
+    type: int
+    default: 70
+    group: Vote kick
+    file: { path: Exfil/Saved/ServerSettings/ServerSettings.JSON, format: json, key: VoteKickPlayerPercentThreshold }
+    validation:
+      min: 1
+      max: 100
+  - key: vote_kick_cooldown
+    label: Vote kick cooldown
+    description: >-
+      Wait before the same players may start another vote kick. The file the
+      game writes starts at 120.
+    type: int
+    default: 120
+    group: Vote kick
+    unit: seconds
+    file: { path: Exfil/Saved/ServerSettings/ServerSettings.JSON, format: json, key: VoteKickCooldown }
+    validation:
+      min: 0
+      max: 3600
+  - key: vote_kick_duration
+    label: Vote kick duration
+    description: >-
+      How long a vote kick stays open for votes. The file the game writes
+      starts at 15.
+    type: int
+    default: 15
+    group: Vote kick
+    unit: seconds
+    file: { path: Exfil/Saved/ServerSettings/ServerSettings.JSON, format: json, key: VoteKickDuration }
+    validation:
+      min: 1
+      max: 600
+
+  - key: show_player_tags
+    label: Show player name tags
+    description: >-
+      Draw other players' name tags for a player. On in the file the game
+      writes. The key in the game's own file carries a question mark
+      ("ShowPlayerTags?") and the module binds it literally.
+    type: bool
+    default: true
+    group: Display and view
+    file: { path: Exfil/Saved/ServerSettings/ServerSettings.JSON, format: json, key: 'ShowPlayerTags?' }
+  - key: high_vis_uniforms
+    label: High-visibility uniforms
+    description: >-
+      Dress both factions in the high-visibility uniform set so friend and foe
+      are easier to tell apart. On in the file the game writes; the key keeps
+      the question mark the game uses.
+    type: bool
+    default: true
+    group: Display and view
+    file: { path: Exfil/Saved/ServerSettings/ServerSettings.JSON, format: json, key: 'HighVisUniforms?' }
+  - key: allow_third_person_view
+    label: Allow third-person view
+    description: >-
+      Whether a player may switch the camera to third person. On in the file
+      the game writes.
+    type: bool
+    default: true
+    group: Display and view
+    file: { path: Exfil/Saved/ServerSettings/ServerSettings.JSON, format: json, key: AllowThirdPersonView }
+  - key: allow_night_vision
+    label: Night vision option
+    description: >-
+      Which night-vision equipment the server allows. The game offers three
+      settings — on, thermals off, and night vision off — and stores a number;
+      the publisher's update note names the three but not which number is
+      which, so the field gives the range and says the shipped default is 0.
+      Change it, restart and check with a client before relying on it.
+    type: int
+    default: 0
+    group: Display and view
+    file: { path: Exfil/Saved/ServerSettings/ServerSettings.JSON, format: json, key: AllowNightVision }
+    validation:
+      min: 0
+      max: 2
+  - key: tactical_ping_distance
+    label: Tactical ping distance
+    description: >-
+      How far a tactical ping may travel, in the game's own units. The file the
+      game writes starts at 30000; the publisher documents neither the unit nor
+      a range, so the module only caps it at a value that cannot overflow the
+      engine's float.
+    type: int
+    default: 30000
+    group: Display and view
+    file: { path: Exfil/Saved/ServerSettings/ServerSettings.JSON, format: json, key: TacticalPingDistance }
+    validation:
+      min: 0
+      max: 1000000
+  - key: tactical_ping_attach_to_moving_targets
+    label: Pings stick to moving targets
+    description: >-
+      Whether a tactical ping follows the target it was placed on (a moving
+      vehicle, for example) instead of staying where it was dropped. On in the
+      file the game writes; the key keeps the question mark the game uses.
+    type: bool
+    default: true
+    group: Display and view
+    file: { path: Exfil/Saved/ServerSettings/ServerSettings.JSON, format: json, key: 'TacticalPingAttachToMovingTargets?' }

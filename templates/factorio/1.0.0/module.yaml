@@ -1,0 +1,523 @@
+schema: 1
+id: factorio
+name: Factorio
+version: 1.0.0
+homepage: https://factorio.com/
+description: >-
+  Factorio's headless dedicated server, published by the vendor as one Linux
+  tarball per architecture rather than on Steam. The install downloads the
+  tarball for the host's architecture, unpacks it into server/, creates the save
+  directories and builds the first map with the game's own --create step, so a
+  new instance starts without an operator having to upload a save. Server
+  policy is the game's data/server-settings.json, a JSON file the module writes
+  from the settings page; the port and RCON password are launch arguments, the
+  console is the game's own Source RCON listener, and SIGTERM makes the server
+  save and exit.
+platforms: [linux-amd64, linux-arm64]
+arm64:
+  status: supported
+  notes: >-
+    The vendor publishes a native arm64 headless build at the same version, and
+    the arm64 tarball unpacks its program to bin/arm64/factorio where the
+    x86_64 one uses bin/x64/factorio; runtime.executables names that path for
+    linux-arm64 and the plan has one download/extract/create lane per
+    architecture. Measured 2026-11-18 on 2.1.24 (build 87808): 56,021,436 bytes
+    packed, 309,389,988 bytes unpacked in 5,525 members, and --version answers
+    "2.1.24 (build 87808, linux-arm64, headless)". Under qemu-aarch64 10.0.13
+    on an amd64 host the module's arm64 steps created a 784,853-byte map in
+    32 s, the server printed "Hosting game at IP ADDR:", bound UDP 34198 and
+    TCP 7778, answered RCON "/version" with 2.1.24 and saved on SIGTERM. No
+    native arm64 host was available, so this is the arm64 binary exercised
+    under emulation, not on arm64 hardware.
+
+# Not a Steam title: the dedicated server is a tarball on factorio.com, and app
+# 427520 is the paid game (type Game, not a free Tool), so SteamCMD cannot fetch
+# a server anonymously. The stable endpoint is versionless and answers 302 to a
+# versioned, time-limited URL on dl.factorio.com; the download engine follows
+# up to three redirects and re-checks each hop, so the module pins the endpoint,
+# not the resolved path. No digest is published and the redirect target changes
+# with every release, so there is no sha256 to write beside it - the catalogue
+# page says so rather than inventing one.
+#
+# Measured 2026-11-18 on 2.1.24 (build 87808): the x86_64 tarball is 61,211,876
+# bytes packed and 308,795,948 bytes unpacked in 5,525 members; the arm64 one is
+# 56,021,436 bytes packed and 309,389,988 bytes unpacked in the same 5,525
+# entries. Neither carries symlinks, hard links, saves/ or mods/ - hence the
+# two mkdir steps - and each unpacks to the same factorio/ root, so the same
+# strip depth applies to both.
+#
+# The run step exists because Factorio refuses to start without a save
+# (--start-server-load-latest answers "No latest save file found" and exits 0,
+# and a --start-server path that does not exist exits with "Exit point"), and
+# the schema has no conditional step. --create writes a complete map in about
+# four seconds. The panel offers Install only for a pending or file-less
+# instance, so this cannot silently replace a world an operator is playing; an
+# Update never runs it.
+install:
+  # One lane per architecture: the two endpoints answer the same 302 shape and
+  # their archives share the factorio/ root, so only the URL, the local file and
+  # the program path differ. A platform filter keeps the other lane's steps out.
+  - type: download
+    url: "https://factorio.com/get-download/stable/headless/linux64"
+    path: .dist/factorio-headless-amd64.tar.xz
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://factorio.com/get-download/stable/headless/linux-arm64"
+    path: .dist/factorio-headless-arm64.tar.xz
+    platforms: [linux-arm64]
+  - type: extract
+    archive: .dist/factorio-headless-amd64.tar.xz
+    path: server
+    strip_components: 1
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/factorio-headless-arm64.tar.xz
+    path: server
+    strip_components: 1
+    platforms: [linux-arm64]
+  - { type: mkdir, path: server/saves }
+  - { type: mkdir, path: server/mods }
+  - type: run
+    path: server/bin/x64/factorio
+    args: ["--create", "saves/world.zip"]
+    working_dir: server
+    timeout: 5m
+    platforms: [linux-amd64]
+  - type: run
+    # Measured: the arm64 tarball puts the program in bin/arm64, not bin/x64.
+    path: server/bin/arm64/factorio
+    args: ["--create", "saves/world.zip"]
+    working_dir: server
+    timeout: 5m
+    platforms: [linux-arm64]
+update:
+  - type: download
+    url: "https://factorio.com/get-download/stable/headless/linux64"
+    path: .dist/factorio-headless-amd64.tar.xz
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://factorio.com/get-download/stable/headless/linux-arm64"
+    path: .dist/factorio-headless-arm64.tar.xz
+    platforms: [linux-arm64]
+  - type: extract
+    archive: .dist/factorio-headless-amd64.tar.xz
+    path: server
+    strip_components: 1
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/factorio-headless-arm64.tar.xz
+    path: server
+    strip_components: 1
+    platforms: [linux-arm64]
+
+runtime:
+  # Measured: the vendor's config-path.cfg sets config-path to
+  # __PATH__executable__/../../config and use-system-read-write-data-directories
+  # to false, so every path (config, data, saves, mods, logs) stays inside the
+  # instance and no redirect is needed.
+  executable: server/bin/x64/factorio
+  executables:
+    linux-arm64: server/bin/arm64/factorio
+  working_dir: server
+  args:
+    - --start-server
+    - saves/world.zip
+    # One number only: measured on 2.1.24, passing --port and an address:port
+    # --bind together aborts the start with "Port was set in both --port and
+    # --bind", so the port is set here and the bind address left to the game.
+    - --port
+    - "{{ .game_port }}"
+    - --rcon-port
+    - "{{ .rcon_port }}"
+    - --rcon-password
+    - "{{ .rcon_password }}"
+    - --server-settings
+    - data/server-settings.json
+    - --mod-directory
+    - mods
+  stop:
+    # Measured: SIGTERM prints "Received SIGTERM, shutting down", saves the map
+    # to saves/world.zip ("Saving map as ...", "Saving progress: 100.000000%")
+    # and exits within a second, so a stop loses nothing.
+    signal: SIGTERM
+    timeout: 60s
+
+# Measured: --port 34197 binds UDP 34197 on 0.0.0.0 and [::] (one number, dual
+# stack); --rcon-port 7777 opens TCP 7777 on 0.0.0.0 and answers Source RCON.
+ports:
+  - { key: game, label: Game, default: 34197, protocol: udp }
+  - { key: rcon, label: RCON, default: 7777, protocol: tcp }
+
+console:
+  # Measured with a Source RCON client on 2.1.24: authentication with the
+  # launch line's password is accepted and "/version" answers "2.1.24". The
+  # game also reads commands on stdin, but the RCON socket survives a restart
+  # of nothing and is the interface the game documents for administrators.
+  mode: rcon
+  rcon:
+    port_key: rcon
+    password_variable: rcon_password
+
+health:
+  # No probe: Factorio answers no A2S and serves no status endpoint. Readiness
+  # is the line the server prints when the socket is open - measured half a
+  # second after start, "Hosting game at IP ADDR:({0.0.0.0:34197})" - and it is
+  # printed after the map has loaded, so it is a real gate.
+  type: none
+  log_pattern: 'Hosting game at IP ADDR:'
+  ready_timeout: 5m
+
+backup:
+  # What an operator cannot re-download: the world, the mods they added and the
+  # list the game keeps of which ones are enabled, the settings the panel writes
+  # and the game's own config file. The binaries come back with an update.
+  include:
+    - server/saves
+    - server/mods
+    - server/data/server-settings.json
+    - server/config/config.ini
+
+# The game's own store is the Factorio mod portal, which the panel has no
+# provider for, so the module names no source and the Mods view offers nothing.
+# Mods are dropped into server/mods and enabled in server/mods/mod-list.json,
+# a JSON array of {name, enabled} objects the game writes itself - a shape the
+# activation block cannot express (it writes one ordered value per key or a
+# grouped set of pairs). Both are recorded on the page and on G0.
+
+variable_groups:
+  - name: Server
+  - name: Visibility
+  - name: Autosave
+  - name: Gameplay
+  - name: Network
+  - name: Console
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the game shows in the server list and the in-game join dialog. The
+      game's own settings file ships a placeholder and does not limit the
+      length; the panel keeps it to 200 bytes because the listing truncates
+      beyond that.
+    type: string
+    required: true
+    default: Factorio server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 200
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: server/data/server-settings.json, format: json, key: name }
+
+  - key: server_description
+    label: Description
+    description: >-
+      Text shown under the name in the server list. Empty leaves the line out of
+      the listing rather than printing a placeholder.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 500
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: server/data/server-settings.json, format: json, key: description }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits. 0 means no limit, which is the value the game
+      ships; administrators join a full server either way.
+    type: int
+    default: 0
+    group: Server
+    validation:
+      min: 0
+      max: 255
+    file: { path: server/data/server-settings.json, format: json, key: max_players }
+
+  - key: game_password
+    label: Join password
+    description: >-
+      Password a player must enter to join. Empty leaves the server open. The
+      value is stored in server/data/server-settings.json on the host in plain
+      text, which is where the game reads it from; the panel writes it and never
+      reads it back.
+    type: password
+    group: Server
+    file: { path: server/data/server-settings.json, format: json, key: game_password }
+
+  - key: visibility_public
+    label: List on the public server list
+    description: >-
+      Publish the server on Factorio's matching server so players can find it
+      by name. A public listing needs the account credentials below; with them
+      empty the server still runs but the auth server rejects the listing.
+    type: bool
+    default: true
+    group: Visibility
+    file: { path: server/data/server-settings.json, format: json, section: visibility, key: public }
+
+  - key: visibility_lan
+    label: Announce on the LAN
+    description: >-
+      Broadcast the server on the local network so clients in the same network
+      find it without an address. The game ships this on.
+    type: bool
+    default: true
+    group: Visibility
+    file: { path: server/data/server-settings.json, format: json, section: visibility, key: lan }
+
+  - key: public_username
+    label: factorio.com account name
+    description: >-
+      Account the server authenticates with when it publishes to the public
+      list. Not needed for a LAN or address-only server.
+    type: string
+    default: ""
+    group: Visibility
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: server/data/server-settings.json, format: json, key: username }
+
+  - key: public_token
+    label: factorio.com token
+    description: >-
+      Token for that account, from factorio.com's profile page; the game accepts
+      it instead of the account password. Stored in
+      server/data/server-settings.json on the host in plain text and never read
+      back by the panel.
+    type: password
+    group: Visibility
+    file: { path: server/data/server-settings.json, format: json, key: token }
+
+  - key: require_user_verification
+    label: Require a Factorio account
+    description: >-
+      Only admit players whose client presents a valid Factorio.com account.
+      The game ships this on; turning it off lets a modified client join.
+    type: bool
+    default: true
+    group: Visibility
+    file: { path: server/data/server-settings.json, format: json, key: require_user_verification }
+
+  - key: allow_commands
+    label: Console commands
+    description: >-
+      Who may run console commands on this server: true for every player, false
+      for nobody, admins-only for administrators. The game ships admins-only and
+      stores the value as one of those three words.
+    type: select
+    options: [true, false, admins-only]
+    default: admins-only
+    group: Gameplay
+    file: { path: server/data/server-settings.json, format: json, key: allow_commands }
+
+  - key: auto_pause
+    label: Pause with no players
+    description: >-
+      Stop the world from advancing while nobody is connected, so a factory
+      keeps its state and the host spends no CPU. The game ships this on.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/data/server-settings.json, format: json, key: auto_pause }
+
+  - key: auto_pause_when_players_connect
+    label: Pause while someone connects
+    description: >-
+      Keep the game paused while a player is loading in. Useful on a slow link,
+      because the world does not run ahead while the client catches up.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/data/server-settings.json, format: json, key: auto_pause_when_players_connect }
+
+  - key: only_admins_can_pause_the_game
+    label: Only admins may pause
+    description: >-
+      Restrict the pause command to administrators. The game ships this on.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/data/server-settings.json, format: json, key: only_admins_can_pause_the_game }
+
+  - key: ignore_player_limit_for_returning_players
+    label: Returning players skip the cap
+    description: >-
+      Let a player who has already joined this map reconnect even when the
+      player slots are full.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/data/server-settings.json, format: json, key: ignore_player_limit_for_returning_players }
+
+  - key: afk_autokick_interval
+    label: Kick idle players after (minutes)
+    description: >-
+      Minutes of inactivity before a player is disconnected. 0, the shipped
+      value, never kicks anyone.
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+    file: { path: server/data/server-settings.json, format: json, key: afk_autokick_interval }
+
+  - key: autosave_interval
+    label: Autosave every (minutes)
+    description: >-
+      Minutes between autosaves. The game ships ten; a shorter interval costs
+      disk writes, a longer one risks more progress.
+    type: int
+    default: 10
+    group: Autosave
+    validation:
+      min: 1
+      max: 60
+    file: { path: server/data/server-settings.json, format: json, key: autosave_interval }
+
+  - key: autosave_slots
+    label: Autosave slots
+    description: >-
+      How many autosave files the server rotates through. The game writes them
+      beside the map in server/saves under the names _autosave1..N.
+    type: int
+    default: 5
+    group: Autosave
+    validation:
+      min: 1
+      max: 10
+    file: { path: server/data/server-settings.json, format: json, key: autosave_slots }
+
+  - key: autosave_only_on_server
+    label: Only the server autosaves
+    description: >-
+      Keep autosaves on the host instead of also writing them on every
+      connected client. The game ships this on, which is what a dedicated
+      server wants.
+    type: bool
+    default: true
+    group: Autosave
+    file: { path: server/data/server-settings.json, format: json, key: autosave_only_on_server }
+
+  - key: non_blocking_saving
+    label: Save without pausing the game
+    description: >-
+      Fork the server for each autosave so the game keeps running while the
+      file is written. The game's own note calls this experimental and warns
+      about losing saves, so it ships off.
+    type: bool
+    default: false
+    group: Autosave
+    file: { path: server/data/server-settings.json, format: json, key: non_blocking_saving }
+
+  - key: max_upload_in_kilobytes_per_second
+    label: Upload limit (KB/s)
+    description: >-
+      Cap the server's outbound traffic in kilobytes per second. 0, the shipped
+      value, means unlimited.
+    type: int
+    default: 0
+    group: Network
+    validation:
+      min: 0
+    file: { path: server/data/server-settings.json, format: json, key: max_upload_in_kilobytes_per_second }
+
+  - key: max_upload_slots
+    label: Upload slots
+    description: >-
+      How many players the server may upload map data to at the same time. 0
+      means no limit; the game ships 5.
+    type: int
+    default: 5
+    group: Network
+    validation:
+      min: 0
+    file: { path: server/data/server-settings.json, format: json, key: max_upload_slots }
+
+  - key: max_heartbeats_per_second
+    label: Heartbeats per second
+    description: >-
+      Upper bound on the rate the server sends packet bundles at. The game
+      documents 6 as the minimum and 240 as the maximum, and ships 60.
+    type: int
+    default: 60
+    group: Network
+    validation:
+      min: 6
+      max: 240
+    file: { path: server/data/server-settings.json, format: json, key: max_heartbeats_per_second }
+
+  - key: minimum_latency_in_ticks
+    label: Minimum latency (ticks)
+    description: >-
+      Hold packets back by this many ticks (16 ms each at normal speed) so
+      clients with uneven connections stay in step. 0, the shipped value, adds
+      no delay.
+    type: int
+    default: 0
+    group: Network
+    validation:
+      min: 0
+    file: { path: server/data/server-settings.json, format: json, key: minimum_latency_in_ticks }
+
+  - key: minimum_segment_size
+    label: Minimum segment size
+    description: >-
+      Smallest segment the server splits a long network message into. Larger
+      segments lower the per-message overhead but need more upload bandwidth.
+      The game ships 25.
+    type: int
+    default: 25
+    group: Network
+    validation:
+      min: 1
+    file: { path: server/data/server-settings.json, format: json, key: minimum_segment_size }
+
+  - key: minimum_segment_size_peer_count
+    label: Minimum segment size from (peers)
+    description: >-
+      Peer count above which the minimum segment size applies. The game ships
+      20.
+    type: int
+    default: 20
+    group: Network
+    validation:
+      min: 1
+    file: { path: server/data/server-settings.json, format: json, key: minimum_segment_size_peer_count }
+
+  - key: maximum_segment_size
+    label: Maximum segment size
+    description: >-
+      Largest segment the server sends. The game ships 100.
+    type: int
+    default: 100
+    group: Network
+    validation:
+      min: 1
+    file: { path: server/data/server-settings.json, format: json, key: maximum_segment_size }
+
+  - key: maximum_segment_size_peer_count
+    label: Maximum segment size up to (peers)
+    description: >-
+      Peer count below which the maximum segment size applies. The game ships
+      10.
+    type: int
+    default: 10
+    group: Network
+    validation:
+      min: 1
+    file: { path: server/data/server-settings.json, format: json, key: maximum_segment_size_peer_count }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the panel uses to open the game's RCON console, and the value the
+      server requires from any other RCON client. Passed on the launch line, so
+      it is visible on the host's own process list.
+    type: password
+    required: true
+    group: Console
+    flag: --rcon-password

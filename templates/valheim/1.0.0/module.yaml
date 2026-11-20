@@ -1,0 +1,188 @@
+schema: 1
+id: valheim
+name: Valheim
+version: 1.0.0
+description: >-
+  Valheim dedicated server (SteamCMD app 896660). The server listens for game
+  traffic on the declared game port and answers Steam A2S queries one port
+  above it; readiness is reported by the "Game server connected" console line
+  and an A2S reply, because the process starts long before the world is
+  loaded.
+platforms: [linux-amd64, linux-arm64, windows-amd64]
+emulation: box64
+arm64:
+  status: experimental
+  notes: >-
+    The dedicated server is an x86_64 binary, so linux-arm64 runs it through
+    box64. Startup, world generation and saving are CPU-bound and noticeably
+    slower than on amd64. This build was not exercised on real arm64 hardware;
+    see docs/platforms/arm64.md for the tested limits.
+
+steam:
+  app_id: 896660
+  install_dir: .
+
+runtime:
+  executable: valheim_server.x86_64
+  windows_executable: valheim_server.exe
+  args:
+    - -nographics
+    - -batchmode
+    - -name
+    - "{{ .server_name }}"
+    - -port
+    - "{{ .game_port }}"
+    - -world
+    - "{{ .world_name }}"
+    - -password
+    - "{{ .password }}"
+    - -public
+    - "{{ if .public }}1{{ else }}0{{ end }}"
+    - -savedir
+    - "{{ .install_dir }}"
+    - -saveinterval
+    - "{{ .save_interval }}"
+  env:
+    # Valheim is a Steam application; the client app id is the one the
+    # dedicated server expects when it talks to Steam.
+    SteamAppId: "892970"
+    # The shipped start_server.sh adds the bundled Steam libraries. The
+    # runtime starts the process in the instance directory, so the relative
+    # path is stable across moves and restores.
+    LD_LIBRARY_PATH: "./linux64"
+  stop:
+    # Valheim saves and shuts down on SIGINT; SIGTERM is not handled the same
+    # way. The timeout leaves room for a large world to finish saving.
+    signal: SIGINT
+    timeout: 60s
+  ready_delay: 2s
+
+ports:
+  - { key: game, label: Game, default: 2456, protocol: udp }
+  - { key: query, label: Steam query, default: 2457, protocol: udp }
+  - { key: steam, label: Steam networking, default: 2458, protocol: udp }
+
+variable_groups:
+  - name: Basic
+  - name: Advanced settings
+
+variables:
+  - key: server_name
+    label: Server name
+    description: Name players see in the server list.
+    type: string
+    required: true
+    default: My Valheim Server
+    group: Basic
+    flag: -name
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+  - key: world_name
+    label: World name
+    description: >-
+      World file to load, created on first start when it does not exist. The
+      name is also the file name, so path separators are refused.
+    type: string
+    required: true
+    default: Dedicated
+    group: Basic
+    flag: -world
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$'
+  - key: password
+    label: Server password
+    description: >-
+      Join password. Valheim requires at least five characters; choose one that
+      does not appear in the server name, because the server refuses to start
+      when it does.
+    type: password
+    required: true
+    group: Basic
+    flag: -password
+    validation:
+      min_length: 5
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+  - key: public
+    label: Public server
+    description: >-
+      List the server in the Steam browser. A private server is still joinable
+      by address.
+    type: bool
+    default: true
+    group: Basic
+    flag: -public
+  - key: save_interval
+    label: Save interval
+    description: How often the world is saved.
+    type: int
+    default: 1800
+    group: Advanced settings
+    flag: -saveinterval
+    unit: seconds
+    validation:
+      min: 60
+      max: 86400
+
+install:
+  - { type: steamcmd }
+  - { type: mkdir, path: BepInEx/plugins }
+  - { type: mkdir, path: BepInEx/config }
+  - { type: mkdir, path: BepInEx/patchers }
+  - { type: mkdir, path: worlds_local }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  mode: stdin
+
+queries:
+  - { type: a2s, port_key: query, timeout: 3s }
+
+backup:
+  include: [worlds_local, BepInEx/config]
+
+health:
+  type: a2s
+  port_key: query
+  interval: 5s
+  timeout: 3s
+  ready_timeout: 15m
+  # A server started with -public 0 (the module's default) is still joinable
+  # by address but never answers A2S: the process binds the query port and
+  # leaves the datagrams queued. Requiring both signals made every private
+  # server fail the gate after 15 minutes and get killed while it was serving
+  # players. The console line is the authoritative "world loaded" signal, so
+  # either one passes.
+  require: any
+  # "Game server connected failed" is a normal retry during startup, so the
+  # pattern is anchored to the end of the line.
+  log_pattern: 'Game server connected[[:space:]]*$'
+
+mods:
+  loader: bepinex
+  plugin_dir: BepInEx/plugins
+  config_dir: BepInEx/config
+  patcher_dir: BepInEx/patchers
+  providers: [thunderstore, hexium]
+  profile_import: [gale-r2z, gale-folder, profile-code]
+  # The stores Valheim mods come from. Both communities are valheim, so the
+  # shipped Thunderstore and Hexium sources serve this game and are hidden from
+  # every other module.
+  sources:
+    - provider: thunderstore
+      community: valheim
+    - provider: hexium
+      community: valheim
+  # BepInEx loads every plugin in its directory in name order; there is no
+  # activation list for the panel to edit, so the Mods view shows the folder.
+  activation:
+    mode: folder
+
+workshop:
+  enabled: false

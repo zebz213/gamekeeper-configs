@@ -1,0 +1,408 @@
+schema: 1
+id: killing-floor
+name: Killing Floor
+version: 1.1.0
+homepage: https://store.steampowered.com/app/1250/
+description: >-
+  Killing Floor dedicated server. Steam publishes it as two free Tools beside
+  the game app 1250: 215360 is the Linux server and 215350 the Win32 one, and
+  both write the same content tree, so one module installs each host from its
+  own app and starts the same Unreal Engine 2.5 server from System/. The engine
+  takes the map and its options as one URL, the sockets as switches, the rules
+  from System/KillingFloor.ini and admin commands from stdin.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The Linux Tool lists depot 1251 for the shared content (no oslist) and depot
+    1254 for the Linux binaries, which hold a 32-bit x86 server. No arm64 depot
+    is published and nothing here claims one.
+
+# Read from api.steamcmd.net/v1/info on 2026-11-18. 215360 is "Killing Floor
+# Dedicated Server - Linux" (Tool, oslist linux, freetodownload 1, build
+# 1074382): depot 1251 is the shared content (2,262,659,300 bytes) and depot
+# 1254 the Linux binaries (117,202,803), so a Linux install measures
+# 2,379,862,103 bytes. 215350 is "Killing Floor Dedicated Server - Win32"
+# (Tool, no oslist, build 1074388) with the same depot 1251 plus depot 1253
+# (106,304,112), 2,368,963,412 bytes. The catalogue row carries the Linux
+# figure, the larger of the two. Neither app borrows a Steam client depot, so
+# no library size is added.
+steam:
+  # The Linux Tool is the module's app id; the install plan overrides it per
+  # platform, because a module carries one id at the top and one plan serves
+  # both hosts.
+  app_id: 215360
+  # Both depots' content roots are the server root the vendor template installs
+  # as `server/`: System/, Maps/ and the rest land at the instance root here.
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 215360, platforms: [linux-amd64] }
+  - { type: steamcmd, app_id: 215350, platforms: [windows-amd64] }
+update:
+  - { type: steamcmd, app_id: 215360, platforms: [linux-amd64], validate: true }
+  - { type: steamcmd, app_id: 215350, platforms: [windows-amd64], validate: true }
+
+runtime:
+  # ucc-bin-real is the engine binary itself; the shipped ucc-bin beside it is a
+  # shell wrapper that exports the library path and execs it, so starting the
+  # binary directly gives the supervisor the process that holds the map.
+  executable: System/ucc-bin-real
+  # The Win32 Tool ships the same directory with the Windows build of the same
+  # program under its own name.
+  windows_executable: System/UCC.exe
+  # The engine resolves its ini and its packages from the directory the process
+  # starts in, which is where both depots put them.
+  working_dir: System
+  env:
+    # System/ carries the libraries the binary loads, the game's own
+    # steamclient.so among them, and a Linux loader does not search the working
+    # directory. Absolute, so it survives a move or a restore.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/System"
+    # The Tools are not games: the process joins Steam's session as the game it
+    # serves, app 1250.
+    SteamAppId: "1250"
+  args:
+    # The Unreal Engine 2 launch line: the command, then the map with its URL
+    # options. VACSecured and MaxPlayers are URL options rather than ini keys,
+    # and the mutator list appended here is how this game activates mods.
+    - server
+    - "{{ .map }}?game={{ .game_mode }}?VACSecured={{ if .vac_secured }}True{{ else }}False{{ end }}?MaxPlayers={{ .max_players }}{{ if .mutators }}?Mutator={{ .mutators }}{{ end }}"
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    # The web admin listener is switched on in the ini; the switch and the ini
+    # key carry the same allocation.
+    - "-WebAdminPort={{ .webadmin_listen }}"
+    # Keeps the engine from writing into the service user's home directory.
+    - "-nohomedir"
+    # The engine's own log switch, written beside the binary.
+    - "-log=server.log"
+  stop:
+    # The engine registers no signal handler, so the process exits on SIGTERM.
+    # The server keeps no local world save: Steam holds player progression, and
+    # a ban edit is written when it is made.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The game's own numbers. The game socket is 7707/udp, the Steam query socket
+  # 7708/udp, the legacy GameSpy query socket 7717/udp and the web admin listener
+  # 8075/tcp. The engine derives two more sockets from the game port by a fixed
+  # offset - 20560/udp for Steam and 28852 tcp+udp for the master-server browser
+  # at the default port - and neither the ini nor the launch line names them, so
+  # they are not declared: an allocation would record a number the game never
+  # reads. See docs/games/killing-floor.md.
+  - { key: game, label: Game, protocol: udp, default: 7707 }
+  - { key: query, label: Steam query, protocol: udp, default: 7708 }
+  - { key: gamespy, label: GameSpy query, protocol: udp, default: 7717 }
+  - { key: webadmin, label: Web admin, protocol: tcp, default: 8075 }
+
+variable_groups:
+  - name: Server listing
+  - name: Match
+  - name: Access
+  - name: Web admin
+  - name: Ports
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server listing
+  #
+  # Every file-bound key below is one entry of System/KillingFloor.ini, under
+  # the section the engine's own class name gives. The file is sectioned and
+  # spells every boolean True or False, so the booleans below are selects that
+  # write exactly that.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under. Written to System/KillingFloor.ini as
+      ServerName under [Engine.GameReplicationInfo].
+    type: string
+    required: true
+    default: "Killing Floor Server"
+    group: Server listing
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\\\x00\r\n]+$'
+    file:
+      path: System/KillingFloor.ini
+      format: ini
+      section: Engine.GameReplicationInfo
+      key: ServerName
+
+  - key: admin_name
+    label: Admin name
+    description: >-
+      The name the admin login shows. Written to System/KillingFloor.ini as
+      AdminName under [Engine.GameReplicationInfo]. It stays off the launch
+      line: a URL option would be visible in the process table and would
+      override this key.
+    type: string
+    default: admin
+    group: Server listing
+    validation:
+      min_length: 1
+      max_length: 32
+      pattern: '^[A-Za-z0-9_\-]+$'
+    file:
+      path: System/KillingFloor.ini
+      format: ini
+      section: Engine.GameReplicationInfo
+      key: AdminName
+
+  # ---------------------------------------------------------------------------
+  # Match
+  # ---------------------------------------------------------------------------
+  - key: map
+    label: Starting map
+    description: >-
+      The map the server starts on, with the `.rom` suffix the engine expects
+      (`KF-Bedlam.rom`). Any map under Maps/ works, including a custom one an
+      operator adds; objective maps carry the `KFO-` prefix.
+    type: string
+    required: true
+    default: KF-Bedlam.rom
+    group: Match
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[A-Za-z0-9_\-\.]+$'
+
+  - key: game_mode
+    label: Game mode
+    description: >-
+      The game type the map runs. Survival is the mode the game is known for and
+      the one its own ini names in [Engine.MaplistManager]; Objective is the
+      story mode, whose maps carry the `KFO-` prefix.
+    type: select
+    options:
+      - KFmod.KFGameType
+      - KFStoryGame.KFStoryGameInfo
+    default: KFmod.KFGameType
+    group: Match
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players the server admits at once, passed as MaxPlayers in the
+      URL. Six is the game's own value and its standard cap.
+    type: int
+    default: 6
+    group: Match
+    validation: { min: 1, max: 6 }
+
+  - key: game_length
+    label: Match length
+    description: >-
+      How many waves a Survival match runs before the boss: 0 is the short match
+      (4 waves) and the shipped default, 1 the normal one (7), 2 the long one
+      (10) and 3 a custom length that reads the wave table lower in the same
+      section. Written to System/KillingFloor.ini as KFGameLength under
+      [KFmod.KFGameType]. Objective mode ignores it.
+    type: select
+    options: ["0", "1", "2", "3"]
+    default: "0"
+    group: Match
+    file:
+      path: System/KillingFloor.ini
+      format: ini
+      section: KFmod.KFGameType
+      key: KFGameLength
+
+  - key: vac_secured
+    label: Valve Anti-Cheat
+    description: >-
+      Registers the server as VAC-secured, passed as VACSecured in the URL. On,
+      the server admits only clients whose VAC state Steam vouches for; off, it
+      admits them without that check.
+    type: bool
+    default: true
+    group: Match
+
+  - key: mutators
+    label: Mutators
+    description: >-
+      The mutators the server loads, comma separated, each as the UnrealScript
+      class the package provides (`MutKFAntiBlocker.MutKFAntiBlocker`). Passed
+      as Mutator in the launch URL, which is how this game activates mods: the
+      package files sit in System/ and this list is what turns them on, in
+      order. Leave empty for none.
+    type: string
+    group: Match
+    validation:
+      max_length: 512
+      pattern: '^([A-Za-z0-9_]+\.[A-Za-z0-9_]+)(,[A-Za-z0-9_]+\.[A-Za-z0-9_]+)*$'
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password the web admin and the in-game admin login use. Written to
+      System/KillingFloor.ini as AdminPassword under [Engine.AccessControl] and
+      masked by the panel. It is required so a fresh instance is never left with
+      the engine's empty default. It is not the join password.
+    type: password
+    required: true
+    group: Access
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\\\x00\r\n ]+$'
+    file:
+      path: System/KillingFloor.ini
+      format: ini
+      section: Engine.AccessControl
+      key: AdminPassword
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player types to join; empty leaves the server open. Written to
+      System/KillingFloor.ini as GamePassword under [Engine.AccessControl] and
+      masked by the panel.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^"\\\x00\r\n]*$'
+    file:
+      path: System/KillingFloor.ini
+      format: ini
+      section: Engine.AccessControl
+      key: GamePassword
+
+  - key: max_spectators
+    label: Spectator slots
+    description: >-
+      How many spectators may watch at once, beyond the player cap; zero admits
+      none. Written to System/KillingFloor.ini as MaxSpectators under
+      [Engine.GameInfo].
+    type: int
+    default: 2
+    group: Access
+    validation: { min: 0, max: 16 }
+    file:
+      path: System/KillingFloor.ini
+      format: ini
+      section: Engine.GameInfo
+      key: MaxSpectators
+
+  - key: admin_can_pause
+    label: Admin can pause
+    description: >-
+      Lets a logged-in admin pause the match. Written to System/KillingFloor.ini
+      as bAdminCanPause under [Engine.GameInfo].
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: Access
+    file:
+      path: System/KillingFloor.ini
+      format: ini
+      section: Engine.GameInfo
+      key: bAdminCanPause
+
+  # ---------------------------------------------------------------------------
+  # Web admin
+  # ---------------------------------------------------------------------------
+  - key: webadmin_enabled
+    label: Web admin
+    description: >-
+      Opens the browser-based admin interface on the web admin port. Written to
+      System/KillingFloor.ini as bEnabled under [UWeb.WebServer]; off closes the
+      listener whatever port is allocated.
+    type: select
+    options: ["True", "False"]
+    default: "True"
+    group: Web admin
+    file:
+      path: System/KillingFloor.ini
+      format: ini
+      section: UWeb.WebServer
+      key: bEnabled
+
+  - key: webadmin_listen
+    label: Web admin port
+    description: >-
+      The TCP port the web admin listens on. Written to System/KillingFloor.ini
+      as ListenPort under [UWeb.WebServer] and passed on the launch line as
+      -WebAdminPort; both carry this allocation. The number is the panel's, not
+      an operator value.
+    type: int
+    port: webadmin
+    group: Ports
+    file:
+      path: System/KillingFloor.ini
+      format: ini
+      section: UWeb.WebServer
+      key: ListenPort
+
+  - key: gamespy_listen
+    label: GameSpy query port
+    description: >-
+      The UDP port the legacy GameSpy query listener answers on, which a LAN
+      browser uses. Written to System/KillingFloor.ini as OldQueryPortNumber
+      under [IpDrv.UdpGamespyQuery]. The number is the panel's allocation for
+      the declared gamespy port.
+    type: int
+    port: gamespy
+    group: Ports
+    file:
+      path: System/KillingFloor.ini
+      format: ini
+      section: IpDrv.UdpGamespyQuery
+      key: OldQueryPortNumber
+
+  - key: game_listen
+    label: Game port
+    description: >-
+      The UDP port game traffic arrives on. Written to System/KillingFloor.ini
+      as Port under [URL] and passed on the launch line as -Port; both carry this
+      allocation, which is what lets two instances share a host. The number is
+      the panel's, not an operator value.
+    type: int
+    port: game
+    group: Ports
+    file:
+      path: System/KillingFloor.ini
+      format: ini
+      section: URL
+      key: Port
+
+health:
+  # Readiness is the engine's own line once a map is up for play. The pattern is
+  # the vendor template's AppReadyRegex; nothing here measured it.
+  type: none
+  log_pattern: 'Bringing Level .* up for play \(\d+\) appSeconds: \d+\.\d+\.\.\.$'
+  interval: 1s
+  ready_timeout: 5m
+
+console:
+  # The engine reads admin commands from stdin; there is no RCON listener in
+  # Unreal Engine 2.
+  mode: stdin
+
+mods:
+  # The server ships no mod loader: a mutator is a .u package in System/ named
+  # in the launch URL's Mutator option, and a custom map is a .rom in Maps/.
+  # Neither is a file list the Load order view could edit, so no activation
+  # block is declared; the mutators variable above is what turns packages on.
+  loader: none
+  sources:
+    # Steam publishes no server-side download for this game's Workshop items - a
+    # client subscribes and the files are copied into the install - so the only
+    # store the panel can offer is the operator's own upload.
+    - provider: manual
+      label: Operator files
+
+backup:
+  # The depot is re-downloadable. What an operator cannot get back is the ini the
+  # panel edits and any map they added to the install.
+  include:
+    - System/KillingFloor.ini
+    - Maps
+  exclude: []

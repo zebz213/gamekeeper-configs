@@ -1,0 +1,229 @@
+schema: 1
+id: mindustry
+name: Mindustry
+version: 1.0.0
+homepage: https://mindustrygame.github.io/
+description: >-
+  Mindustry's dedicated server, which the project publishes as one platform-free
+  jar on its GitHub releases rather than through Steam; the panel provisions the
+  Java runtime. The server has no configuration file a panel can honestly edit —
+  its settings live in a binary settings.bin and its game rules in an HJSON file
+  — so every setting this module exposes is passed on the launch line as a
+  console command, which is how the server itself accepts them. The headless
+  server also caps players at 30 through its own playerlimit setting rather than
+  a config key, so that limit travels on the same line, and the panel's console
+  reaches the server's command prompt. Readiness is its own "Opened a server on
+  port" line.
+platforms: [linux-amd64, windows-amd64]
+
+# No arm64 claim. The jar is architecture-free and the panel can provision an
+# aarch64 JRE — linux-arm64 maps to Adoptium's aarch64 build — but no arm64 host
+# was available, so nothing here was run there. The module claims only the
+# platforms it was rendered and measured for.
+arm64:
+  status: unsupported
+  notes: >-
+    The server jar is platform-neutral and the panel provisions a JRE per
+    architecture, so an arm64 host is not ruled out by the game. Nothing in this
+    module was run on one, though: every measurement below is amd64, and the
+    module claims only the two platforms it was rendered and proved for.
+
+# v160.8 is the stable release published 2026-11-18. The asset was fetched once
+# on 2026-11-18 and hashed here, because the release publishes no digest:
+#   server-release.jar  19,353,710 bytes  sha256 faeaf247…59aa6c
+# Every measurement this module records was taken on v160.8; v160.7, the
+# previous pin, behaved the same under the same launch line. The jar is the
+# whole download, and an instance also holds the JRE the panel provisions
+# (measured: 165,610,833 bytes unpacked) and the config/ directory the server
+# writes on its first start.
+install:
+  - type: download
+    url: "https://github.com/Anuken/Mindustry/releases/download/v160.8/server-release.jar"
+    path: server-release.jar
+    sha256: faeaf247a8b622de940181a96cb21cb20692d3c3da4e8ac3f79cb4af5059aa6c
+  # Measured: the first start writes settings.bin, rules.hjson, logs/ and maps/
+  # under config/. Created here so the tree has the same shape before and after
+  # a start, and so a backup can name it.
+  - { type: mkdir, path: config }
+update:
+  # A pinned build: an update re-fetches the same jar. config/ (settings, rules,
+  # maps, logs) is left alone.
+  - type: download
+    url: "https://github.com/Anuken/Mindustry/releases/download/v160.8/server-release.jar"
+    path: server-release.jar
+    sha256: faeaf247a8b622de940181a96cb21cb20692d3c3da4e8ac3f79cb4af5059aa6c
+
+# Java is the panel's, not the host's: {{ .java }} renders the JRE the panel
+# provisioned for this instance, so the launch line cannot drift onto whatever
+# Java the host happens to carry.
+runtimes:
+  - kind: java
+    versions: [21]
+
+runtime:
+  executable: "{{ .java }}"
+  windows_executable: "{{ .java }}"
+  args:
+    - -jar
+    - server-release.jar
+    # The server parses the remaining arguments as one comma-separated command
+    # list, each element being "<console command> <args...>". Measured on v160.8:
+    # one element carrying the whole list is the shape that works — split across
+    # several arguments the list is joined and the first value swallows the next
+    # command ("Not a valid number: 6567 config name ..."), and the server then
+    # never hosts. "host" is the command that opens the server; with no mode it
+    # starts a survival game on a random map, and the log then carries "Opened a
+    # server on port <n>".
+    #
+    # A comma separates commands, so no value here may contain one; the string
+    # variables' validation refuses it.
+    #
+    # An empty description or motd sends the game's own "off" sentinel rather
+    # than dropping the command: a bare "config desc" is a query (measured, it
+    # prints the stored value and changes nothing), so dropping the command
+    # would leave a previously written description or message in place.
+    # NetworkIO.writeServerData sends no description when the value is "off",
+    # and NetServer only sends the motd when it is not "off".
+    #
+    # The player limit is not a config key: it is the server's own playerlimit
+    # command, backed by the playerlimit setting, and the headless default is 30
+    # (Administration.getPlayerLimit). Passing it here makes the limit visible
+    # and settable instead of silently capping the server at 30.
+    - "config port {{ .game_port }},config name {{ .server_name }},config desc {{ if .description }}{{ .description }}{{ else }}off{{ end }},config motd {{ if .motd }}{{ .motd }}{{ else }}off{{ end }},config enableVotekick {{ if .enable_votekick }}true{{ else }}false{{ end }},config antiSpam {{ if .anti_spam }}true{{ else }}false{{ end }},config autoUpdate false,config logging {{ if .log_to_files }}true{{ else }}false{{ end }},{{ if .max_players }}playerlimit {{ .max_players }}{{ else }}playerlimit off{{ end }},host"
+  stop:
+    # Measured: SIGTERM ends the JVM at once — wait status 143, no "Shutting
+    # down server." line, and no save. The game's own graceful exit is its
+    # console "exit" command (which disposes the network and calls Core.app.exit,
+    # also without saving), and the panel can send that now that the console is
+    # declared; the supervisor's stop action is a signal, so this module takes
+    # the signal the server handles as a plain process exit.
+    signal: SIGTERM
+    timeout: 60s
+  # The JVM needs a moment before the game loop exists; the readiness line
+  # below is what actually decides.
+  ready_delay: 2s
+
+ports:
+  # Measured: "Opened a server on port 6567" and the process listens on TCP and
+  # UDP 6567, its own default number. The module declares the TCP socket players
+  # connect to; the UDP socket on the same number answers the client's server
+  # ping, so a host that wants the server to appear in the game's browser has to
+  # open UDP 6567 as well. One number is allocated, not two: the game reads the
+  # port once from its own "config port" setting and binds both protocols to it.
+  #
+  # A declared port carries one protocol, so this number is named once, as tcp.
+  # The seed template records the same socket as "Both" and the game really does
+  # bind both, which a host's firewall has to allow for; the module can state the
+  # number and one transport, not the pair.
+  #
+  # The seed also declares a socket-input port (6569 tcp) for the game's
+  # socketInput feature, which is off by default and is a local control socket,
+  # not player traffic. It is not allocated here: enabling socketInput would need
+  # its own declared port and the module does not enable it.
+  - { key: game, label: Game, default: 6567, protocol: tcp }
+
+console:
+  # The server reads console commands on standard input — help, host, stop,
+  # exit, config, rules, say, save, whitelist, playerlimit. Declaring stdin is
+  # what gives the panel's console page a transport; with none it refuses to
+  # send a command at all. Measured under the terminal the supervisor allocates:
+  # JLine opens a real system terminal, readiness still prints, and a command
+  # written to stdin is applied ("name set to Second Name"). The server writes
+  # ANSI colour codes — 160.8 writes them even to a pipe — and the log view
+  # strips them, so the console and the stored log stay readable.
+  mode: stdin
+
+health:
+  # No query protocol: a client speaks Mindustry's own netcode. Readiness is the
+  # line the server prints once the map is loaded and its listener is up,
+  # measured under a second after "Server loaded".
+  type: none
+  log_pattern: 'Opened a server on port'
+  ready_timeout: 5m
+
+backup:
+  # Everything an operator cannot re-download: settings.bin, the global rules,
+  # maps and saves. The jar comes back with an install.
+  include: [config]
+  exclude: [config/logs]
+
+variable_groups:
+  - name: Server
+  - name: Moderation
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server lists under in the game's server browser, passed on the
+      launch line as the server's own "config name" command.
+    type: string
+    required: true
+    default: Mindustry server
+    group: Server
+    # A comma separates commands on this launch line, so a value cannot carry
+    # one.
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^,\r\n]+$'
+  - key: description
+    label: Description
+    description: >-
+      One line shown under the server name in the browser. The game caps it at
+      100 characters. Empty advertises no description: the server then sends the
+      game's own "off" sentinel instead of the text.
+    type: string
+    default: A Mindustry server
+    group: Server
+    validation:
+      max_length: 100
+      pattern: '^[^,\r\n]*$'
+  - key: motd
+    label: Message of the day
+    description: >-
+      Message a player is shown on joining. Empty sends none — the launch line
+      carries the game's own "off" sentinel, which is what stops a message set
+      earlier from being shown again.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^,\r\n]*$'
+  - key: log_to_files
+    label: Write logs to files
+    description: >-
+      Keep the server's log under config/logs. Off loses it when the process
+      restarts.
+    type: bool
+    default: true
+    group: Server
+  - key: max_players
+    label: Player limit
+    description: >-
+      Players the server admits, passed as the game's own playerlimit command.
+      The headless server limits itself to 30 when nothing sets it, and the limit
+      is the player count its server-browser entry advertises. 0 means no limit.
+    type: int
+    default: 30
+    group: Server
+    # The game documents no ceiling of its own: the value is any positive
+    # number, and 0 turns the limit off.
+    validation:
+      min: 0
+
+  - key: enable_votekick
+    label: Allow votekicks
+    description: Let players vote to kick another player.
+    type: bool
+    default: true
+    group: Moderation
+  - key: anti_spam
+    label: Spam protection
+    description: >-
+      Rate-limit and automatically kick players who spam chat or commands. Off
+      leaves moderation to an admin.
+    type: bool
+    default: true
+    group: Moderation

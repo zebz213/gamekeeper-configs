@@ -1,0 +1,432 @@
+schema: 1
+id: beasts-of-bermuda
+name: Beasts of Bermuda
+version: 1.0.0
+homepage: https://beastsofbermuda.com/
+description: >-
+  Beasts of Bermuda dedicated server (SteamCMD app 882430; app 719890 is the
+  game the server belongs to and the Workshop its mods come from). The depot
+  ships a native x86_64 Linux build next to the Windows one: the 44 MiB Linux
+  depot is the engine and the launcher, the 7.1 GiB shared depot the content, and
+  the Windows tree is downloaded with it because SteamCMD fetches every depot of
+  the app. A server is started as BeastsOfBermudaServer with the project name
+  followed by the map, game mode, session name and player slots as separate
+  arguments and the two sockets in the -Key=Value form. Everything else an
+  operator changes lives in Game.ini in the build's Saved/Config tree, which the
+  server reads at start and rewrites on shutdown with only the keys whose value
+  differs from the class default — a key it does not know survives that rewrite
+  untouched. This module binds the keys the 1.2.0658 build really writes back
+  and passes the create-time choices the game takes only on the command line.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 882430's content depots carry x86_64 ELF and PE binaries (882433 Linux,
+    882432 Windows, 882431 shared content) and Steam's app metadata states no
+    arm64 architecture and no arm64 depot. Nothing was attempted under box64 on
+    an arm64 host, and the module claims no platform it did not render.
+
+# Only the Linux platform is claimed here. The game ships a Windows server in the
+# same app, and the schema now expresses one path per platform (`file.paths` and
+# `runtime.working_dirs`), but this module has not been converted or measured on
+# Windows. See docs/games/beasts-of-bermuda.md.
+
+steam:
+  app_id: 882430
+  install_dir: .
+
+# One SteamCMD application installs everything: the Linux build, the shared
+# content depot and the Windows build beside it. Measured on CT201: 7,714,655,582
+# bytes on disk for an anonymous install of the public branch (build 26332889),
+# from depots 882431 (7,603,371,534), 882432 (304,730,048), 882433 (46,036,068),
+# 1004 (67,863,136) and 1006 (111,284,048). Nothing else is fetched.
+install:
+  - { type: steamcmd, app_id: 882430 }
+update:
+  - { type: steamcmd, app_id: 882430, validate: true }
+
+runtime:
+  # The depot's LinuxServer/BeastsOfBermudaServer.sh is a five-line script that
+  # chmods the binary and runs it as a CHILD without exec, passing the project
+  # name first. The panel signals the process it started, so naming the script
+  # would deliver SIGTERM to a shell that never forwards it; the module starts
+  # the binary itself and passes what the script passes.
+  executable: LinuxServer/BeastsOfBermuda/Binaries/Linux/BeastsOfBermudaServer
+  # The engine resolves its pak files, its Saved tree and its logs from the
+  # executable's own directory (the log names them relative to the binary,
+  # ../../../BeastsOfBermuda/...), so the working directory is free; the instance
+  # root keeps a hand start reproducible.
+  working_dir: .
+  args:
+    # UE4 finds its project by name in the first argument. The depot's own
+    # script passes it, and the server reads every later argument as options.
+    - BeastsOfBermuda
+    # The two sockets the 1.2.0658 build really binds, both UDP and both a panel
+    # allocation so two instances on one host cannot collide. Measured on the
+    # running server: the process held UDP 7802 (game) and UDP 27056 (query), and
+    # nothing else. The game's own wiki also tells operators to open 8888 "in
+    # every case"; no socket was bound there on this build, so the module does not
+    # declare a port for it and the page records the measurement.
+    - -Port={{ .game_port }}
+    - -QueryPort={{ .query_port }}
+    # A game argument takes its value as the next argv entry (`-key value`),
+    # unlike the three socket arguments above. Measured both forms: with
+    # `-NumPlayers=8` the EOS session was created with MaxPlayers 0
+    # ("Too few MaxPlayers (0) specified") and the server never left its startup
+    # map; with `-NumPlayers 8` the session was created and Forest_Island loaded.
+    - -SessionName
+    - "{{ .session_name }}"
+    - -MapName
+    - "{{ .map }}"
+    - -GameMode
+    - "{{ .game_mode }}"
+    - -NumPlayers
+    - "{{ .max_players }}"
+    # An empty password passes an empty argument, which the game reads as no
+    # password; the wiki's examples leave the flag out entirely rather than pass
+    # an empty value, and either shape leaves the server open.
+    - -ServerPassword
+    - "{{ .server_password }}"
+    # -log keeps the server in the foreground with its console on stdout, which
+    # is what the panel reads for the ready line; -FullStdOutLogOutput sends the
+    # whole UE4 log there instead of only the display lines.
+    - -log
+    - -FullStdOutLogOutput
+  env:
+    # The depot's Steam client library sits in the top-level linux64/, not next to
+    # the binary. Loaded from there, the Steamworks SDK can initialise when a
+    # Steam client is present; with no Steam client on the host it still fails and
+    # the server still starts and becomes ready over EOS (measured), so this is a
+    # path for the workshop and the Steam listing, not a readiness dependency.
+    LD_LIBRARY_PATH: "./linux64"
+    # The server resolves the game's Steam app id and uses it for the workshop;
+    # the depot's own workshop init logs "for WorkshopDepotId 719890".
+    SteamAppId: "719890"
+  stop:
+    # Measured on 1.2.0658: SIGTERM to the server pid writes the save files and
+    # the config, logs "Shutdown handler: cleanup." and exits with 143 in two to
+    # four seconds. The wiki's own batch examples close the console instead; the
+    # panel does not own a console session, so the signal is the stop path.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # Both measured on the running server with ss: UDP 7802 and UDP 27056 for the
+  # run that passed -Port=7802 -QueryPort=27056. The game's wiki says each one
+  # must be open for TCP as well; this build listened on UDP only, and a TCP
+  # allocation would open a firewall row for a socket nothing holds.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+
+# No query protocol is declared. A2S_INFO to both the game port and the query
+# port measured no reply at all, so the query socket speaks the game's own
+# protocol rather than A2S and an a2s probe would report a healthy server as
+# unreadable. There is no TCP socket to dial either.
+health:
+  # The log line the server prints once the world is loaded and it is accepting
+  # connections: "LogServerSave: Finished loading server data, game is now
+  # broadcasting online. Your server ID is: <n>." Measured 13 s after the map
+  # load and 18-21 s after launch on CT201.
+  type: none
+  log_pattern: 'LogServerSave: (?:Display: )?Finished loading server data, game is now broadcasting online\. Your server ID is: \d+\.'
+  ready_timeout: 5m
+
+backup:
+  # The install is replaced by an update; what an operator cannot re-download is
+  # the build's Saved tree: SaveGames (the world and the player profiles), Config
+  # (Game.ini as the game rewrote it), User (the two JSON preference files) and
+  # ServerWorkshop. Logs and Crashes live beside them and are not worth a backup,
+  # but they are inside this include and harmless.
+  include:
+    - LinuxServer/BeastsOfBermuda/Saved
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Gameplay
+  - name: Chat
+  - name: Admin
+  - name: System
+
+variables:
+  # ---- create-time choices: the game takes these only on the command line ----
+  - key: session_name
+    label: Session name
+    description: >-
+      The name the server shows in the in-game browser. The game turns
+      underscores into spaces, so Gamekeeper_Beasts_of_Bermuda is displayed as
+      "Gamekeeper Beasts of Bermuda"; spaces and punctuation are refused because
+      the game's documentation says the argument must not carry them.
+    type: string
+    required: true
+    default: Gamekeeper_Beasts_of_Bermuda
+    group: Server
+    flag: -SessionName
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: "^[A-Za-z0-9_'.-]+$"
+
+  - key: server_password
+    label: Join password
+    description: >-
+      Password a player must type to join; empty leaves the server open. The game
+      documents this argument as taking no spaces and stores nothing in a file,
+      so it travels on the launch line only.
+    type: password
+    group: Server
+    flag: -ServerPassword
+    validation:
+      max_length: 32
+      pattern: "^[A-Za-z0-9_.-]*$"
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Public connection slots. The game's own default is 32; administrators can
+      still join when the public slots are full, which is what
+      ReservedAdminSlots in the Admin group controls.
+    type: int
+    default: 32
+    group: Server
+    flag: -NumPlayers
+    validation:
+      min: 1
+      max: 128
+
+  - key: map
+    label: Island
+    description: >-
+      The map the server loads. The five here are the maps the game's own
+      dedicated-server page lists as openable. With no -MapName the server falls
+      back to Test_Performance, the performance test map, which is why this
+      field defaults to Forest_Island instead.
+    type: select
+    default: Forest_Island
+    options: [Forest_Island, Ancestral_Plains, Rival_Shores, Bloodbath, Test_Performance]
+    group: World
+    flag: -MapName
+
+  - key: game_mode
+    label: Game mode
+    description: >-
+      Free_Roam, Life_Cycle or Combat. The launch line wins over the GameMode key
+      in Game.ini — measured: a file saying Combat was rewritten to the value the
+      line carried — so the module passes it here and deliberately does not bind
+      the file key. The game's own fallback with no argument is Life_Cycle.
+    type: select
+    default: Free_Roam
+    options: [Free_Roam, Life_Cycle, Combat]
+    group: World
+    flag: -GameMode
+
+  # ---- Game.ini: keys the 1.2.0658 build rewrites back into the file ----
+  - key: growth_limit
+    label: Growth limit
+    description: >-
+      Ceiling on the growth stat of every creature on the server. Growth is
+      inverse exponential: the game's own documentation notes that values past 2
+      are very unlikely to be reached and that growth slows sharply past 1.2, and
+      its example is 100.0f, which is also the per-creature ceiling this build
+      reports with no file at all. A decimal, not an integer.
+    type: string
+    default: "100"
+    group: World
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+      max_length: 16
+    file:
+      path: LinuxServer/BeastsOfBermuda/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/BeastsOfBermuda.ServerGameInstance
+      key: GrowthLimit
+
+  - key: reserved_admin_slots
+    label: Reserved admin slots
+    description: >-
+      Slots kept free for administrators, on top of the public player limit. The
+      game's documented default is 2.
+    type: int
+    default: 2
+    group: Admin
+    validation:
+      min: 0
+      max: 64
+    file:
+      path: LinuxServer/BeastsOfBermuda/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/BeastsOfBermuda.ServerGameInstance
+      key: ReservedAdminSlots
+
+  - key: console_locked
+    label: Lock the console
+    description: >-
+      Keep the in-game console closed to players. With it off every player is
+      treated as a default administrator, which the game's documentation warns is
+      for testing only. On is the class default this build starts from.
+    type: bool
+    default: true
+    group: Admin
+    file:
+      path: LinuxServer/BeastsOfBermuda/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/BeastsOfBermuda.ServerGameInstance
+      key: bConsoleLocked
+
+  - key: hard_group_limits
+    label: Hard group limits
+    description: >-
+      Enforce the per-species group limit as a hard cap. With it off the game
+      applies a growing discomfort to players who exceed the limit instead of
+      refusing them. The class default is on (measured: writing false is what
+      changes the file); the game's documentation describes the discomfort mode.
+    type: bool
+    default: true
+    group: Gameplay
+    file:
+      path: LinuxServer/BeastsOfBermuda/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/BeastsOfBermuda.ServerGameInstance
+      key: bUseHardGroupLimits
+
+  - key: allow_skin_customization
+    label: Allow skin customisation
+    description: >-
+      Let players use custom skins on their creatures. On is the class default
+      this build starts from.
+    type: bool
+    default: true
+    group: Gameplay
+    file:
+      path: LinuxServer/BeastsOfBermuda/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/BeastsOfBermuda.ServerGameInstance
+      key: bAllowSkinCustomization
+
+  - key: private_dinos
+    label: Keep characters private
+    description: >-
+      Keep a player's creatures on this server only, instead of sharing them with
+      the other servers the player uses. Off is the class default.
+    type: bool
+    default: false
+    group: Gameplay
+    file:
+      path: LinuxServer/BeastsOfBermuda/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/BeastsOfBermuda.ServerGameInstance
+      key: bUsePrivateDinos
+
+  - key: disable_global_chat
+    label: Disable global chat
+    description: >-
+      Turn off the server-wide chat channel. Local, group and private messages
+      still work. Off is the class default.
+    type: bool
+    default: false
+    group: Chat
+    file:
+      path: LinuxServer/BeastsOfBermuda/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/BeastsOfBermuda.ServerGameInstance
+      key: bDisableGlobalChat
+
+  - key: display_intro_message
+    label: Show the intro message
+    description: >-
+      Show the welcome message to players as they join. The message itself is the
+      game's MessageOfTheDay file, which the panel leaves to the file manager. On
+      is the class default this build starts from.
+    type: bool
+    default: true
+    group: Chat
+    file:
+      path: LinuxServer/BeastsOfBermuda/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/BeastsOfBermuda.ServerGameInstance
+      key: bDisplayIntroMessage
+
+  - key: discord_link
+    label: Discord invite code
+    description: >-
+      A Discord invite shown in the game's interface, as the invite code only —
+      not the full URL. Empty shows nothing. The game writes the value back
+      unquoted when it holds no spaces.
+    type: string
+    default: ""
+    group: Chat
+    validation:
+      max_length: 32
+      pattern: "^[A-Za-z0-9_-]*$"
+    file:
+      path: LinuxServer/BeastsOfBermuda/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/BeastsOfBermuda.ServerGameInstance
+      key: DiscordLink
+
+  - key: steam_group_name
+    label: Steam group name
+    description: >-
+      The Steam group the server advertises, which players can join from the
+      in-game interface. Used together with the group requirement below.
+    type: string
+    default: ""
+    group: Admin
+    validation:
+      max_length: 64
+      pattern: "^[^\\x00\\r\\n]*$"
+    file:
+      path: LinuxServer/BeastsOfBermuda/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/BeastsOfBermuda.ServerGameInstance
+      key: SteamGroupName
+
+  - key: require_steam_group
+    label: Require the Steam group
+    description: >-
+      Refuse players who are not members of the Steam group named above. The
+      class default is on (measured), which would gate a new server on a group it
+      does not name yet; the panel defaults the field to off so a fresh instance
+      is open, and the switch only means anything once a group name is set.
+    type: bool
+    default: false
+    group: Admin
+    file:
+      path: LinuxServer/BeastsOfBermuda/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/BeastsOfBermuda.ServerGameInstance
+      key: bRequiresSteamGroupToJoin
+
+  - key: autosave_seconds
+    label: Autosave interval
+    description: >-
+      Seconds between the server's own saves of the world. The game clamps the
+      value to a 30 second minimum and documents 120 as its default, which is also
+      the bound on how much progress a crash can lose. A graceful stop saves on the
+      way out and is not affected by this value.
+    type: int
+    default: 120
+    unit: seconds
+    group: System
+    validation:
+      min: 30
+      max: 3600
+    file:
+      path: LinuxServer/BeastsOfBermuda/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/BeastsOfBermuda.SaveSystem
+      key: AutosaveTime
+
+# The server initialises Steam's workshop for the game app (the log names
+# WorkshopDepotId 719890 and Saved/ServerWorkshop is where it looks), so the
+# panel's job is the store, not the deployment: it names the Workshop and the
+# manual store and leaves the download to the game. There is no ordered
+# activation list to edit — the game loads what the workshop hands it — so the
+# module declares no activation block and the Mods view shows the items without
+# an order editor.
+mods:
+  loader: none
+  sources:
+    - provider: workshop
+      app_id: 719890
+    - provider: manual

@@ -1,0 +1,992 @@
+schema: 1
+id: mx-bikes
+name: "MX Bikes"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/655500/MX_Bikes/
+description: >-
+  MX Bikes dedicated server. The game is Steam app 655500, a paid Windows-only
+  release with no Linux depot, and the dedicated server is the game's own
+  program run with -dedicated, not a separate Tool: the panel installs the
+  Windows depots and, on Linux, runs that same program through its Wine lane.
+  The publisher ships the server executable as its own free download, so the
+  install plan fetches that build from mx-bikes.com over HTTPS and replaces the
+  one Steam wrote - the vendor's own hosting guide starts a dedicated server
+  from the standalone download for exactly this reason. The launch line names
+  the UDP game port and passes the config file, the panel starts the program in
+  the install root, and every setting is a key of dedicated.ini, the file the
+  game reads beside the executable and does not ship. The dedicated server
+  needs no licence; the Steam install does need an account that owns the game,
+  which is why the Steam step is documented on the page. Mods are .pkz files in
+  the game's mods folder with no ordered load list, so the module declares no
+  activation block and the page says where they go.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam lists app 655500 as oslist windows with one x86_64 content depot and
+    no Linux or arm64 build, and the publisher's standalone download is a
+    64-bit Windows program too. An arm64 Linux host would need Wine plus an
+    x86_64 emulation layer under it, and the estate has no arm64 Windows host.
+    No arm64 platform is claimed.
+
+# Read from api.steamcmd.net/v1/info/655500 on 2026-11-19 (change 41032803):
+# type game, oslist windows, depot 655501 the only content depot, public
+# manifest gid 2142506844654146601, buildid 23566986, 2,395,891,658 bytes
+# uncompressed, updated 1780611726 (2026-06-04). The store API answered
+# is_free=false, and the publisher's downloads page offers the same release as
+# a 2,379,994,783-byte installer (mxbikes-beta21e.exe, Last-Modified
+# 2026-06-04) whose 27 members expand to 2,395,407,620 bytes - within 0.02% of
+# the depot's figure, which is the cross-check for the install size the
+# catalogue records. That installer also carries mxbikes.exe (3,878,912 bytes,
+# CRC32 9862d087), byte-identical to the server build at
+# https://www.mx-bikes.com/downloads/mxbikes.exe: the download step below is
+# the vendor's own executable, not a second package.
+#
+# SteamCMD installs a paid app only for an account that owns it; the panel
+# seals such an account per installation (internal/steamcmd CredentialStore),
+# and the page says so. The publisher's free standalone installer is the
+# account-free route, but it cannot be installed by an install step yet: its
+# largest member is 1.63 GiB and its tree is 2.23 GiB, above the file service's
+# 512 MiB per-file and 2 GiB total extraction caps (internal/files, limits.go).
+# That gap is recorded on the page and filed as a schema/runtime card rather
+# than worked around by raising a security limit inside a title card.
+steam:
+  app_id: 655500
+  install_dir: .
+
+install:
+  # Both steps force the Windows platform: the app's one depot is the Windows
+  # build, so a Linux host that let SteamCMD pick its own platform would write
+  # the Steam client libraries and no game at all. The download is the vendor's
+  # current server executable, the same file its standalone beta ships; it
+  # overwrites the copy Steam wrote, so the program the panel runs is the one
+  # the publisher supports for hosting. The URL is unversioned and changes with
+  # each beta, so no digest can be pinned - the Steam depots are the pinned
+  # part of the pair.
+  - { type: steamcmd, force_platform: windows }
+  - { type: download, url: "https://www.mx-bikes.com/downloads/mxbikes.exe", path: mxbikes.exe, mode: "0755" }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+  - { type: download, url: "https://www.mx-bikes.com/downloads/mxbikes.exe", path: mxbikes.exe, mode: "0755" }
+  # The game writes saved events and exported results into directories its own
+  # documentation says must already exist, so the plan creates them. They are
+  # made on update as well as install: a restore or a hand cleanup can remove
+  # them, and the server then fails to save or export.
+  - { type: mkdir, path: saves }
+  - { type: mkdir, path: results }
+  - { type: mkdir, path: replays }
+
+# One Windows program on both platforms: natively on Windows, and through the
+# panel's Wine lane on Linux, where the panel supplies the wrapper, keeps
+# WINEPREFIX inside the instance and runs `wineserver -k` after a stop. The
+# dedicated server is headless (the vendor template runs plain /usr/bin/wine
+# with no virtual display), and the build is x86_64, which the lane's 64-bit
+# prefix covers.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # The vendor's server executable sits at the install root; the working
+  # directory is the same root because the game resolves dedicated.ini, its
+  # data archives and the saves/results/replays directories against the
+  # directory it was started in.
+  executable: mxbikes.exe
+  windows_executable: mxbikes.exe
+  working_dir: .
+  args:
+    # The publisher's launch shape: -dedicated takes the UDP game port the
+    # server listens on. A client on the same PC cannot share the default
+    # 54210, which is why the port is an allocation rather than a constant.
+    - "-dedicated"
+    - "{{ .game_port }}"
+    # The parameter file is read from the install path, and -set params names
+    # it; without it the server looks for SERVER.INI, which no install ships.
+    - "-set"
+    - "params"
+    - "dedicated.ini"
+  stop:
+    # The schema carries no stop command, so a stop is a signal. The community
+    # template closes the console window on Windows and the publisher documents
+    # no quit command for the console, so this build's signal handling is not
+    # measured; the 30 s timeout is the vendor template's own exit allowance and
+    # bounds a stop that does not exit. On Linux the signal reaches the wine
+    # wrapper, and the panel then stops every Windows process the prefix still
+    # runs with wineserver -k.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The three sockets the publisher documents, all UDP. The game port is the
+  # launch argument; the live-timing and remote-admin sockets are keys in
+  # dedicated.ini and the module binds them to their allocations.
+  - { key: game, label: Game traffic, protocol: udp, default: 54210 }
+  - { key: live, label: Live timing, protocol: udp, default: 54220 }
+  - { key: remote_admin, label: Remote admin, protocol: udp, default: 54230 }
+
+# No readiness line was measured. The template's own ready expression is empty
+# and its readiness mode is Immediate, so a log pattern here would be a guess
+# that holds every healthy start in "starting" when it never appears.
+health:
+  type: none
+
+console:
+  # The dedicated server reads typed text on standard input and sends it to the
+  # connected riders; the publisher's documentation lists the console commands
+  # ("!restart", "!whitelist update", "!blacklist update", "!admin <name>") and
+  # says plain text is chat. The panel's terminal is that standard input.
+  mode: stdin
+
+backup:
+  # The settings the panel wrote, the saved event the game wrote under its
+  # save/pause directory, and the results and replays an operator keeps. The
+  # mods folder is not included: it holds .pkz downloads that are replaced, not
+  # data, and it lives in the Wine prefix's Documents folder on Linux.
+  include:
+    - dedicated.ini
+    - mxbikes.ini
+    - saves
+    - results
+    - replays
+
+mods:
+  # MX Bikes content is .pkz archives dropped into folders the game scans
+  # (mods/tracks/<discipline>, mods/bikes, mods/tyres) and switched on with the
+  # [mods] folder key in mxbikes.ini. There is no ordered load list, no Steam
+  # Workshop and no provider this schema speaks, so the module offers no store
+  # and no load-order editor; docs/games/mx-bikes.md records the folder shape.
+  loader: none
+
+variable_groups:
+  - name: Server
+  - name: Event
+  - name: Race
+  - name: Weather
+  - name: Rules
+  - name: Live timing
+  - name: Results and logs
+
+variables:
+  # Every variable below is one key of dedicated.ini in the install root; the
+  # game ships none, so the panel creates the file from these declarations when
+  # the instance is created, installed or started, and a save rewrites only the
+  # keys the operator changed. Defaults come from the publisher's dedicated
+  # server documentation unless a description says otherwise; the community
+  # template's values are not used as the game's own.
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under. Written to dedicated.ini as name in
+      the connection section.
+    type: string
+    required: true
+    default: "MX Bikes Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: dedicated.ini, format: ini, section: connection, key: name }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a rider must type to join; empty leaves the server open. The
+      game stores it in clear text in dedicated.ini and the panel masks the
+      field.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: dedicated.ini, format: ini, section: connection, key: password }
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password a rider types to become an admin on the server. Empty leaves
+      nobody the admin password, which is how a server with no console access
+      stays locked. Stored in clear text in dedicated.ini; the panel masks the
+      field.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: dedicated.ini, format: ini, section: connection, key: admin_password }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      The most riders the server admits at once, written as maxclient. The
+      publisher documents no ceiling; the community template's own slot count is
+      20, and the field allows up to 64. Each rider is simulated at full rate on
+      the host, so the CPU is the real limit.
+    type: int
+    default: 20
+    group: Server
+    validation: { min: 1, max: 64 }
+    file: { path: dedicated.ini, format: ini, section: connection, key: maxclient }
+
+  - key: bandwidth
+    label: Server bandwidth
+    description: >-
+      How much bandwidth the server may spend per rider, in the game's own
+      five-step scale: 0 very low, 1 low, 2 medium, 3 high, 4 very high. The
+      publisher does not state a default; 2 is the community template's own
+      choice and a public server on a home line usually wants 1 or 2.
+    type: select
+    default: "2"
+    group: Server
+    options: ["0", "1", "2", "3", "4"]
+    file: { path: dedicated.ini, format: ini, section: connection, key: bandwidth }
+
+  - key: max_ping
+    label: Ping limit
+    description: >-
+      The ping in milliseconds above which the server refuses a rider. 0 means
+      no limit, which is the documented off value. Written as max_ping.
+    type: int
+    default: 0
+    group: Server
+    unit: milliseconds
+    validation: { min: 0 }
+    file: { path: dedicated.ini, format: ini, section: connection, key: max_ping }
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      The message every rider sees on joining. The publisher documents "/r" as
+      the line break inside the value, so a two-line greeting is written as one
+      key with "/r" where the break belongs. Empty sends nothing.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: dedicated.ini, format: ini, section: connection, key: MOTD }
+
+  - key: location
+    label: Server location
+    description: >-
+      Free text describing where the server sits, shown with it in the server
+      list. The publisher documents the key and leaves the value to the
+      operator.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: dedicated.ini, format: ini, section: connection, key: location }
+
+  - key: polls_disable
+    label: Disable polls
+    description: >-
+      Turns the in-game poll system off entirely, written as polls_disable
+      under connection. 1 disables polls, 0 leaves them available to riders.
+    type: select
+    default: "0"
+    group: Server
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: connection, key: polls_disable }
+
+  # ---------------------------------------------------------------------------
+  # Event
+  # ---------------------------------------------------------------------------
+  - key: track
+    label: Track
+    description: >-
+      The track the server loads first, by folder or .pkz name without the
+      extension; the publisher's own example is Practice, and the stock set
+      includes Winchester MXoN, Washington, Nevada and Holjes. If the exact name
+      is not found the game searches the tracks' full names, which is why a
+      display name also works here.
+    type: string
+    required: true
+    default: "Practice"
+    group: Event
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[^\x00\r\n/]+$'
+    file: { path: dedicated.ini, format: ini, section: event, key: track }
+
+  - key: track_layout
+    label: Track layout
+    description: >-
+      A layout of the chosen track, for example Short. Empty selects the track's
+      default layout. When the track value matched a full name, this is the
+      second filter that picks between versions of the same track.
+    type: string
+    default: ""
+    group: Event
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n/]*$'
+    file: { path: dedicated.ini, format: ini, section: event, key: track_layout }
+
+  - key: tracks_shuffle
+    label: Track rotation
+    description: >-
+      What the server does with the extra track slots at each restart: 0 keeps
+      the track, 1 shuffles the list at the start only, 2 re-shuffles it at the
+      end of the list. The extra tracks (track2 to track10) are repeated keys,
+      which this panel edits in the Files tab; see the module page.
+    type: select
+    default: "0"
+    group: Event
+    options: ["0", "1", "2"]
+    file: { path: dedicated.ini, format: ini, section: event, key: tracks_shuffle }
+
+  - key: category
+    label: Bike categories
+    description: >-
+      The bike classes allowed on the server, separated by a slash, for example
+      MX1/MX2. Empty means open. The publisher advises restricting the
+      categories to keep join lag down, because every allowed class is content
+      a joining client must already have.
+    type: string
+    default: ""
+    group: Event
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: dedicated.ini, format: ini, section: event, key: category }
+
+  - key: allowed_bikes
+    label: Allowed bikes
+    description: >-
+      An explicit list of bike IDs allowed on the server, separated by a slash,
+      for example 450xf/250xf. Empty allows every bike in the allowed
+      categories; the publisher's own example list is 350xf/450xf.
+    type: string
+    default: ""
+    group: Event
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: dedicated.ini, format: ini, section: event, key: allowed_bikes }
+
+  - key: event_name
+    label: Event name
+    description: >-
+      An optional name for the event, written as the event section's name key.
+      It is what an operator sees in the server's own reports and exports
+      rather than in the browser listing.
+    type: string
+    default: ""
+    group: Event
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: dedicated.ini, format: ini, section: event, key: name }
+
+  # ---------------------------------------------------------------------------
+  # Race
+  # ---------------------------------------------------------------------------
+  - key: open_practice
+    label: Open practice
+    description: >-
+      1 runs the server as an open practice session and ignores every race
+      setting below; 0 runs the full event (practice, pre-qualify, qualify
+      practice or qualify race, warmup and the two races). The publisher does
+      not state a default; the panel defaults to practice because that is what
+      a fresh server is for.
+    type: select
+    default: "1"
+    group: Race
+    options: ["1", "0"]
+    file: { path: dedicated.ini, format: ini, section: race, key: open_practice }
+
+  - key: race_format
+    label: Qualify practice instead of qualify race
+    description: >-
+      1 replaces the qualify race with a qualify practice session and skips the
+      pre-qualify session; 0 keeps the pre-qualify and qualify races. Written as
+      format.
+    type: select
+    default: "0"
+    group: Race
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: race, key: format }
+
+  - key: quick_race
+    label: Quick race
+    description: >-
+      1 skips every session except warmup and race 2, and skips the sighting
+      lap; 0 runs the whole schedule. Written as quick_race.
+    type: select
+    default: "0"
+    group: Race
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: race, key: quick_race }
+
+  - key: practice_length
+    label: Practice length
+    description: >-
+      Minutes the practice session runs. 0 skips it.
+    type: int
+    default: 20
+    group: Race
+    validation: { min: 0 }
+    file: { path: dedicated.ini, format: ini, section: race, key: practice_length }
+
+  - key: prequalify_length
+    label: Pre-qualify length
+    description: >-
+      Minutes the pre-qualify session runs. 0 skips it.
+    type: int
+    default: 20
+    group: Race
+    validation: { min: 0 }
+    file: { path: dedicated.ini, format: ini, section: race, key: prequalify_length }
+
+  - key: qualifypractice_length
+    label: Qualify practice length
+    description: >-
+      Minutes the qualify practice session runs, when it replaces the qualify
+      race. 0 skips it.
+    type: int
+    default: 3
+    group: Race
+    validation: { min: 0 }
+    file: { path: dedicated.ini, format: ini, section: race, key: qualifypractice_length }
+
+  - key: warmup_length
+    label: Warmup length
+    description: >-
+      Minutes the warmup session runs. 0 skips it.
+    type: int
+    default: 20
+    group: Race
+    validation: { min: 0 }
+    file: { path: dedicated.ini, format: ini, section: race, key: warmup_length }
+
+  - key: sighting_lap
+    label: Sighting lap
+    description: >-
+      1 gives the riders a sighting lap before the race; 0 starts the race from
+      the gate.
+    type: select
+    default: "0"
+    group: Race
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: race, key: sighting_lap }
+
+  - key: race_length_format
+    label: Race length format
+    description: >-
+      How the race distance is decided: 0 is a percentage of the track's full
+      length plus two laps, 1 is a timed race plus extra laps, 2 is a lap count.
+      Only the setting below that matches the chosen format is used.
+    type: select
+    default: "0"
+    group: Race
+    options: ["0", "1", "2"]
+    file: { path: dedicated.ini, format: ini, section: race, key: race_length_format }
+
+  - key: race_length
+    label: Race length percentage
+    description: >-
+      The percentage of the full race distance raced when the format is 0.
+      Values above 100% race longer than the full distance.
+    type: int
+    default: 100
+    group: Race
+    validation: { min: 0, max: 100 }
+    file: { path: dedicated.ini, format: ini, section: race, key: race_length }
+
+  - key: race_minutes
+    label: Timed race minutes
+    description: >-
+      Minutes raced when the format is 1 (timed race). The extra laps below are
+      added after the timer expires.
+    type: int
+    default: 5
+    group: Race
+    validation: { min: 0 }
+    file: { path: dedicated.ini, format: ini, section: race, key: race_minutes }
+
+  - key: race_extra_laps
+    label: Timed race extra laps
+    description: >-
+      Laps added after the timer expires when the format is 1.
+    type: int
+    default: 2
+    group: Race
+    validation: { min: 0 }
+    file: { path: dedicated.ini, format: ini, section: race, key: race_extralaps }
+
+  - key: race_laps
+    label: Race laps
+    description: >-
+      The lap count when the format is 2.
+    type: int
+    default: 5
+    group: Race
+    validation: { min: 0 }
+    file: { path: dedicated.ini, format: ini, section: race, key: race_laps }
+
+  - key: restart_delay
+    label: Restart delay
+    description: >-
+      Seconds the server waits before restarting the event after the last
+      session. The publisher documents 300 as the default and 0 as no restart.
+    type: int
+    default: 300
+    group: Race
+    unit: seconds
+    validation: { min: 0 }
+    file: { path: dedicated.ini, format: ini, section: race, key: restart_delay }
+
+  - key: pause_event
+    label: Pause the event
+    description: >-
+      1 pauses the event and saves it at the end of the session named below, so
+      it can be resumed later; 0 leaves the event running.
+    type: select
+    default: "0"
+    group: Race
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: race, key: pause }
+
+  - key: pause_session
+    label: Pause after session
+    description: >-
+      The session after which a paused event is saved. The publisher's values
+      are the seven session names.
+    type: select
+    default: "practice"
+    group: Race
+    options: ["practice", "prequalify", "qualifypractice", "qualify", "warmup", "race1", "race2"]
+    file: { path: dedicated.ini, format: ini, section: race, key: pause_session }
+
+  - key: save_event
+    label: Save the event
+    description: >-
+      1 saves the event at the end of the session named below. The publisher
+      documents that this is ignored when the event is paused, because pausing
+      already saves it.
+    type: select
+    default: "0"
+    group: Race
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: race, key: save }
+
+  - key: save_session
+    label: Save after session
+    description: >-
+      The session after which the event is saved when saving is on and pausing
+      is off.
+    type: select
+    default: "practice"
+    group: Race
+    options: ["practice", "prequalify", "qualifypractice", "qualify", "warmup", "race1", "race2"]
+    file: { path: dedicated.ini, format: ini, section: race, key: save_session }
+
+  - key: save_directory
+    label: Save directory
+    description: >-
+      The directory a saved event is written to, relative to the install root.
+      The publisher's own default is resume; the panel writes saves so the
+      backup includes it, and the install plan creates the directory.
+    type: string
+    default: "saves"
+    group: Race
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9._-]+$'
+    file: { path: dedicated.ini, format: ini, section: race, key: save_directory }
+
+  - key: pause_directory
+    label: Pause directory
+    description: >-
+      The directory a paused event is written to, relative to the install root.
+      The publisher's own default is resume; the panel writes saves so the
+      backup includes it, and the install plan creates the directory.
+    type: string
+    default: "saves"
+    group: Race
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9._-]+$'
+    file: { path: dedicated.ini, format: ini, section: race, key: pause_directory }
+
+  - key: resume_file
+    label: Resume file
+    description: >-
+      The name of a saved event the server loads and resumes at start. Empty
+      starts a fresh event; a value here is the file the pause or save step
+      wrote.
+    type: string
+    default: ""
+    group: Race
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: dedicated.ini, format: ini, section: race, key: resume }
+
+  # ---------------------------------------------------------------------------
+  # Weather
+  # ---------------------------------------------------------------------------
+  - key: realistic_weather
+    label: Realistic weather
+    description: >-
+      1 makes the weather follow the track's own real conditions and ignores
+      every setting below; 0 uses the explicit weather chosen here. Written as
+      realistic.
+    type: select
+    default: "0"
+    group: Weather
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: weather, key: realistic }
+
+  - key: weather_conditions
+    label: Conditions
+    description: >-
+      The sky: 0 sunny, 1 cloudy, 2 rainy. Ignored when realistic weather is on.
+    type: select
+    default: "0"
+    group: Weather
+    options: ["0", "1", "2"]
+    file: { path: dedicated.ini, format: ini, section: weather, key: conditions }
+
+  - key: temperature
+    label: Air temperature
+    description: >-
+      The air temperature in degrees Celsius. Ignored when realistic weather is
+      on.
+    type: int
+    default: 20
+    group: Weather
+    file: { path: dedicated.ini, format: ini, section: weather, key: temperature }
+
+  - key: wind_direction
+    label: Wind direction
+    description: >-
+      The wind direction in the game's own eight-step compass: 0 north, 1
+      north-east, 2 east, and so on clockwise to 7 north-west. Ignored when
+      realistic weather is on.
+    type: select
+    default: "0"
+    group: Weather
+    options: ["0", "1", "2", "3", "4", "5", "6", "7"]
+    file: { path: dedicated.ini, format: ini, section: weather, key: wind_direction }
+
+  - key: wind_speed
+    label: Wind speed
+    description: >-
+      The wind speed in metres per second. Ignored when realistic weather is on.
+    type: int
+    default: 1
+    group: Weather
+    validation: { min: 0 }
+    file: { path: dedicated.ini, format: ini, section: weather, key: wind_speed }
+
+  - key: track_conditions
+    label: Track conditions
+    description: >-
+      The track surface: 0 dry, 1 wet. Ignored when realistic weather is on.
+    type: select
+    default: "0"
+    group: Weather
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: weather, key: track_conditions }
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: force_cockpit
+    label: Force cockpit view
+    description: >-
+      1 forces every rider into the cockpit (onboard) view; 0 leaves the view
+      free.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: hardcore, key: force_cockpit }
+
+  - key: no_aids
+    label: Disable riding aids
+    description: >-
+      1 disallows the riding aids; 0 leaves them available.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: hardcore, key: no_aids }
+
+  - key: limited_tyre_sets
+    label: Limit tyre sets
+    description: >-
+      1 limits the number of tyre sets a rider may use in the event; 0 does not
+      limit them.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: hardcore, key: limited_tyre_sets }
+
+  - key: reset_type
+    label: Reset delay mode
+    description: >-
+      The bike reset delay rule: 0 no delay, 1 a fixed time (below), 2 a time
+      based on the rider's distance from the bike, 3 a time based on the crash
+      speed.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1", "2", "3"]
+    file: { path: dedicated.ini, format: ini, section: reset, key: type }
+
+  - key: reset_time
+    label: Fixed reset delay
+    description: >-
+      The reset delay in milliseconds when the mode above is 1 (fixed time).
+    type: int
+    default: 100
+    group: Rules
+    unit: milliseconds
+    validation: { min: 0 }
+    file: { path: dedicated.ini, format: ini, section: reset, key: time }
+
+  - key: collisions_disable
+    label: Disable bike collisions
+    description: >-
+      1 turns off collisions between bikes (the publisher documents 1 as the
+      default, which is why a fresh server rides through other riders); 0 makes
+      bikes collide.
+    type: select
+    default: "1"
+    group: Rules
+    options: ["1", "0"]
+    file: { path: dedicated.ini, format: ini, section: collisions, key: disable }
+
+  - key: collisions_max_ping
+    label: Collision ping limit
+    description: >-
+      The ping in milliseconds above which a rider stops colliding with others,
+      while low-ping riders still collide with them. 0 never disables
+      collisions for ping. Written as max_ping under collisions.
+    type: int
+    default: 0
+    group: Rules
+    unit: milliseconds
+    validation: { min: 0 }
+    file: { path: dedicated.ini, format: ini, section: collisions, key: max_ping }
+
+  - key: deformation_scale
+    label: Terrain deformation
+    description: >-
+      How strongly the track surface deforms under the bikes, from 0 (off, the
+      publisher's own default) to 1 (full). Decimals in between are allowed, so
+      the value is written exactly as typed; anything that is not a number
+      between 0 and 1 is refused.
+    type: string
+    default: "0"
+    group: Rules
+    validation:
+      pattern: '^(0(\.[0-9]{1,3})?|1(\.0{1,3})?)$'
+    file: { path: dedicated.ini, format: ini, section: deformation, key: scale }
+
+  - key: deformation_auto_reset
+    label: Reset deformation each session
+    description: >-
+      1 resets the track deformation at the start of every session; 0 carries
+      the ruts through the event.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: deformation, key: auto_reset }
+
+  - key: dynamic_surface_disable
+    label: Disable dynamic track surface
+    description: >-
+      1 disables the dynamic track surface; 0 keeps it running.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: dynamicsurface, key: disable }
+
+  - key: dynamic_surface_persistent
+    label: Keep track surface between events
+    description: >-
+      1 keeps the dynamic track surface from resetting between events; 0 resets
+      it.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: dynamicsurface, key: persistent }
+
+  - key: polls_disable_during_races
+    label: Disable polls during races
+    description: >-
+      1 turns the poll system off for the duration of a race; 0 leaves polls
+      available during one. Written as disable_during_races under polls.
+    type: select
+    default: "0"
+    group: Rules
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: polls, key: disable_during_races }
+
+  # ---------------------------------------------------------------------------
+  # Live timing
+  # ---------------------------------------------------------------------------
+  - key: live_enable
+    label: Live timing
+    description: >-
+      0 off, 1 sends the live timing data over UDP to the port below, 2 writes
+      it to a local file instead. The publisher's live timing page documents the
+      packet layout riders' tools read.
+    type: select
+    default: "0"
+    group: Live timing
+    options: ["0", "1", "2"]
+    file: { path: dedicated.ini, format: ini, section: live, key: enable }
+
+  - key: live_udp_port
+    label: Live timing port
+    description: >-
+      The UDP port live timing data is sent to. It is the instance's own
+      allocation; the game's default when the key is missing or 0 is 54220.
+    type: int
+    group: Live timing
+    port: live
+    file: { path: dedicated.ini, format: ini, section: live, key: port }
+
+  - key: live_password
+    label: Live timing password
+    description: >-
+      The password a live timing receiver must present, when timing is sent over
+      UDP. Empty means no password, the publisher's own default.
+    type: password
+    group: Live timing
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: dedicated.ini, format: ini, section: live, key: password }
+
+  - key: remote_admin_enable
+    label: Remote admin
+    description: >-
+      1 turns on the UDP remote admin listener the publisher documents (a client
+      sends CONNECT, then admin messages); 0 leaves it off, which is the
+      documented default.
+    type: select
+    default: "0"
+    group: Live timing
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: remote_admin, key: enable }
+
+  - key: remote_admin_udp_port
+    label: Remote admin port
+    description: >-
+      The UDP port the remote admin listener binds. It is the instance's own
+      allocation; the game's default when the key is missing or 0 is 54230.
+    type: int
+    group: Live timing
+    port: remote_admin
+    file: { path: dedicated.ini, format: ini, section: remote_admin, key: port }
+
+  - key: remote_admin_password
+    label: Remote admin password
+    description: >-
+      The password a remote admin client sends with CONNECT. Empty accepts a
+      client that sends none, which the publisher allows.
+    type: password
+    group: Live timing
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: dedicated.ini, format: ini, section: remote_admin, key: password }
+
+  # ---------------------------------------------------------------------------
+  # Results and logs
+  # ---------------------------------------------------------------------------
+  - key: export_results
+    label: Export results
+    description: >-
+      The format results are exported in at the end of the last session: html,
+      xml, both, or empty for no export. The directory below must exist, and
+      the install plan creates it.
+    type: string
+    default: ""
+    group: Results and logs
+    validation:
+      pattern: '^(|html|xml|both)$'
+    file: { path: dedicated.ini, format: ini, section: export, key: results }
+
+  - key: export_directory
+    label: Results directory
+    description: >-
+      The directory exported results are written to, relative to the install
+      root. The publisher documents that it must exist; the install plan creates
+      results.
+    type: string
+    default: "results"
+    group: Results and logs
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9._-]+$'
+    file: { path: dedicated.ini, format: ini, section: export, key: directory }
+
+  - key: export_units
+    label: Result units
+    description: >-
+      The units written into an exported result: 0 metric, 1 US, 2 UK.
+    type: select
+    default: "0"
+    group: Results and logs
+    options: ["0", "1", "2"]
+    file: { path: dedicated.ini, format: ini, section: export, key: units }
+
+  - key: replay_save
+    label: Save replays
+    description: >-
+      1 saves the full replay of the race at its end; 0 does not. The directory
+      below must exist, and the install plan creates it.
+    type: select
+    default: "0"
+    group: Results and logs
+    options: ["0", "1"]
+    file: { path: dedicated.ini, format: ini, section: replay, key: save }
+
+  - key: replay_directory
+    label: Replay directory
+    description: >-
+      The directory replays are written to, relative to the install root.
+    type: string
+    default: "replays"
+    group: Results and logs
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9._-]+$'
+    file: { path: dedicated.ini, format: ini, section: replay, key: directory }
+
+  - key: log_file
+    label: Server log file
+    description: >-
+      The name of the file the dedicated server writes its own output to,
+      relative to the install root. Empty disables the file and leaves the
+      output on the console the panel captures.
+    type: string
+    default: "logs.txt"
+    group: Results and logs
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n/]*$'
+    file: { path: dedicated.ini, format: ini, section: log, key: file }

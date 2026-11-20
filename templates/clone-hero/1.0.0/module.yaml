@@ -1,0 +1,359 @@
+schema: 1
+id: clone-hero
+name: Clone Hero
+version: 1.0.0
+homepage: https://clonehero.net/
+description: >-
+  Clone Hero's standalone dedicated server: the headless build of the rhythm
+  game's online lobby, which runs a session without the game client. It is
+  neither a Steam app nor a game install — the vendor publishes one
+  CloneHero-StandaloneServer.zip per release, and that archive carries a
+  self-contained Server program for each platform under build/. The lobby
+  policy (game mode, the four player slots, the spectator cap, who picks songs,
+  how many each may pick, the song-speed window, the tick rate) is a sectioned
+  ini file the server writes beside its own process on first start, and the
+  module binds the keys an operator changes and leaves the rest alone. The
+  server name, listen address, port and password are launch flags rather than
+  file keys, and there is no save, world or session state to lose on a stop.
+platforms: [linux-amd64, linux-arm64, windows-amd64]
+arm64:
+  status: supported
+  notes: >-
+    The same release archive carries build/linux-arm64/Server beside the x86_64
+    builds, and runtime.executables names it for linux-arm64, so one download
+    and extract serve both Linux architectures with no emulation and no second
+    archive. Measured 2026-11-18 from v1.1.0.6161-final: build/linux-arm64/Server
+    is a 22,634,001-byte AArch64 ELF (sha256
+    1e2a62c2430a8268552bc70a7587bec9ec2d446bf92803972a16ecdffd7c40d5), and under
+    qemu-aarch64 10.0.13 on an amd64 host it printed "Clone Hero Standalone
+    Server version v1.1.0.6161-final" and wrote its default settings.ini. The
+    arm64 lobby was not started on native arm64 hardware in this release, and
+    a hand-built minimal arm64 sysroot stopped its .NET runtime at the libssl
+    probe, so that second half is unmeasured rather than claimed.
+
+# Not a Steam title: no steam block, no SteamCMD step. The server is one GitHub
+# release asset pinned to a tag, because the panel has no version feed and a
+# moving "latest" URL would make every update an unverified download.
+#
+# Measured 2026-11-17 on the v1.1.0.6161-final asset: 71,731,924 bytes packed,
+# 175,130,329 bytes in 17 entries unpacked — eight platform builds of about
+# 20-23 MB each (linux-x64, linux-arm64, linux-arm, linux-musl, osx-x64,
+# win-x64, win-x86, win-arm64) and their directories. Extraction has no member
+# filter, so an instance keeps all eight plus the archive that carried them:
+# 246,862,253 bytes, which is the figure the catalogue records.
+#
+# An update plan is safe here and the reason is worth stating: extraction
+# replaces existing files, and the only files it replaces are build/, which
+# nothing an operator owns lives in — settings.ini, server.log and banlist.txt
+# are written at the instance root, outside the extracted tree.
+install:
+  - type: download
+    url: "https://github.com/clonehero-game/releases/releases/download/v1.1.0.6161-final/CloneHero-StandaloneServer.zip"
+    path: .dist/clonehero-server.zip
+    sha256: "1a67883edfbf100b5c5794cd6124832701ad5d742c5105e60b7d6974f2d61c1f"
+  # The archive's own root is build/, so extracting at the instance root is what
+  # gives the executable paths below. A strip depth cannot be used: dropping a
+  # component from every member would collide the eight same-named Server entry
+  # points into one file.
+  - type: extract
+    archive: .dist/clonehero-server.zip
+    path: .
+update:
+  - type: download
+    url: "https://github.com/clonehero-game/releases/releases/download/v1.1.0.6161-final/CloneHero-StandaloneServer.zip"
+    path: .dist/clonehero-server.zip
+    sha256: "1a67883edfbf100b5c5794cd6124832701ad5d742c5105e60b7d6974f2d61c1f"
+  - type: extract
+    archive: .dist/clonehero-server.zip
+    path: .
+
+runtime:
+  # One archive, three platform paths, no working_dir: measured, the server
+  # resolves settings.ini, server.log and banlist.txt against the process's
+  # current directory, so the instance root is where a file binding can keep
+  # settings.ini and where the server's own writes land.
+  executable: build/linux-x64/Server
+  windows_executable: build/win-x64/Server.exe
+  executables:
+    linux-arm64: build/linux-arm64/Server
+  args:
+    # The server's own flag list (Server --help, v1.1.0.6161-final). Each of
+    # these prompts is fatal in a headless start rather than optional: measured,
+    # a run missing --address or the password flag stops at "Please enter ..."
+    # and aborts when its stdin is closed, so all four pieces are on the line.
+    - --name
+    - "{{ .server_name }}"
+    - --address
+    - "{{ .bind_address }}"
+    - --port
+    - "{{ .game_port }}"
+    # --password and --nopass are mutually exclusive and the password must be
+    # its own argv entry, so a template picks the flag and the value follows it.
+    # With no password the value renders empty; measured, the server ignores a
+    # stray empty argument and starts with no password, which is the state
+    # --nopass asks for. Both forms were run on the pinned build.
+    - '{{ if .server_password }}--password{{ else }}--nopass{{ end }}'
+    - "{{ .server_password }}"
+    - --logLevel
+    - "{{ .log_level }}"
+  stop:
+    # Measured: SIGTERM ends the process at once (exit status 128+15, no
+    # shutdown hook to wait on) and releases the port. SIGINT behaves the same.
+    # There is nothing to flush — no world, no session file, no database — and
+    # the lobby's state lives in the connected clients.
+    signal: SIGTERM
+    timeout: 30s
+
+# One UDP port for one lobby. Measured: a server started with --port 14350 held
+# UDP 14350 on 0.0.0.0 and on [::] (one number, dual stack) and opened no TCP
+# listener; its other sockets are the outbound UPnP discovery on 1900 and
+# ephemeral sends. The vendor's --portRange and --instanceCount flags run
+# several lobbies from one process, which a panel that allocates one port per
+# instance does not use.
+ports:
+  - { key: game, label: Game, default: 14242, protocol: udp }
+
+console:
+  # The server reads no commands on standard input: measured, "exit" and
+  # "\help" written to its stdin produced nothing and it kept running. Its chat
+  # commands (\kick, \setpass, \setsongcount, \setmaxspeed, \setlowspeed,
+  # \help) are sent by the lobby's host player from inside the game, not by an
+  # administrator of the host, so declaring stdin would offer a console that
+  # writes into nothing.
+  mode: none
+
+health:
+  # No probe to run: the lobby speaks the game's own CHNet protocol over UDP and
+  # answers no A2S, and the build offers no status endpoint. Readiness is the
+  # line the server prints once it is serving, measured within half a second of
+  # start, after "Starting server..." and the lobby's four connection values.
+  type: none
+  log_pattern: '\[Info\] Server running\.\.\.[[:space:]]*$'
+  ready_timeout: 2m
+
+backup:
+  # The binaries are the release archive and are fetched again by an update;
+  # what an operator cannot re-download is the ini file the panel edits and the
+  # ban list the server keeps beside its working directory. The song hash cache
+  # is not here: measured, the server puts it under the host's temporary
+  # directory ($TMPDIR/CloneHeroServer) and it is a cache of what clients
+  # scanned, so it is neither state nor reachable from the instance.
+  include: [settings.ini, banlist.txt]
+
+variable_groups:
+  - name: Server
+  - name: Lobby
+  - name: Songs
+  - name: Launch
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the lobby shows to players who join by address. The server's own
+      prompt gives an 80-character limit, and the panel refuses a longer value
+      rather than letting the lobby truncate it.
+    type: string
+    required: true
+    default: Clone Hero Server
+    group: Server
+    flag: --name
+    validation:
+      min_length: 1
+      max_length: 80
+      pattern: '^[^\x00\r\n]+$'
+    # Launch argument, not a file key: the lobby's name is not in settings.ini.
+
+  - key: server_password
+    label: Server password
+    description: >-
+      Password players must enter to join. Empty leaves the lobby open, which
+      is the state the launch line asks for with --nopass. The server's own
+      prompt gives a 50-character limit. The value reaches the server as a
+      launch argument, so it is visible on the host's own process list; a
+      password set later by the lobby's host with \setpass lasts only for that
+      session.
+    type: password
+    group: Server
+    flag: --password
+    validation:
+      max_length: 50
+
+  - key: defaultgamemode
+    label: Default game mode
+    description: >-
+      Mode a new lobby starts in. The build carries exactly two tokens for this
+      key — quickplay and versus — and ships quickplay. A value the game does
+      not know is stored and passed through rather than refused, which is why
+      the panel offers a list instead of a free-text field.
+    type: select
+    options: [quickplay, versus]
+    default: quickplay
+    group: Lobby
+    file: { path: settings.ini, format: ini, section: online, key: defaultgamemode }
+
+  - key: maxplayers
+    label: Player slots
+    description: >-
+      Players the lobby admits. The game ships 4 and a lobby has four player
+      slots; the panel refuses more, because a fifth connection has no slot to
+      take.
+    type: int
+    default: 4
+    group: Lobby
+    validation:
+      min: 1
+      max: 4
+    file: { path: settings.ini, format: ini, section: online, key: maxplayers }
+
+  - key: maxspectators
+    label: Spectator slots
+    description: >-
+      Spectators the lobby admits beside its players. The game ships 4, one per
+      player slot, and the panel keeps the value in that range. The game
+      stores whatever number this key holds without validating it, so the panel
+      is the only thing keeping a typo out.
+    type: int
+    default: 4
+    group: Lobby
+    validation:
+      min: 1
+      max: 4
+    file: { path: settings.ini, format: ini, section: online, key: maxspectators }
+
+  - key: minrequiredplayers
+    label: Minimum players
+    description: >-
+      Floor the lobby applies before it starts a song. The game ships 1, so a
+      single player can play alone; the panel keeps the value within the four
+      player slots because a higher floor than the lobby can hold would never
+      be met.
+    type: int
+    default: 1
+    group: Lobby
+    validation:
+      min: 1
+      max: 4
+    file: { path: settings.ini, format: ini, section: online, key: minrequiredplayers }
+
+  - key: servertickrate
+    label: Tick rate (Hz)
+    description: >-
+      Rate the lobby's network loop runs at. The game ships 30 and the panel
+      refuses a value below 1; the build publishes no ceiling, and its own
+      overload warning names the tick budget it expects, so raise this only
+      when clients report movement that lags behind their input.
+    type: int
+    default: 30
+    group: Lobby
+    validation:
+      min: 1
+    file: { path: settings.ini, format: ini, section: online, key: servertickrate }
+
+  - key: onlyhostchoosesongs
+    label: Only the host chooses songs
+    description: >-
+      Restrict song picking to the lobby's host. 1 turns it on and 0 leaves
+      every player picking, which is the value the game ships. Declared as 0/1
+      rather than as a checkbox on purpose: measured on the pinned build, a
+      boolean-ish key in this file is read as on only when it holds 1 — a value
+      spelled true leaves the feature off — and the panel writes a checkbox as
+      true or false.
+    type: int
+    default: 0
+    group: Songs
+    validation:
+      min: 0
+      max: 1
+    file: { path: settings.ini, format: ini, section: online, key: onlyhostchoosesongs }
+
+  - key: clientremovesongs
+    label: Clients may remove their songs
+    description: >-
+      1 lets a player take one of their own picks out of the shared list again;
+      0, the shipped value, leaves the list fixed once a song is chosen. 0/1 for
+      the same reason as the host-only switch: the game reads on as 1 in this
+      file.
+    type: int
+    default: 0
+    group: Songs
+    validation:
+      min: 0
+      max: 1
+    file: { path: settings.ini, format: ini, section: online, key: clientremovesongs }
+
+  - key: songsperclient
+    label: Songs per player
+    description: >-
+      How many songs each player may add to the queue. The game's own chat
+      command for this value accepts 1 to 25 and the file ships 1; the panel
+      uses the same range, so a setting and \setsongcount cannot disagree about
+      what is allowed.
+    type: int
+    default: 1
+    group: Songs
+    validation:
+      min: 1
+      max: 25
+    file: { path: settings.ini, format: ini, section: online, key: songsperclient }
+
+  - key: lowsongspeed
+    label: Slowest song speed (%)
+    description: >-
+      Lower end of the speed range a player may pick, in percent. The game's
+      \setlowspeed command documents 5 to 5000 and the file ships 50; the panel
+      enforces the same window. Keep it below the fastest speed — the game
+      reads both keys independently and does not compare them for you.
+    type: int
+    default: 50
+    group: Songs
+    validation:
+      min: 5
+      max: 5000
+    file: { path: settings.ini, format: ini, section: online, key: lowsongspeed }
+
+  - key: maxsongspeed
+    label: Fastest song speed (%)
+    description: >-
+      Upper end of the speed range a player may pick, in percent. The game's
+      \setmaxspeed command documents 5 to 5000 and the file ships 250. A value
+      below the slowest speed leaves players no choice at all.
+    type: int
+    default: 250
+    group: Songs
+    validation:
+      min: 5
+      max: 5000
+    file: { path: settings.ini, format: ini, section: online, key: maxsongspeed }
+
+  - key: bind_address
+    label: Listen address
+    description: >-
+      Address the lobby binds to, passed as --address. 0.0.0.0 is the value the
+      server uses when its own prompt is answered with nothing and is what a
+      panel-managed instance on one host wants: every interface. Set a single
+      address only on a machine with several, because the lobby then answers on
+      that one only. This argument cannot be omitted — measured, a start without
+      it stops at the address prompt and aborts if its stdin is closed.
+    type: string
+    default: 0.0.0.0
+    group: Launch
+    flag: --address
+    validation:
+      min_length: 1
+      max_length: 45
+      pattern: '^[0-9A-Fa-f:.]+$'
+
+  - key: log_level
+    label: Console log level
+    description: >-
+      Verbosity of the server's own log, passed as --logLevel. The build
+      documents 0 to 4 and ships 4, which is what the panel's console and the
+      readiness line are read from; a lower number is quieter.
+    type: int
+    default: 4
+    group: Launch
+    flag: --logLevel
+    validation:
+      min: 0
+      max: 4

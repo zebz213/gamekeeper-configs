@@ -1,0 +1,236 @@
+schema: 1
+id: rust
+name: Rust
+version: 1.0.0
+description: >-
+  Rust dedicated server (SteamCMD app 258550, client app 252490). The server is
+  a Unity headless build that takes its settings as console variables on the
+  launch line ("+server.port 28015"), generates the world on the first start and
+  prints "Server startup complete" when it will accept players.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Facepunch publishes x86_64 Linux and Windows depots for this server; the
+    Linux depot carries an x86_64 Unity player and there is no arm64 build to
+    run. Emulating it with box64 was not attempted and is not claimed.
+
+steam:
+  app_id: 258550
+  install_dir: .
+
+runtime:
+  executable: RustDedicated
+  windows_executable: RustDedicated.exe
+  # The installation ships its Steam client library beside the Unity plugins,
+  # and the game's own runds.sh exports both directories before running the
+  # binary. Without them the server starts, generates a map and then dies in
+  # StartSteamServer with "Failed to load module ... steamclient.so": the
+  # library is in the depot, the loader just cannot see it. The paths are
+  # relative so an instance keeps working after a move or a restore.
+  env:
+    LD_LIBRARY_PATH: "./RustDedicated_Data/Plugins:./RustDedicated_Data/Plugins/x86_64"
+  args:
+    # One argv entry per token, the same shape the game's own guide shows with
+    # the shell quotes removed: Rust joins its command line and parses
+    # "+name value" pairs, so a value containing a space stays one entry.
+    - -batchmode
+    - +server.port
+    - "{{ .game_port }}"
+    # Rust derives the query port from the greater of server.port and rcon.port
+    # when it is not given, which would bind a port the panel never allocated.
+    - +server.queryport
+    - "{{ .query_port }}"
+    - +rcon.port
+    - "{{ .rcon_port }}"
+    - +rcon.password
+    - "{{ .rcon_password }}"
+    # 1 is the WebSocket RCON the game recommends; 0 is the legacy socket.
+    - +rcon.web
+    - "1"
+    # The Rust+ companion app listens here. Left unset the server binds its own
+    # default 28082, a port the panel has not allocated for this instance.
+    - +app.port
+    - "{{ .rustplus_port }}"
+    - +server.level
+    - Procedural Map
+    - +server.seed
+    - "{{ .seed }}"
+    - +server.worldsize
+    - "{{ .world_size }}"
+    - +server.maxplayers
+    - "{{ .max_players }}"
+    - +server.hostname
+    - "{{ .hostname }}"
+    - +server.description
+    - "{{ .description }}"
+    - +server.identity
+    - "{{ .server_identity }}"
+    - +server.saveinterval
+    - "{{ .save_interval }}"
+  stop:
+    # The server saves the world periodically and on its own "quit" command;
+    # this module has no console transport for that command, so a stop relies
+    # on the timeout. 60s leaves room for the largest world to write.
+    signal: SIGTERM
+    timeout: 60s
+  ready_delay: 2s
+
+ports:
+  - { key: game, label: Game, default: 28015, protocol: udp }
+  - { key: rcon, label: RCON, default: 28016, protocol: tcp }
+  - { key: query, label: Server query, default: 28017, protocol: udp }
+  - { key: rustplus, label: Rust+ app, default: 28082, protocol: tcp }
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Administration
+
+variables:
+  - key: hostname
+    label: Server name
+    description: >-
+      Name players see in the server list and on the connection screen.
+    type: string
+    required: true
+    default: Rust server
+    group: Server
+    flag: +server.hostname
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[^\x00\r\n]+$'
+  - key: description
+    label: Description
+    description: >-
+      Short text shown on the connection screen. A value is always passed, so
+      the field cannot be emptied to omit it.
+    type: string
+    required: true
+    default: Rust dedicated server
+    group: Server
+    flag: +server.description
+    validation:
+      min_length: 1
+      max_length: 512
+      pattern: '^[^\x00\r\n]+$'
+  - key: max_players
+    label: Maximum players
+    description: >-
+      Concurrent player slots. More players cost CPU and memory on the same
+      host; the world size below is the larger cost.
+    type: int
+    default: 50
+    group: Server
+    flag: +server.maxplayers
+    validation:
+      min: 1
+      max: 200
+  - key: seed
+    label: Map seed
+    description: >-
+      Seed for the procedural map. The same seed and world size generate the
+      same map, which is why this is a number and not a random value.
+    type: int
+    default: 1234
+    group: World
+    flag: +server.seed
+    validation:
+      min: 0
+      max: 2147483647
+  - key: world_size
+    label: World size
+    description: >-
+      Map edge length in metres. The game recommends 1000 to 6000; memory, disk
+      use and the first generation time all grow with it.
+    type: int
+    default: 3000
+    group: World
+    flag: +server.worldsize
+    validation:
+      min: 1000
+      max: 6000
+  - key: server_identity
+    label: Save identity
+    description: >-
+      Name of the save folder the server writes under "server/". Changing it
+      starts a new save: the previous world stays on disk under its old name
+      but is no longer loaded.
+    type: string
+    required: true
+    default: gamekeeper
+    group: World
+    flag: +server.identity
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$'
+  - key: save_interval
+    label: Save interval
+    description: >-
+      Seconds between automatic world saves. A stop cannot run the server's own
+      "quit" command, so this interval also bounds how much progress a stop can
+      cost.
+    type: int
+    default: 300
+    group: World
+    flag: +server.saveinterval
+    unit: seconds
+    validation:
+      min: 60
+      max: 3600
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password for the remote console. The panel does not open an RCON session
+      for this game, so the password is what an external RCON client will use.
+    type: password
+    required: true
+    group: Administration
+    flag: +rcon.password
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+
+install:
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  # Rust has no usable standard input: the game's console is the WebSocket
+  # RCON on the rcon port, a protocol this build does not speak. Declaring
+  # stdin would promise a console that writes into nothing.
+  mode: none
+
+queries:
+  - { type: a2s, port_key: query, timeout: 3s }
+
+backup:
+  include: [server]
+
+health:
+  type: a2s
+  port_key: query
+  interval: 5s
+  timeout: 3s
+  ready_timeout: 20m
+  require: any
+  # The first start generates the map, which the game's guide measures in
+  # minutes, so the readiness window is wider than a loading screen. Anchored
+  # at the end of the line so a startup that reports a failure to complete does
+  # not read as ready.
+  log_pattern: 'Server startup complete[[:space:]]*$'
+
+mods:
+  # Server-side plugins for Rust are Oxide/uMod or Carbon: a zip unpacked over
+  # the install directory, with plugins as files in oxide/plugins. That is a
+  # loader this schema has no vocabulary for, so the module declares none and
+  # the Mods view offers no store for this game.
+  loader: none
+
+workshop:
+  enabled: false

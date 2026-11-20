@@ -1,0 +1,443 @@
+schema: 1
+id: team-fortress-2-classified
+name: Team Fortress 2 Classified
+version: 1.0.0
+homepage: https://tf2classic.com/
+description: >-
+  Team Fortress 2 Classic dedicated server, installed from the free Steam Tool
+  app 3557020 (parent game 3545060) with the Team Fortress 2 dedicated-server
+  Tool 232250 beside it for the game's own content. SteamCMD writes the Source
+  2013 64-bit engine (srcds_linux64 / srcds_win64.exe) and the tf2classified
+  mod folder into 3557020/, and the engine is pointed at 232250/ with -tf_path
+  because the mod mounts the stock TF2 content from there; together they need
+  about 32 GB free, and neither app borrows a Steam library depot beyond the
+  usual 111 MB Linux and 68 MB Windows ones. The server takes a UDP game port
+  that also answers Steam queries, the same number over TCP for the RCON
+  listener -usercon opens, a UDP client port and a UDP SourceTV port. Operator
+  settings live in tf2classified/cfg/server.cfg, the console script the engine
+  executes at start and again at every map load; the module binds the commands
+  it exposes there, so a value set on the page is the value the game runs with
+  and every command it does not declare survives.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The depots carry x86-64 builds only — srcds_linux64 is an x86-64 ELF and the
+    Windows side is srcds_win64.exe — and neither the mod nor Source 2013 has an
+    arm64 server build. An arm64 host would need an emulation layer this module
+    does not declare, and none was tried.
+
+# Read from api.steamcmd.net/v1/info on 2026-11-18.
+#
+# Tool 3557020 ("Team Fortress 2 Classified Dedicated Server"), free to download,
+# parent game 3545060, public build 26630965. Depots:
+#   3545061  shared content, borrowed from app 3545060  7,387,404,799
+#   3557022  windows                                        398,848
+#   3557023  linux                                       57,403,400
+#   1006     borrowed linux library depot of app 1007    111,284,048
+#   1004     borrowed windows library depot of app 1007   67,863,136
+# The Tool alone is therefore 7,556,092,247 bytes on Linux.
+#
+# Tool 232250 (Team Fortress 2 Dedicated Server, the stock game content this mod
+# mounts) adds 15,245,763,276 on Linux, so a complete Linux install measures
+# 22,801,855,523 bytes — the catalogue figure — and a Windows one
+# 22,881,005,046. SteamCMD has to be able to fetch depot 3545061 from app
+# 3545060, which belongs to the free TF2 Classic game: see the page's Install
+# section, because that is the one step a strictly anonymous login may refuse.
+# Nothing was installed here (rendered tier).
+steam:
+  app_id: 3557020
+  install_dir: "3557020"
+
+install:
+  # The mod's own Tool first, then the stock TF2 Tool beside it: -tf_path names
+  # 232250/ and the engine opens its content from there at every map load.
+  - { type: steamcmd, app_id: 3557020 }
+  - { type: steamcmd, app_id: 232250 }
+update:
+  - { type: steamcmd, app_id: 3557020, validate: true }
+  - { type: steamcmd, app_id: 232250, validate: true }
+
+runtime:
+  # The 64-bit Source 2013 engine, not srcds_run: the wrapper re-execs the engine
+  # after a crash, and a panel that already restarts a dead process would end up
+  # with two restart loops racing for the same port. The wrapper's other job,
+  # exporting the library path, is one environment variable below.
+  executable: 3557020/srcds_linux64
+  windows_executable: 3557020/srcds_win64.exe
+  # -game tf2classified, tf2classified/cfg/server.cfg and the mod's maps all
+  # resolve against 3557020/, which is where SteamCMD wrote the install.
+  working_dir: "3557020"
+  env:
+    # The 64-bit engine opens its libraries from linux64/ and bin/linux64/,
+    # which a Linux loader does not search on its own. .install_dir is the
+    # instance root, so the Tool's tree is its /3557020.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/3557020/linux64:{{ .install_dir }}/3557020/bin/linux64"
+    # The Tool is not a game: the process joins Steam's session as the game it
+    # serves, app 3545060. The vendor template sets the same id.
+    SteamAppId: "3545060"
+    # Source's threaded GL optimisation; the vendor template sets it and it
+    # costs nothing on a dedicated server.
+    __GL_THREADED_OPTIMIZATIONS: "1"
+  args:
+    # The mod folder, never a setting: -game names the directory the engine
+    # loads and runs from.
+    - "-game"
+    - tf2classified
+    # Where the stock TF2 content lives. The engine mounts 232250/tf from this
+    # path; an absolute path, because the engine resolves it from its own binary
+    # directory rather than from the working directory.
+    - "-tf_path"
+    - "{{ .install_dir }}/232250"
+    # The panel's console is this process's standard input.
+    - "-console"
+    # Opens the Source RCON listener on the game port, for an operator's own
+    # client; the panel's console does not need it.
+    - "-usercon"
+    # No breakpad crash handler; the panel collects the exit status and console.
+    - "-nobreakpad"
+    # The game port: game protocol and Steam queries on UDP, RCON on TCP.
+    - "-port"
+    - "{{ .game_port }}"
+    # Bind every interface; the host's firewall decides who may reach it.
+    - "-ip"
+    - "0.0.0.0"
+    # The player cap, read once at start.
+    - "-maxplayers"
+    - "{{ .max_players }}"
+    # SourceTV's socket, held whether or not the broadcast is switched on.
+    - "+tv_port"
+    - "{{ .source_tv_port }}"
+    # The client port a listening server would use; on a dedicated server it is
+    # still reserved, so it is declared and passed together with the game port.
+    - "+clientport"
+    - "{{ .client_port }}"
+    - "+sv_logfile"
+    - "1"
+    # server.cfg is the script the game executes at start and at every map load.
+    - "+exec"
+    - server.cfg
+    # The map to load first. Without one the server starts with nothing loaded
+    # and accepts no connection, so it is required.
+    - "+map"
+    - "{{ .start_map }}"
+    - "+log"
+    - "on"
+  stop:
+    # The engine has no handler for either signal and saves nothing on the way
+    # out; the timeout only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, two protocols: game traffic and Steam's A2S queries arrive on
+  # UDP, and the Source RCON listener opened by -usercon is TCP on the same one.
+  - { key: game, label: Game and Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON on the game port, protocol: tcp, default: 27015 }
+  - { key: client, label: Client port, protocol: udp, default: 27005 }
+  - { key: source_tv, label: SourceTV, protocol: udp, default: 27020 }
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Launch
+    risky: true
+
+variables:
+  # Every key in Server, Gameplay and Network is one command in
+  # tf2classified/cfg/server.cfg, the console script the engine executes at
+  # start and at every map load. The panel writes the file from these
+  # declarations and edits one command's value in place on a save; a command
+  # this module does not declare, a comment and the file's own order survive.
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the game's own browser and in Steam's server
+      list. Written to tf2classified/cfg/server.cfg as hostname.
+    type: string
+    required: true
+    default: Team Fortress 2 Classic server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect; an empty value leaves the server
+      open. Written to tf2classified/cfg/server.cfg as sv_password, which the
+      engine keeps in clear text and the panel masks. It is not the RCON
+      password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: sv_password }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the panel's console and any external RCON client send. The
+      engine serves RCON over TCP on the game port once -usercon is passed and
+      refuses a remote console while this is empty, so the field is required.
+      Written to tf2classified/cfg/server.cfg rather than passed on the command
+      line, so the process table does not show it.
+    type: password
+    required: true
+    group: Server
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: rcon_password }
+
+  - key: server_tags
+    label: Server tags
+    description: >-
+      Comma-separated tags Steam's server browser filters on. Empty is the
+      vendor template's value. Written to tf2classified/cfg/server.cfg as
+      sv_tags.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: sv_tags }
+
+  - key: lan_only
+    label: LAN only
+    description: >-
+      Keeps the server off Steam's master list: no heartbeat and no
+      authentication. Off is the vendor template's value and the right one for a
+      public server. Written to tf2classified/cfg/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server reports itself in. Source's codes are -1 for none,
+      0 East Coast US, 1 West Coast US, 2 South America, 3 Europe, 4 Asia,
+      5 Australia, 6 Middle East, 7 Africa and 255 the whole world. -1 is the
+      vendor template's value and leaves the entry out of every regional filter.
+    type: int
+    default: -1
+    group: Server
+    validation: { min: -1, max: 255 }
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: sv_region }
+
+  - key: time_limit
+    label: Map time limit
+    description: >-
+      Game time on one map before it changes, in MINUTES. 0 is the vendor
+      template's value and means the map ends on its own win condition rather
+      than on the clock. Written to tf2classified/cfg/server.cfg as
+      mp_timelimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 120 }
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: mp_timelimit }
+
+  - key: max_rounds
+    label: Rounds per map
+    description: >-
+      Rounds that finish a map, after which the server moves to the next entry
+      in tf2classified/cfg/mapcycle.txt. 0 is the vendor template's value and
+      leaves the map to its time limit. Written to
+      tf2classified/cfg/server.cfg as mp_maxrounds.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 100 }
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: mp_maxrounds }
+
+  - key: win_limit
+    label: Wins per map
+    description: >-
+      Wins one team needs to finish a map. 0 is the vendor template's value and
+      leaves the map to its time limit. Written to tf2classified/cfg/server.cfg
+      as mp_winlimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 100 }
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: mp_winlimit }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Let players damage their own team. Off is the vendor template's value and
+      the game's own; a server that turns it on should say so in its name.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: auto_team_balance
+    label: Auto team balance
+    description: >-
+      Move players to the other team when the sides are uneven. On is the
+      vendor template's value. Written to tf2classified/cfg/server.cfg as
+      mp_autoteambalance.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: mp_autoteambalance }
+
+  - key: team_unbalance_limit
+    label: Team imbalance allowed
+    description: >-
+      How many more players one team may hold before the balance rules act. 1
+      is the vendor template's value. Written to tf2classified/cfg/server.cfg as
+      mp_teams_unbalance_limit.
+    type: int
+    default: 1
+    group: Gameplay
+    validation: { min: 0, max: 16 }
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: mp_teams_unbalance_limit }
+
+  - key: pure
+    label: sv_pure mode
+    description: >-
+      How strictly the engine checks that a client's game files match the
+      server's. 1 is the vendor template's value, which enforces the whitelist
+      and is what a public server should run. Written to
+      tf2classified/cfg/server.cfg as sv_pure.
+    type: int
+    default: 1
+    group: Network
+    validation: { min: 0, max: 2 }
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: sv_pure }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Let clients fetch missing sprays, models and maps from the game port.
+      On is the vendor template's value. Written to
+      tf2classified/cfg/server.cfg as sv_allowdownload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: download_url
+    label: Fast download URL
+    description: >-
+      HTTP base an operator points clients at for custom content; empty makes
+      the engine serve it from the game port. The vendor template's value is
+      empty. Written to tf2classified/cfg/server.cfg as sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 256
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: sv_downloadurl }
+
+  - key: max_rate
+    label: Maximum client rate
+    description: >-
+      Highest value of the client's rate cvar the server accepts, in bytes per
+      second. 0 is the vendor template's value and leaves the client its own
+      setting. Written to tf2classified/cfg/server.cfg as sv_maxrate.
+    type: int
+    default: 0
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: sv_maxrate }
+
+  - key: min_rate
+    label: Minimum client rate
+    description: >-
+      Lowest value of the client's rate cvar the server accepts. 0 is the
+      vendor template's value. Written to tf2classified/cfg/server.cfg as
+      sv_minrate.
+    type: int
+    default: 0
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: 3557020/tf2classified/cfg/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as -maxplayers. The engine reads it once
+      at start; 8 is the vendor template's value and TF2's own ceiling is 32.
+    type: int
+    default: 8
+    group: Launch
+    validation: { min: 1, max: 32 }
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map. The rotation from there is one
+      map per line in tf2classified/cfg/mapcycle.txt, which this module hands to
+      the file manager. The vendor template's value is the mod's first map.
+    type: string
+    required: true
+    default: tf2c_dustbowl
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+# tf2classified/cfg/server.cfg is the game's own console script: nothing renders
+# it, every setting above is bound to the command it sets and the panel edits
+# that one value in place. The depot ships a server.cfg only as a commented
+# example, so the panel creates the file from these declarations on create,
+# install or start. tf2classified/cfg/mapcycle.txt is one map per line with no
+# key/value shape this schema binds, so the rotation stays with the file
+# manager.
+
+health:
+  # Source answers A2S on the game port; that is how Steam's server browser
+  # lists a server, so a server that answers nothing fails its start here
+  # instead of sitting "running" and unjoinable.
+  type: a2s
+  port_key: game
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 4m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # The engine reads commands from standard input and answers on standard
+  # output; the runtime attaches a stdin console's streams to a pseudo-terminal.
+  # The rcon listener exists for an operator's own client, not for the panel.
+  mode: stdin
+
+backup:
+  # Both engines and the stock content come back with app_update, so neither is
+  # in this set - 22 GB of it. What an operator cannot get back is the mod's
+  # configuration, the rotation, the ban lists the engine writes, a SourceMod
+  # tree installed by hand and any custom map.
+  include:
+    - 3557020/tf2classified/cfg
+    - 3557020/tf2classified/maps
+    - 3557020/tf2classified/downloads
+    - 3557020/tf2classified/addons
+    - 3557020/tf2classified/logs
+
+mods:
+  # TF2 Classic has no server-side Workshop; a server plugin arrives as SourceMod
+  # under tf2classified/addons, which keeps its own list
+  # (addons/sourcemod/configs/plugins.ini, one plugin per line) with no key/value
+  # shape this schema binds. The module declares the manual source only and the
+  # Mods view shows what is installed without an order.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a SourceMod or map archive

@@ -1,0 +1,541 @@
+schema: 1
+id: desynced
+name: "Desynced"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1450900/Desynced/
+description: >-
+  Desynced dedicated server (SteamCMD app 2943070, a free Tool whose parent game
+  is 1450900). The depot is a 64-bit Windows build and nothing else: there is no
+  Linux server, so the same program runs natively on windows-amd64 and under
+  Wine on linux-amd64, where the panel supplies the wrapper. The launch line is
+  one argument list for both hosts. The server has no settings file at
+  all — its whole session and world surface travels on the launch line as two
+  JSON objects, so every operator setting here is argument-backed. The world is
+  handed to the server as a path ending in .desynced, the game writes that file
+  itself, and the panel allocates the game and query ports the build binds. The
+  server registers with the Steam server list through the Steam client libraries
+  the depot borrows, and the ready line it prints on boot is the one the panel
+  watches.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The app publishes one content depot carrying a Windows x86_64 build and an
+    oslist of windows only; Valve ships no Linux or arm64 server for this title.
+    An arm64 Windows host cannot run an x86_64 PE, and an arm64 Linux host would
+    need Wine with box64 under it, which no runtime in this tree provisions and
+    nothing was attempted under.
+
+# App 2943070 is "Desynced Dedicated Server", type Tool, freetodownload 1, parent
+# 1450900, oslist windows, osarch 64, installdir "Desynced Dedicated Server".
+# api.steamcmd.net/v1/info/2943070 read 2026-11-18 (change 41119009): depot
+# 2943071 is the Windows content, public manifest 112,373,443 bytes; depot
+# 228988 is a shared install borrowed from app 228980 (Steamworks Common
+# Redistributables). An anonymous install on the Windows GUI rig measured
+# 141,587,106 bytes on disk over 32 files, including the VC++ redistributables
+# the shared depot stages and the 3.6 MB mods/main_server.zip that holds the
+# game's own Lua.
+#
+# The app id is the server, not the game: 1450900 is the client, and it is what
+# the Steam client libraries are told the process is (see env below).
+steam:
+  app_id: 2943070
+  install_dir: .
+
+# SteamCMD installs the host's own platform by default, and the app's one
+# content depot is the Windows build: on a Linux host the default install
+# fetches the shared Steamworks libraries and no server while still reporting
+# "fully installed" (measured on Astroneer, app 728470). The step names the
+# depot platform, which on Windows is the native one and changes nothing there.
+install:
+  - { type: steamcmd, app_id: 2943070, force_platform: windows }
+update:
+  - { type: steamcmd, app_id: 2943070, validate: true, force_platform: windows }
+
+# Wine on Linux only. The module names the Windows program once: the panel runs
+# `wine Desynced/Binaries/Win64/DesyncedServer.exe …` with WINEPREFIX inside the
+# instance on Linux, and the program itself on Windows, so no module carries a
+# launcher script. Wine is the host's own package; the panel probes
+# `wine --version` after an install and before every start, and refuses a host
+# that lacks it.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # Steam's own launch entry for the app names DedicatedServerLauncher.exe, a
+  # 35 KB wrapper that opens a setup window and then starts the server. There is
+  # no window on a headless host and a wrapper between the panel and the server
+  # makes the stop signal a question about which process answered it, so the
+  # module runs the server itself — the same executable the wrapper starts. On
+  # Linux the panel puts `wine` in front of it; the program and the argument
+  # list are the same on both hosts.
+  executable: Desynced/Binaries/Win64/DesyncedServer.exe
+  windows_executable: Desynced/Binaries/Win64/DesyncedServer.exe
+  # The depot's root is the game root (Desynced/, Engine/, _CommonRedist/), and
+  # the server resolves its content from its own location. The working directory
+  # only decides where a relative path lands, so the world path below resolves
+  # against the instance root, which is what the module declares.
+  working_dir: .
+  args:
+    # The first argument is the world: a path ending in .desynced. The server
+    # prints "Missing .desynced save file path in command line required for
+    # dedicated server" and exits without it. The path is put inside the game's
+    # own Saved tree so the backup below covers the world with the rest of the
+    # server's saved data; the directory is created by the engine on the first
+    # start, before any save is written.
+    - "Desynced/Saved/{{ .world_name }}.desynced"
+    # The two ports the panel allocates. -Port is the game socket and -QueryPort
+    # is the Steam server-list socket; both are UDP (measured: a TCP connect to
+    # either is refused).
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    # Minutes between automatic saves; 0 turns the timer off. The build's own
+    # default is 1 minute and its options screen offers 0 to 30. The server does
+    # not save on the stop the panel sends (a console control event ends the
+    # process without a shutdown), so this timer is the only thing bounding what
+    # a stop can lose — see docs/games/desynced.md.
+    - "-AutoSaveMinutes={{ .autosave_minutes }}"
+    # The session object. The build parses it as JSON after rewriting single
+    # quotes to double quotes (measured: "Successfully read SessionSettings from
+    # command line: {\"name\": \"GK Test\", ...}"), which is why the value is
+    # written with single quotes inside. It must also reach the process as one
+    # quoted token: the server tokenises its own command line, so an argument
+    # with no space in it is split at the inner quote and fails to parse. Every
+    # entry below keeps a space after the colon for that reason, and the string
+    # fields refuse quotes and backslashes in their validation.
+    - "-SessionSettings={'name': '{{ .server_name }}', 'players': {{ .max_players }}, 'password': '{{ .server_password }}', 'visibility': '{{ .visibility }}', 'mode': '{{ .game_mode }}', 'allow_faction_switch': {{ .allow_faction_switch }}, 'disable_client_save': {{ .disable_client_save }}, 'run_without_players': {{ .run_without_players }}, 'behavior_limit': {{ .behavior_limit }}}"
+    # The world object, same shape and same quoting rule. Its keys are the ones
+    # the shipped map_settings.lua defines for a new Freeplay world; they are
+    # read when the world is created and then live in the save file, so a change
+    # here reaches a new world and not an existing one. The seed is emitted only
+    # when the operator sets one, because an absent seed is how the game chooses
+    # its own.
+    - "-GameSettings={ {{ if .world_seed }}'seed': {{ .world_seed }}, {{ end }}'elevation_params_freq': {{ .biome_density }}, 'elevation_params_scale': {{ .water_density }}, 'blight_threshold': {{ .blight_threshold }}, 'plateau_level': {{ .plateau_amount }}, 'landscape': '{{ .landscape }}', 'resource_amt': {{ .resource_richness }}, 'resource_inf': {{ .infinite_resources }}, 'enable_day_night': {{ .day_night_cycle }}, 'day_period': {{ .day_length }}, 'days_per_year': {{ .year_length }}, 'peaceful': {{ .hostility }}, 'difficulty': {{ .difficulty }}, 'creep': {{ .hive_evolution }}, 'disable_minigames': {{ .disable_minigames }}}"
+  env:
+    # The server registers with the Steam server list as the client application;
+    # the same value is what the game's own shop page and Workshop live under.
+    SteamAppId: "1450900"
+  stop:
+    # The build installs no handler for a console control event: a CTRL_BREAK —
+    # what this tree sends for SIGINT and SIGTERM on Windows — ended the process
+    # with status 0xC000013A and printed no shutdown or save line. The timeout is
+    # the grace period before the kill and nothing more; the autosave timer is
+    # what protects the world. On Linux the same declaration is a real SIGTERM to
+    # the `wine` wrapper, which this build was not measured under, and the panel
+    # then stops every Windows process the prefix still runs with `wineserver -k`
+    # — the cleanup a wrapper signal cannot do by itself.
+    signal: SIGTERM
+    timeout: 30s
+  # The server binds its sockets and prints its first [BOOT] line within a few
+  # seconds of starting; the mods load after that. Measured at about 10 seconds
+  # on a fresh install with no save.
+  ready_delay: 10s
+
+ports:
+  # -Port binds the game socket and -QueryPort the Steam server-list socket, both
+  # UDP. AMP's template declares both as "Both"; measured on the real build, a
+  # TCP connect to either number is refused, so the module declares UDP only and
+  # the panel opens no port the server does not listen on.
+  - { key: game, label: Game, default: 10099, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+
+# Readiness is the line the server prints once its world is up. No probe is
+# declared: the query socket speaks the Steam server-list protocol only when the
+# process holds a Steam session, and a SteamCMD install carries no Steam client
+# libraries of its own, so an A2S probe answered nothing in the measurement
+# (recorded in docs/games/desynced.md). A probe that never answers would hold a
+# healthy server in starting.
+health:
+  type: none
+  log_pattern: '\[BOOT\] Running dedicated server'
+  ready_timeout: 5m
+
+console:
+  # Nothing was observed to read standard input: the build took no command in the
+  # measurement and has no console documentation. The panel therefore does not
+  # offer one rather than showing a prompt nothing answers.
+  mode: none
+
+backup:
+  # The world file is handed to the server inside this tree, and the engine's own
+  # saved data (config, logs) sits beside it. A restore brings the world back with
+  # the settings it was created under, because those live in the save.
+  include:
+    - Desynced/Saved
+  exclude:
+    - Desynced/Saved/Logs
+    - Desynced/Saved/Config/CrashReportClient
+
+# Mods are ordinary content in Desynced/Content/mods: a .zip with def.json at its
+# top, or a directory holding one. The depot's own main_server.zip sits there and
+# is what the server loads first. There is no ordered activation list anywhere in
+# the build — Game.SetModEnabled toggles one mod on or off and a newly installed
+# mod is enabled by default — so the module declares no activation list. The
+# Workshop is where the community publishes mods, and the operator installs one by
+# putting its files in that folder; see docs/games/desynced.md for why the module
+# offers that as a manual source rather than a Workshop download.
+mods:
+  loader: none
+  sources:
+    - provider: manual
+
+variable_groups:
+  - name: Server
+  - name: Session
+  - name: World
+  - name: Terrain
+  - name: Resources
+  - name: Hostility
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under in the in-game browser and the Steam
+      server list. It travels in the session object on the launch line; the
+      build's own default when it is absent is "%S's Server" built from the
+      player name, which a dedicated server has none of. A single quote or a
+      double quote is refused because the session object is single-quoted and
+      the server rewrites those quotes before parsing it.
+    type: string
+    required: true
+    default: "Desynced Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^''"\\\x00\r\n]+$'
+
+  - key: world_name
+    label: World name
+    description: >-
+      The file name of the world, without its .desynced extension. The server is
+      given it as Desynced/Saved/<world_name>.desynced and writes that file
+      itself; a name it does not find starts a new world and prints so on boot.
+      Keep it stable once players have joined: a different name is a different
+      world.
+    type: string
+    required: true
+    default: world
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 40
+      pattern: '^[A-Za-z0-9][A-Za-z0-9_-]*$'
+
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player types to join. Empty, which is the game's own
+      default, means no password. It is sent in the session object on the launch
+      line, so it is visible to anything on the host that can read the process
+      list; the panel masks the field but cannot hide the argument. A quote or a
+      backslash is refused for the same reason as in the server name.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^''"\\\x00\r\n]*$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may be connected at once. The game's own host screen
+      offers 2 to 999 with 16 as its default, and it clamps anything outside that
+      range; the panel offers the same range so the number it shows is the number
+      the server enforces.
+    type: int
+    default: 16
+    group: Server
+    validation:
+      min: 2
+      max: 999
+
+  - key: visibility
+    label: Visibility
+    description: >-
+      Who may find and join the server. These are the four session ids the game
+      itself stores: PUBLIC lists it in the server browser and the Steam list,
+      FRIENDS restricts it to the host's Steam friends, INVITE requires an
+      invitation, and LAN keeps it off the list and lets players connect by
+      address and game port. The game's own new-server screen starts at FRIENDS;
+      a hosted panel server is normally wanted as PUBLIC.
+    type: select
+    default: PUBLIC
+    options: [PUBLIC, FRIENDS, INVITE, LAN]
+    group: Server
+
+  - key: game_mode
+    label: Multiplayer mode
+    description: >-
+      How players share the world. Shared/Coop puts every joining player in the
+      host faction; Separate/Versus gives each player their own faction. The two
+      are the modes the base game's Freeplay scenario declares, and the mode is
+      only read when the world is created.
+    type: select
+    default: "Shared/Coop"
+    options: ["Shared/Coop", "Separate/Versus"]
+    group: Server
+
+  - key: autosave_minutes
+    label: Autosave interval
+    description: >-
+      Minutes between automatic saves, 0 to turn them off. The build's own
+      default is 1 minute and its options screen offers 0 to 30. This is the
+      setting that bounds what a stop can lose: the server saves on its own
+      shutdown, and the stop the panel sends is a console control event that ends
+      the process without one.
+    type: int
+    default: 1
+    group: Server
+    validation:
+      min: 0
+      max: 30
+
+  # ---------------------------------------------------------------------------
+  # Session
+  # ---------------------------------------------------------------------------
+  - key: run_without_players
+    label: Keep simulating with nobody connected
+    description: >-
+      The game keeps running the simulation while no player is connected. On,
+      which is what a dedicated server is for, the factory keeps producing and
+      the bugs keep spreading in an empty world; off, the game pauses until
+      somebody joins. The game's own in-game menu shows this state as "The game
+      continues to run when no one is connected".
+    type: bool
+    default: true
+    group: Session
+
+  - key: allow_faction_switch
+    label: Allow faction switching
+    description: >-
+      Lets a player switch to another faction during the session instead of
+      staying with the one they joined as. Off is the game's own default. It has
+      no effect in a Shared/Coop world, where everyone is in one faction.
+    type: bool
+    default: false
+    group: Session
+
+  - key: disable_client_save
+    label: Refuse client-side saves
+    description: >-
+      Stops a connecting client from saving its own copy of the world, which is
+      what keeps a multiplayer world on the server rather than letting a player
+      fork it locally. Off is the game's own default; a dedicated server normally
+      wants it on.
+    type: bool
+    default: false
+    group: Session
+
+  - key: behavior_limit
+    label: Unlocked behaviors
+    description: >-
+      How many steps a player's behavior program may hold before the game
+      refuses it: 0 allows any length, 10000, 1000, 100 and 10 cap it, and 1
+      disallows unlocked behaviors entirely. These are the six values the game's
+      own server-rules screen writes, and 0 is what it reads when the key is
+      absent.
+    type: select
+    default: "0"
+    options: ["0", "10000", "1000", "100", "10", "1"]
+    group: Session
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: world_seed
+    label: World seed
+    description: >-
+      The number the terrain, resources and explorables are generated from. Leave
+      it empty and the launch line carries no seed at all, which is how the game
+      chooses one itself (the seed it picked is shown in the in-game menu). A
+      seed is read when the world is created: setting one on an existing world
+      changes nothing, because the world's seed is stored in its save file.
+    type: string
+    default: ""
+    group: World
+    validation:
+      max_length: 10
+      pattern: '^[0-9]*$'
+
+  - key: landscape
+    label: Landscape
+    description: >-
+      Normal is the game's own rolling terrain; flat generates flat desert and
+      grassland so a base can be laid out without working around slopes. It is a
+      world-creation setting and is stored in the save.
+    type: select
+    default: normal
+    options: [normal, flat]
+    group: World
+
+  - key: day_night_cycle
+    label: Day and night cycle
+    description: >-
+      Off freezes the world in daylight, which removes the night-time power dip a
+      solar-heavy base has to survive. On is the game's own default.
+    type: bool
+    default: true
+    group: World
+
+  - key: day_length
+    label: Day length
+    description: >-
+      How long one in-game day lasts, in the game's own units: 1000 is its normal
+      length (the game's tooltip calls it about 17 minutes of real time), 500 is
+      half of that and 1500 is one and a half times. These are the three values
+      the game's own day-length selector writes.
+    type: select
+    default: "1000"
+    options: ["500", "1000", "1500"]
+    group: World
+
+  - key: year_length
+    label: Year length
+    description: >-
+      Days in one year, which is a full cycle of four seasons — seasons change
+      what solar panels produce and whether bugs hibernate. 0 is eternal summer,
+      10, 20 and 50 are short, normal and long; normal (20) is the game's own
+      default.
+    type: select
+    default: "20"
+    options: ["0", "10", "20", "50"]
+    group: World
+
+  - key: disable_minigames
+    label: Disable minigames
+    description: >-
+      Turns off the timing minigames a player otherwise plays when solving a
+      puzzle by hand. Off is the game's own default, which leaves the minigames
+      on; a server whose players prefer the automatic solvers turns them off.
+    type: bool
+    default: false
+    group: World
+
+  # ---------------------------------------------------------------------------
+  # Terrain
+  # ---------------------------------------------------------------------------
+  - key: biome_density
+    label: Biome density
+    description: >-
+      How sparse the biomes are, written as a decimal from 0.2 to 1.5 in steps of
+      0.1; 0.8 is the game's own default, lower values spread the biomes thinner.
+      This is the game's own "Biome Density" slider, which has no whole-number
+      form, so the field takes the decimal the launch line needs.
+    type: string
+    default: "0.8"
+    group: Terrain
+    validation:
+      max_length: 4
+      pattern: '^(0\.[2-9]|1\.[0-5]|1\.0|0\.[1-9][0-9]?)$'
+
+  - key: water_density
+    label: Water and plateau density
+    description: >-
+      How much water and plateau the terrain generation lays down, from 0.2 to
+      1.5 in steps of 0.1 with 1.0 as the game's own default. The game's own
+      slider calls it "Water/Plateau Density"; the launch line key is
+      elevation_params_scale.
+    type: string
+    default: "1.0"
+    group: Terrain
+    validation:
+      max_length: 4
+      pattern: '^(0\.[2-9]|1\.[0-5]|1\.0)$'
+
+  - key: plateau_amount
+    label: Plateau amount
+    description: >-
+      How much of the map is plateau. The game's selector offers three positions
+      and writes the level each one stands for: 0.2 is the low amount, 0.15 the
+      medium one the game starts on, and 0 the high amount (a level of zero is
+      how the generator reads "plateau everywhere").
+    type: select
+    default: "0.15"
+    options: ["0.2", "0.15", "0"]
+    group: Terrain
+
+  - key: blight_threshold
+    label: Blight corruption
+    description: >-
+      How much blight the world is seeded with, from 0.01 to 0.2 in steps of
+      0.01; 0.1 is the game's own default. The game's slider shows it as a
+      percentage with 0.1 at 40%, so a larger number is more corruption.
+    type: string
+    default: "0.1"
+    group: Terrain
+    validation:
+      max_length: 4
+      pattern: '^(0\.[0-2][0-9]?|0\.2)$'
+
+  # ---------------------------------------------------------------------------
+  # Resources
+  # ---------------------------------------------------------------------------
+  - key: resource_richness
+    label: Resource richness
+    description: >-
+      How much each resource node holds, from 0.5 to 4.0 in steps of 0.1; 1.0 is
+      the game's own default and 4.0 is its "rich" end. The game's slider calls
+      it "Resource Richness"; the launch line key is resource_amt. It does not
+      apply to a node made infinite below.
+    type: string
+    default: "1.0"
+    group: Resources
+    validation:
+      max_length: 3
+      pattern: '^(0\.[5-9]|[1-3]\.[0-9]|4\.0)$'
+
+  - key: infinite_resources
+    label: Infinite rich resource nodes
+    description: >-
+      Rich resource nodes never run out, so a base built on them does not need
+      new deposits. Off is the game's own default. It is the switch the game's
+      own new-world screen calls "Infinite Rich Resources".
+    type: bool
+    default: false
+    group: Resources
+
+  # ---------------------------------------------------------------------------
+  # Hostility
+  # ---------------------------------------------------------------------------
+  - key: hostility
+    label: Hostility level
+    description: >-
+      How the bugs behave: 0 spawns none at all, 1 makes them hostile only when
+      attacked, 2 makes them attack players who come close — the game's own
+      default — and 3 lets them spread across the map and attack discovered
+      players. These are the four values the game's own hostility selector
+      writes.
+    type: select
+    default: "2"
+    options: ["0", "1", "2", "3"]
+    group: Hostility
+
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      How many and which bugs spawn, from 0.2 to 4.0 in steps of 0.1; 1.0 is the
+      game's own default. It scales the bug population rather than the player's
+      own strength, and does nothing while the hostility level is 0.
+    type: string
+    default: "1.0"
+    group: Hostility
+    validation:
+      max_length: 3
+      pattern: '^(0\.[2-9]|[1-3]\.[0-9]|4\.0)$'
+
+  - key: hive_evolution
+    label: Bug hive evolution
+    description: >-
+      Lets the bugs' hives grow and spread through the world instead of staying
+      where they spawned. Off is the game's own default for a new world, and the
+      game only reads it while the hostility level is 3 (its own rules screen
+      greys the switch out below that).
+    type: bool
+    default: false
+    group: Hostility
