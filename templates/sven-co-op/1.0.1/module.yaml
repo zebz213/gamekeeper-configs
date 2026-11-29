@@ -1,0 +1,345 @@
+schema: 1
+id: sven-co-op
+name: Sven Co-op
+version: 1.0.1
+homepage: https://store.steampowered.com/app/225840/Sven_Coop/
+description: >-
+  Sven Co-op dedicated server, the free Steam Tool app 276060 for game app
+  225840. SteamCMD writes the GoldSrc engine (svends_i686 and svends.exe) into
+  276060/ beside the svencoop mod the server runs from, and one depot borrowed
+  from the game itself carries the mod's maps, models and Half-Life campaign
+  content, which is why an install is 2.6 GB rather than the engine's 100 MB.
+  The Linux engine is a 32-bit x86 program, so an amd64 host needs the i386 C
+  and C++ runtime and an arm64 host is not offered. The server takes one UDP
+  port: game protocol, Steam queries and rcon all arrive on it, and the panel's
+  console does not need rcon at all because the engine reads commands from
+  standard input. Operator settings live in svencoop/server.cfg, the console
+  script the engine executes when the server starts; the panel edits that file
+  in place, changing only the commands it declares, so a command it does not
+  declare, a comment and the file's own order survive a save.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    svends_i686 is a 32-bit x86 ELF that needs the i386 loader and lib32gcc-s1
+    beside lib32stdc++6. An amd64 host runs it through /lib/ld-linux.so.2, which
+    is the measured shape for every GoldSrc title here; an arm64 host would need
+    an x86 emulation layer this module does not declare, and none was tried.
+
+# Read from api.steamcmd.net/v1/info/276060 on 2026-11-18: type Tool ("Sven
+# Co-op Dedicated Server"), freetodownload 1, public build 16648738 (there is
+# also a release_candidate_public branch with the same build). Depots:
+#   276062  linux            105,013,609
+#   276061  windows           59,568,814
+#   276063  macos              8,590,180
+#   225841  depotfromapp 225840 (the game)   2,572,858,404 — the svencoop mod
+#   1006    depotfromapp 1007, shared Linux Steam library  111,284,048
+#   1004    depotfromapp 1007, shared Windows Steam library 67,863,136
+# A Linux install is 276062 + 225841 + 1006 = 2,789,156,061 bytes, the figure
+# the catalogue row carries; a Windows install is 276061 + 225841 + 1004 =
+# 2,700,290,354. The game's own store entry is free to play, so no purchase is
+# needed — but the svencoop content is a depot of app 225840, not of the Tool,
+# and the vendor template asks for a Steam login rather than an anonymous one.
+# Nothing was installed here (rendered tier); the anonymous path is recorded as
+# an open question in the page rather than claimed.
+steam:
+  app_id: 276060
+  install_dir: "276060"
+
+install:
+  - { type: steamcmd, app_id: 276060 }
+update:
+  - { type: steamcmd, app_id: 276060, validate: true }
+
+runtime:
+  # The engine directly, not a wrapper: the depot ships no hlds_run-style
+  # restart script here, and a stop signal must land on the server process.
+  executable: 276060/svends_i686
+  windows_executable: 276060/svends.exe
+  # -game svencoop and svencoop/server.cfg both resolve against 276060/, which is
+  # where SteamCMD wrote the install tree.
+  working_dir: "276060"
+  env:
+    # The engine loads libsteam_api.so and the rest from files beside it, and a
+    # Linux loader does not search the working directory. Windows finds the same
+    # DLLs beside svends.exe on its own, so the variable is inert there.
+    LD_LIBRARY_PATH: "{{ .install_dir }}:{{ .install_dir }}/svencoop"
+    # The Tool is not a game: the process joins Steam's session as the game it
+    # serves, app 225840.
+    SteamAppId: "225840"
+  args:
+    # The engine's console flag; on Linux the panel's console is this process's
+    # standard input.
+    - "-console"
+    # The mod folder, never a setting: -game names the directory the engine
+    # loads its content from. svencoop is the folder the Tool installs; the
+    # vendor template exposes it as a text field with a do-not-change warning,
+    # and a module does not need that footgun.
+    - "-game"
+    - "svencoop"
+    # The one port the server opens: game protocol and Steam queries on UDP, and
+    # GoldSrc rcon on UDP under the same number.
+    - "-port"
+    - "{{ .game_port }}"
+    # No breakpad crash handler; the panel collects the exit status and console.
+    - "-nobreakpad"
+    # Bind every interface; the host's firewall decides who may reach it.
+    - "+ip"
+    - "0.0.0.0"
+    # The player cap is read once at start, so it is a launch argument here.
+    - "+maxplayers"
+    - "{{ .max_players }}"
+    # The map to load first. Without one the server starts with nothing loaded
+    # and accepts no connection, so it is required.
+    - "+map"
+    - "{{ .start_map }}"
+    # Engine logging into svencoop/logs/, one file per map unless the log file
+    # is set to a single file in server.cfg.
+    - "+log"
+    - "on"
+  stop:
+    # GoldSrc ends on SIGTERM; there is no shutdown handler to save anything, so
+    # the timeout only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+# The shipped Linux server is a 32-bit x86 program: an amd64 host runs it
+# through the i386 ELF interpreter, and the panel checks that interpreter, the
+# i386 libstdc++ and libatomic after an install and before every start, refusing
+# with the exact package command. The runtime adds no launch wrapper; the native
+# Windows build is unaffected, so the declaration is Linux-only.
+runtimes:
+  - kind: linux32
+    platforms: [linux-amd64]
+
+ports:
+  # One number, one protocol. GoldSrc answers A2S on UDP under the game port and
+  # serves rcon there too, asking for a challenge first; the vendor template
+  # describes the port as "Both", but the engine refused a TCP connection on it
+  # for every GoldSrc title measured here, so the module declares UDP only.
+  - key: game
+    label: Game, Steam query and rcon (UDP)
+    default: 27015
+    protocol: udp
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Launch
+
+variables:
+  # Every key in Server, Gameplay and Network is one command in
+  # svencoop/server.cfg, the console script the engine executes when the server
+  # starts. The panel writes the file from these declarations and edits one
+  # command's value in place on a save; a command this module does not declare, a
+  # comment and the file's own order survive.
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the game's own server browser and in Steam's
+      server list. Written to svencoop/server.cfg as hostname.
+    type: string
+    required: true
+    default: Sven Co-op Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 120
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: svencoop/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect; an empty value leaves the server
+      open. Written to svencoop/server.cfg as sv_password, which the engine keeps
+      in clear text and the panel masks. It is not the rcon password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: svencoop/server.cfg, format: source, key: sv_password, write_only: true }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an external rcon client sends to the server, which this engine
+      serves over UDP on the game port. Written to svencoop/server.cfg rather
+      than passed on the command line, so the process table does not show it.
+      An empty value turns remote console access off. The panel's own console
+      does not use it — the engine reads commands from standard input.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: svencoop/server.cfg, format: source, key: rcon_password, write_only: true }
+
+  - key: time_limit
+    label: Time limit per map
+    description: >-
+      Minutes a map is played before the server moves to the next map in
+      svencoop/mapcycle.txt; 0 plays a map until the players change it. The
+      game's own value is 60. Written to svencoop/server.cfg as mp_timelimit.
+    type: int
+    default: 60
+    group: Gameplay
+    validation: { min: 0, max: 1440 }
+    file: { path: svencoop/server.cfg, format: source, key: mp_timelimit }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether players can damage their own team. Off by default. Written to
+      svencoop/server.cfg as mp_friendlyfire.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: svencoop/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice and text from every player to every player instead of to team
+      members only. Off is the game's own value. Written to svencoop/server.cfg
+      as sv_alltalk.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: svencoop/server.cfg, format: source, key: sv_alltalk }
+
+  - key: cheats
+    label: Allow cheats
+    description: >-
+      Enables the game's cheat commands for everyone. Leave it off on a public
+      server: it also stops the server being marked secure. Written to
+      svencoop/server.cfg as sv_cheats.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: svencoop/server.cfg, format: source, key: sv_cheats }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server advertises in Steam's queries; 255 claims nothing,
+      0 is US East, 1 US West, 2 South America, 3 Europe, 4 Asia, 5 Australia,
+      6 the Middle East and 7 Africa. 255 is the game's own value. Written to
+      svencoop/server.cfg as sv_region.
+    type: int
+    default: 255
+    group: Network
+    validation: { min: -1, max: 255 }
+    file: { path: svencoop/server.cfg, format: source, key: sv_region }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Lets clients fetch custom maps, sounds and models from the server itself
+      when they join without them. On is the game's own value. Written to
+      svencoop/server.cfg as sv_allowdownload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: svencoop/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address a client downloads custom content from instead of the game
+      server, the usual FastDL web host. Empty keeps the server itself as the
+      source. Written to svencoop/server.cfg as sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 400
+      pattern: '^(|https?://[^\s"]+)$'
+    file: { path: svencoop/server.cfg, format: source, key: sv_downloadurl }
+
+  - key: tickrate
+    label: Tick rate
+    description: >-
+      Frames per second the engine simulates. The game's own value is 100;
+      raising it costs CPU on every connected slot. Written to
+      svencoop/server.cfg as sys_ticrate, which is the console variable this
+      engine reads.
+    type: int
+    default: 100
+    group: Network
+    validation: { min: 1, max: 1000 }
+    file: { path: svencoop/server.cfg, format: source, key: sys_ticrate }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as +maxplayers. The engine reads it once
+      at start and the GoldSrc protocol carries at most 32; the server's own
+      default is 12.
+    type: int
+    default: 12
+    group: Launch
+    flag: +maxplayers
+    validation: { min: 1, max: 32 }
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map; the rotation in
+      svencoop/mapcycle.txt takes over from there. _server_start is the mod's
+      own hub map; a custom map is named the same way, by its file name without
+      the extension, once its .bsp is in svencoop/maps.
+    type: string
+    required: true
+    default: _server_start
+    group: Launch
+    flag: +map
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+health:
+  # GoldSrc answers A2S on the game port, and the engine prints its Steam
+  # connection line only once it has registered, so the start waits for both.
+  type: a2s
+  port_key: game
+  log_pattern: '^Connection to Steam servers successful.*$'
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 3m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # The engine reads commands from standard input and answers on stdout; GoldSrc
+  # rcon needs a challenge over UDP, which the panel does not use.
+  mode: stdin
+
+backup:
+  # The engine and the mod content come back with app_update 276060, so the two
+  # official content trees are not in this set. What an operator cannot get back
+  # is the configuration, the rotation and ban lists the game appends to, the
+  # admin list, and any custom map or plugin added by hand.
+  include:
+    - svencoop/server.cfg
+    - svencoop/mapcycle.txt
+    - svencoop/motd.txt
+    - svencoop/banned.cfg
+    - svencoop/listip.cfg
+    - svencoop/admins.txt
+    - svencoop/maps
+    - svencoop/addons
+
+mods:
+  # Sven Co-op has no Workshop of its own; its plugins are AMX Mod X plugins
+  # under svencoop/addons, whose plugin list has no key/value shape this schema
+  # binds. The module declares the manual source only and the Mods view shows
+  # what is installed without an order.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a plugin archive

@@ -1,0 +1,251 @@
+schema: 1
+id: star-wars-jedi-knight-jedi-academy
+name: "STAR WARS Jedi Knight - Jedi Academy"
+version: 1.0.0
+homepage: https://www.ravensoftware.com/games/star-wars-jedi-knight-jedi-academy
+description: >-
+  Jedi Academy's dedicated server as the OpenJK project builds it, beside the
+  retail game's own assets. The engine is a tagged JACoders/OpenJK release; the
+  base/assets*.pk3 files it loads are the paid game's and come from Steam app
+  6020 through SteamCMD on an account that owns it. App 6020 publishes only
+  Windows and macOS depots and every one of them refuses anonymous download, so
+  the step forces the Windows depots on both hosts: a Linux host runs the
+  native OpenJK binary against the same data files. The server takes its socket
+  from the launch line and its identity, join password and game rules from a
+  server.cfg the panel renders whole on every start. Readiness is the engine's
+  "Common Initialization Complete" line; `quit` on stdin stops it.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    OpenJK publishes x86 and x86_64 builds only - the release's assets are
+    OpenJK-linux-x86(_64).tar.gz and the Windows x86/x86_64 zips - and app
+    6020's one content depot is a Windows x86 game. No arm64 asset exists for
+    either half, so no arm64 platform is claimed.
+
+# Read from the GitHub release API for JACoders/OpenJK on 2026-11-21. The
+# repository publishes one rolling release tagged "latest" (2026-09-29) and one
+# old tag, v0.0.0 (2023-09-23); there is no numbered OpenJK tag. The module
+# therefore pins the rolling release's asset by SHA-256, which is what makes a
+# replaced asset fail the step instead of installing different code - the
+# version is the digest, and a new build is a new measurement.
+#
+# App 6020 (STAR WARS Jedi Knight - Jedi Academy) is the paid game: its depots
+# are 6021-6024 for Windows (1,332,353,423 + the three 14 KB language depots =
+# 1,332,395,511 bytes) and 6025 for macOS. The depot root is GameData/, which is
+# why the install targets the instance root and the engine's working directory
+# is GameData/: the retail tree lands at GameData/base/assets*.pk3, which is the
+# game directory the OpenJK binary searches.
+steam:
+  app_id: 6020
+  install_dir: .
+install:
+  # The retail content: GameData/ and everything under it. The Windows depots
+  # are forced because the app has no Linux depot at all; the data is
+  # platform-neutral and the dedicated server is the native OpenJK build.
+  - { type: steamcmd, force_platform: windows }
+  - type: download
+    url: "https://github.com/JACoders/OpenJK/releases/download/latest/OpenJK-linux-x86_64.tar.gz"
+    path: .dist/openjk-linux.tar.gz
+    sha256: "8116857544cc8ca90713edae43db0b13108cb044af7ea7312c739a677464c297"
+    platforms: [linux-amd64]
+  # The tarball has no top directory: openjkded.x86_64, openjk.x86_64 and the
+  # renderer modules sit at the archive root, with the game modules in base/.
+  # Unpacked over GameData/ they land beside the depot's base/assets*.pk3.
+  - type: extract
+    archive: .dist/openjk-linux.tar.gz
+    path: GameData
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/JACoders/OpenJK/releases/download/latest/OpenJK-windows-x86_64.zip"
+    path: .dist/openjk-windows.zip
+    sha256: "a88727208476ac4b3f2f3f4d182cd63b9a77c33d33171a66feda8084a331e385"
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/openjk-windows.zip
+    path: GameData
+    platforms: [windows-amd64]
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+  - type: download
+    url: "https://github.com/JACoders/OpenJK/releases/download/latest/OpenJK-linux-x86_64.tar.gz"
+    path: .dist/openjk-linux.tar.gz
+    sha256: "8116857544cc8ca90713edae43db0b13108cb044af7ea7312c739a677464c297"
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/openjk-linux.tar.gz
+    path: GameData
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/JACoders/OpenJK/releases/download/latest/OpenJK-windows-x86_64.zip"
+    path: .dist/openjk-windows.zip
+    sha256: "a88727208476ac4b3f2f3f4d182cd63b9a77c33d33171a66feda8084a331e385"
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/openjk-windows.zip
+    path: GameData
+    platforms: [windows-amd64]
+
+runtime:
+  # openjkded is the dedicated server; the same tree also ships the client
+  # program and the renderer modules, which the server never opens.
+  executable: GameData/openjkded.x86_64
+  windows_executable: GameData/openjkded.x86_64.exe
+  working_dir: GameData
+  args:
+    # fs_basepath and fs_homepath are the game directory itself: the engine
+    # reads base/assets*.pk3 and writes its logs below it, and an unset path
+    # would fall back to the service account's home directory.
+    - "+set"
+    - "fs_basepath"
+    - "."
+    - "+set"
+    - "fs_homepath"
+    - "."
+    # The socket is created while the engine initialises, before any config is
+    # executed, so the port and the bind address have to be on the command line.
+    - "+set"
+    - "net_port"
+    - "{{ .game_port }}"
+    - "+set"
+    - "net_ip"
+    - "{{ .bind_address }}"
+    # The unmodded game directory. A total conversion would change this and
+    # bring its own assets; this module runs base/ only.
+    - "+set"
+    - "fs_game"
+    - "base"
+    # The file the panel renders below, executed after the engine is up.
+    - "+exec"
+    - "server.cfg"
+  stop:
+    # Measured on the 2026-09-29 build: the dedicated server's console accepts
+    # quit on stdin, which exits the process; SIGTERM is the fallback.
+    command: "quit"
+    signal: SIGTERM
+    timeout: 30s
+
+config:
+  # The engine's own config language: one `set <cvar> <value>` command per
+  # line. The file is the module's, not the game's - the depot ships no
+  # server.cfg for the dedicated server to read - so it is rendered whole on
+  # every start rather than bound key by key. Rendering also keeps the
+  # password and the RCON password in one place the panel owns; the file is
+  # 0640 because both are in it.
+  - path: GameData/base/server.cfg
+    mode: "0640"
+    template: |
+      // Written by Gamekeeper on every start. Hand edits are overwritten.
+      set sv_hostname {{ .server_name | quote }}
+      set g_password {{ .game_password | quote }}
+      set rconpassword {{ .rcon_password | quote }}
+      set sv_maxclients {{ .max_players }}
+      set g_gametype {{ .gametype }}
+      set fraglimit {{ .frag_limit }}
+      set timelimit {{ .time_limit }}
+      set sv_allowDownload 0
+      set g_needpass {{ if .game_password }}1{{ else }}0{{ end }}
+
+ports:
+  # The engine's single UDP socket: game, query and RCON all answer on it.
+  - { key: game, label: Game, default: 29070, protocol: udp }
+
+health:
+  # The engine prints this line once the common initialisation has finished and
+  # before it opens the game socket.
+  type: none
+  log_pattern: '--- Common Initialization Complete ---'
+  ready_timeout: 3m
+
+console:
+  mode: stdin
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Rules
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server browser shows, written to sv_hostname.
+    type: string
+    required: true
+    default: "Jedi Academy Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\r\n]+$'
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The interface the engine's socket binds to, passed as +set net_ip.
+      0.0.0.0 is every interface; a host with several addresses names the one
+      its forwarding points at.
+    type: string
+    default: "0.0.0.0"
+    group: Server
+    validation:
+      max_length: 15
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+  - key: game_password
+    label: Join password
+    description: >-
+      The password a player needs to join, written to g_password. Empty leaves
+      the server open. The panel stores it encrypted and redacts it from
+      previews and responses; the engine reads it from server.cfg in the clear.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^\s]*$'
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      The password for the engine's remote console, written to rconpassword.
+      The console answers on the game port. Empty leaves RCON closed.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^\s]*$'
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once, written to sv_maxclients.
+    type: int
+    default: 16
+    group: Server
+    validation: { min: 1, max: 32 }
+  - key: gametype
+    label: Game type
+    description: >-
+      The game type the server starts, written to g_gametype. The engine reads
+      a number: 0 is Free For All, 1 is Holocron FFA, 2 is Jedi Master, 3 is
+      Duel, 4 is Power Duel, 5 is Team FFA, 6 is Siege, 7 is Capture the Flag.
+      The value is the engine's own list; a map that does not support the
+      chosen type falls back to a free-for-all.
+    type: select
+    default: "0"
+    options: ["0", "1", "2", "3", "4", "5", "6", "7"]
+    group: Rules
+  - key: frag_limit
+    label: Frag limit
+    description: >-
+      The score that ends a match, written to fraglimit. 0 leaves the match
+      without a frag limit.
+    type: int
+    default: 20
+    group: Rules
+    validation: { min: 0, max: 100 }
+  - key: time_limit
+    label: Time limit
+    description: >-
+      The minutes a match lasts, written to timelimit. 0 leaves the match
+      without a time limit.
+    type: int
+    default: 20
+    group: Rules
+    validation: { min: 0, max: 120 }

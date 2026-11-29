@@ -30,6 +30,23 @@
 # AMP's note states as the working assumption, so the plan can count how many
 # titles need each runtime; the title's card may change it, and Valheim's
 # already has.
+#
+# requires_owned_game names the game content the install cannot fetch. Empty
+# means the module fetches everything it needs. Two values:
+#   steam-owning-account  the install runs SteamCMD for steam_app_id and needs
+#                         an account that owns the app
+#   operator-supplied     the licensed tree is the operator's own copy, copied
+#                         into the instance; no install step can fetch it
+# It is a prerequisite, not a support tier: a row that carries it still derives
+# its full/limited/basic tier from status and platforms, and may still reach
+# runtime-verified once an entitled account or a supplied tree is staged. A
+# "steam-owning-account" row must name its steam_app_id; an "operator-supplied"
+# row must say in notes what the operator copies and where.
+#
+# A row whose notes begin "unsupported —" records an owner decision not to
+# author the title. Its status stays todo and it is not queue work; the notes
+# name the reason. The status vocabulary stays the five states above: an
+# unsupported title is not a new state.
 generated_from: "https://discourse.cubecoders.com/docs?topic=1828"
 
 excluded:
@@ -105,7 +122,7 @@ games:
       and a publisher that cannot be reached refuses the create rather than
       installing an unverified build. Java is resolved from the version's own
       metadata and provisioned per instance. Settings are the keys a current
-      server writes itself: 31 keys of server.properties plus the EULA key in
+      server writes itself: 32 keys of server.properties plus the EULA key in
       eula.txt, all file-bound, with a fixture round-trip against the release's
       own file. Paper 26.3 build 253 was installed, started, made ready ("Done
       (17.246s)") and stopped on CT201; vanilla, the Paper family, Fabric,
@@ -149,8 +166,22 @@ games:
       linux: wine
     steam_app_id: 2857200
     install_size_bytes: 3259606402
-    status: rendered
-    notes: "windows-amd64 only: no Linux build exists; a steamcmd step can force the Windows depot, so the remaining blocker is the Wine runtime (t_2bcfad7a). A Windows runtime proof installed and started it (t_1c4290ea): install and readiness pass, but CTRL_BREAK does not stop the server, so the stop gate keeps it at rendered"
+    status: runtime-verified
+    notes: >-
+      windows-amd64 only: no Linux build exists; a steamcmd step can force the
+      Windows depot, so the remaining Linux blocker is the Wine runtime
+      (t_2bcfad7a). A Windows runtime proof installed and started it
+      (t_1c4290ea); the committed launch line then could not start with no mods
+      (an empty -Mods=), and after the fix the committed manifest started with
+      no mods in 9.4 s (t_28985ffc). The stop was measured in t_f5b9ea48: the
+      shipping binary is a GUI-subsystem program (PE subsystem 2) with no
+      console, so no console control event can be generated for it
+      (AttachConsole answers ERROR_INVALID_HANDLE and
+      GenerateConsoleCtrlEvent(CTRL_C_EVENT, pid) ERROR_INVALID_PARAMETER),
+      and it does not read stdin. The module now declares SIGKILL with a 30 s
+      witness window: a stop is one Job Object kill, answered in 2.3 s and
+      recorded as stopped / signal kill, where the old 60 s SIGINT window was
+      never honoured.
   - name: "Alchemy Factory"
     slug: "alchemy-factory"
     module: generic
@@ -170,13 +201,15 @@ games:
       templates/alchemy-factory/module.yaml runs the shipping binary in
       Binaries/Win64 (the top-level exe is the engine's prerequisite
       bootstrapper) with both ports on the command line, which the game lets win
-      over ServerConfig.ini. Nine settings are file-bound to that file's
+      over ServerConfig.ini. Eleven settings are file-bound to that file's
       [ServerSettings] section; the three 0/1 switches are a choice of "0" and
       "1" because the game parses them as integers ("true" measured as 0), and
-      the two passwords are not exposed because the panel refuses a secret
-      variable bound to a file. Tier is rendered: the manifest validates and
-      both facts and behaviour were measured off the shipped binary under Wine,
-      but no panel instance was created and the Windows lane was not run.
+      the two passwords are write-only bindings (`write_only: true`): the panel
+      writes the stored value into the key and never reads it back. Tier is
+      runtime-verified: a panel instance on CT201 installed app 4550060 with a
+      forced-Windows SteamCMD download, started under the panel's Wine wrapper,
+      reached the module's join-code readiness line and stopped (2026-11-18,
+      branch commit 06c423f; the Windows lane is rendered, not run).
   - name: "American Truck Simulator"
     slug: "american-truck-simulator"
     module: generic
@@ -198,7 +231,12 @@ games:
       advertises them rather than a socket binding them. No console, no probe, and
       readiness is the "[MP] Session running." line. Tier is rendered: both
       platforms install and start, but a session cannot become ready without the
-      two package files only a player's game can export.
+      two package files only a player's game can export. AMP's Docker-on-Windows
+      note adds no runtime requirement here: the panel never runs an instance as
+      NETWORK SERVICE, -homedir keeps the profile out of the account's
+      documents folder, and the Windows build was installed and started
+      natively on Windows 11 (docs/games/american-truck-simulator.md). The
+      container lane itself is refused on a Windows agent (docs/podman.md).
   - name: "Archean"
     slug: "archean"
     module: generic
@@ -246,7 +284,11 @@ games:
       RCON 27020. Thirty-nine settings are bound
       to the two files the server writes — thirty in GameUserSettings.ini
       [ServerSettings] and nine in Game.ini [/script/shootergame.shootergamemode]
-      — and ActiveMods is the ordered activation list. Tier is rendered: the
+      — and ActiveMods is the ordered activation list. The module names its
+      CurseForge store (community ark-survival-ascended) so the panel can search
+      it; an install is a project id written into ActiveMods, because CurseForge
+      publishes no archive for these projects and the server downloads them.
+      Tier is rendered: the
       manifest validates and the Windows line was rendered, but no install, start
       or panel instance was run, so the A2S query, the SIGTERM save and the
       readiness line are the game's documented behaviour rather than ours. The
@@ -315,33 +357,36 @@ games:
     # (public build 25834493): 3246671 is the content depot, 1,137,267,852
     # bytes at manifest 1379410020592256687, and 1004 is the Windows Steam
     # client libraries, 67,863,136 bytes from app 1007. The app's only launch
-    # entry is AskaServer.exe relative to the install directory. A Wine lane
-    # would need a forced-Windows download plus the runtime provisioning this
-    # tree does not have yet, so the module lists windows only.
+    # entry is AskaServer.exe relative to the install directory. The module
+    # claims linux-amd64 as the same binary under Wine: the install forces the
+    # Windows depots, and the world (the Windows LocalLow profile, which under
+    # Wine is inside the instance's own prefix) is declared a second time with
+    # wine_prefix for that lane. Both platforms are rendered, neither was run.
     runtime:
       linux: wine
     steam_app_id: 3246670
     install_size_bytes: 1205130988
     status: rendered
     notes: >-
-      windows-amd64 only: a Windows x86_64 Unity server with no Linux depot,
-      and the Linux lane is blocked on the Wine runtime card. The launch line is
-      one argument, -propertiesPath "server properties.txt"; every operator
-      setting is a `key = value` line in that file whose keys are several words
-      long (`steam query port`), which is why G0's schema gained the kvp file
-      format. Twenty-five settings are bound across six groups; the two port
-      numbers are declared ports the panel allocates and writes into that file
-      (`game` 7777 and `query` 27015), so two instances on one host are
+      linux-amd64 under Wine and windows-amd64 natively, one Windows x86_64 Unity
+      server: the tool has no Linux depot, so both plans force the Windows
+      depots and the Linux lane runs the program through the panel's Wine
+      wrapper, with no display declared until a real start measures one. The
+      launch line is one argument, -propertiesPath "server properties.txt";
+      every operator setting is a `key = value` line in that file whose keys are
+      several words long (`steam query port`), which is why G0's schema gained
+      the kvp file format. Twenty-five settings are bound across six groups; the
+      two port numbers are declared ports the panel allocates and writes into
+      that file (`game` 7777 and `query` 27015), so two instances on one host are
       separated by the allocator and the conflict check sees both, but no probe:
-      the query port answers no A2S. Its worlds live outside the instance
-      directory, in the Windows per-user LocalLow folder, which the module
-      declares as host data (`data.paths`): a backup carries
-      `server properties.txt` (which holds `save id`) and every world in that
-      shared folder, and an instance delete keeps the folder unless the
-      operator names the path. Mods are BepInEx IL2CPP
-      plugins from the Thunderstore aska community, loaded by folder order. Tier
-      is rendered: the manifest validates, the Windows line was rendered, and no
-      install, start or panel instance was run.
+      the query port answers no A2S. Its worlds live in the Windows per-user
+      LocalLow folder, declared twice: a shared host directory on windows-amd64
+      (a backup carries it, an instance delete keeps it) and the same path
+      marked wine_prefix on linux-amd64, where it sits inside the instance's own
+      prefix and travels with it. Mods are BepInEx IL2CPP plugins from the
+      Thunderstore aska community, loaded by folder order. Tier is rendered: the
+      manifest validates, both platforms render, and no install, start or panel
+      instance was run.
   - name: "Assetto Corsa"
     slug: "assetto-corsa"
     module: generic
@@ -389,18 +434,19 @@ games:
     # depots 1004/1005/1006 borrowed from app 1007, of which the Windows one
     # (1004) is 67,863,136 bytes. There is no Linux depot and no arm64 platform.
     # Community guides agree the tool's download needs a signed-in account that
-    # owns ACC rather than the anonymous login. AMP's note about Wine is its own
-    # template's choice: the server is a Windows PE binary, so Wine is the only
-    # Linux route and this tree provisions no Wine runtime yet.
+    # owns ACC rather than the anonymous login. The server is a Windows PE with
+    # no Linux depot, so Linux is the same binary under the panel's Wine wrapper:
+    # both amd64 platforms, one wine declaration scoped to linux-amd64, forced
+    # Windows depots, no display (a console program).
     runtime:
       linux: wine
     steam_app_id: 1430110
     install_size_bytes: 71535979
     status: rendered
     notes: >-
-      windows-amd64 only: a Windows x86_64 console program with no Linux binary,
-      and the Linux lane is blocked on the Wine runtime card plus the SteamCMD
-      forced-Windows download. accServer.exe takes no launch arguments, so every
+      Both amd64 platforms: a Windows x86_64 console program with no Linux binary,
+      so linux-amd64 is the same executable under the panel's Wine wrapper, with
+      `force_platform: windows` on both SteamCMD steps. accServer.exe takes no launch arguments, so every
       setting is a key in one of the five UTF-16LE JSON files under server/cfg/:
       50 settings are bound across nine groups — identity, access, entry
       requirements, the server list, the race weekend, the pit and stint rules,
@@ -428,10 +474,10 @@ games:
     # 111,284,048 bytes. Windows adds depot 2662211 (433,469,892 bytes) and the
     # Windows client libraries from depot 1004 (67,863,136). No arm64 depot:
     # the only content depot carries an ELF x86_64 binary. Runtime-verified on
-    # Linux — installed, started, A2S answered, SIGTERM stopped. Windows is
-    # unverified: the settings file sits under WindowsServer/ and a file
-    # binding carries one path, so the module declares Linux alone (the page
-    # names the gap).
+    # Linux — installed, started, A2S answered, SIGTERM stopped. The Windows
+    # lane is the separate app 2662210 with the same project under
+    # WindowsServer/, claimed with a platform-scoped install step and rendered,
+    # not run.
     steam_app_id: 2934900
     install_size_bytes: 466723600
     status: runtime-verified
@@ -444,20 +490,28 @@ games:
     # (change 41173999, public build 25599296): content depot 728471 at
     # 2,597,920,217 bytes plus the Windows Steamworks redist depot 1004 borrowed
     # from app 1007 at 67,863,136, which is 2,665,783,353 bytes installed. There
-    # is no Linux depot: a Linux lane needs Proton, which this tree does not
-    # provision yet.
+    # is no Linux depot, so the Linux lane is the same Windows build under the
+    # Proton runtime the panel provisions into the instance.
     runtime:
       linux: proton
     steam_app_id: 728470
     install_size_bytes: 2665783353
-    status: rendered
+    status: runtime-verified
     notes: >-
       A Windows x86_64 Unreal build with no Linux depot; the module claims both
       platforms, runs Linux under Proton (GE-Proton10-34) and forces the Windows
-      Steam depot. The game does not reach its socket on this container yet, so
-      the catalogue stays rendered. The server reads two ini files it writes
-      under Astro/Saved/Config/WindowsServer/: Engine.ini [URL] Port, which the
-      module renders from the panel allocation, and AstroServerSettings.ini
+      Steam depot. Proved on Linux on 2026-11-18 against a throwaway controller
+      on CT201: created, installed (GE-Proton10-34 plus the 2.8 GB Windows depot,
+      1m15s), started through `proton run` and the module's 45-second ready delay,
+      UDP 8777 bound by AstroServer-Win64-Shipping.exe, then stopped with
+      SIGTERM in 5s and the socket released. Two host facts came out of it: the
+      launch needs a public address in PublicIP (a private one makes the server
+      exit by itself, exactly as the variable's description warns — measured with
+      192.168.1.251, exit 0 within 30s), and Proton has to be told this is not a
+      Steam-launched game, or its Steam shim holds the launch open with no game
+      process behind it. The server reads two ini files it writes under
+      Astro/Saved/Config/WindowsServer/: Engine.ini [URL] Port, which the module
+      renders from the panel allocation, and AstroServerSettings.ini
       [/Script/Astro.AstroServerSettings], where 19 keys are bound across eight
       groups — identity, access, players, saves, the public address, the console,
       the frame-rate caps and three behaviour switches. Two ports are declared: the
@@ -467,12 +521,17 @@ games:
       fallback. No query, no probe and no log: the retail
       build writes no log at all, so readiness is a fixed delay. OwnerGuid,
       ServerGuid, ShareCode and the engine keys Engine.ini can carry stay out.
-      The player cap binds MaximumPlayerCount; the seed template writes MaxPlayers
-      into GameUserSettings.ini instead, and the page records that disagreement as
-      the first thing a run should settle. Mods: none — no loader, no Workshop.
-      Tier is rendered: the manifest validates, the Windows line was rendered, the
-      Linux render is refused, a fixture round-trip keeps the server's own
-      document line for line, and nothing was installed or started.
+      The player cap binds MaximumPlayerCount, and the run settled the two-file
+      disagreement with the server's own console: DSServerStatistics reported the
+      cap written to MaximumPlayerCount and ignored MaxPlayers in
+      GameUserSettings.ini. The server drops the key when it rewrites its settings
+      file on exit, so the panel's value applies to the start after the save that
+      wrote it; re-applying bound values before every start is its own card.
+      Mods: none — no loader, no Workshop.
+      Tier is runtime-verified on Linux: the manifest validates, the Windows line
+      renders, the Linux line runs under Proton through the panel, and the run
+      above is the evidence. Windows is untested — the same executable on a
+      Windows host needs no runtime, and no Windows host was used for this run.
   - name: "Avorion"
     slug: "avorion"
     module: generic
@@ -545,12 +604,15 @@ games:
     amp_notes: null
     # Not a Steam title. The server is a bare executable published on the
     # BeamMP-Server GitHub releases, pinned here to v3.9.3 (2026-05-23):
-    # BeamMP-Server.debian.12.x86_64 at 12,151,000 bytes for the Linux lane and
-    # BeamMP-Server.exe at 8,855,040 for Windows. The larger of the two is the
-    # install-size estimate; nothing else is downloaded and Resources/ starts
-    # empty. Rendered and run on Debian 13: the module's file was parsed by the
-    # server, --port was bound on TCP and UDP, the ready line appeared in 5 s
-    # and SIGTERM stopped it.
+    # BeamMP-Server.debian.12.x86_64 at 12,151,000 bytes for linux-amd64,
+    # BeamMP-Server.debian.12.arm64 at 11,164,432 for linux-arm64 and
+    # BeamMP-Server.exe at 8,855,040 for Windows. The largest is the install-size
+    # estimate; nothing else is downloaded and Resources/ starts empty. Rendered
+    # and run on Debian 13: the module's file was parsed by the server, --port was
+    # bound on TCP and UDP, the ready line appeared in 5 s and SIGTERM stopped it.
+    # The arm64 asset was run the same way under qemu-aarch64 10.0.13 (no arm64
+    # host): v3.9.3 printed its version, bound 30980 on TCP and UDP, loaded Lua
+    # 5.3.5, printed the same ready line and stopped on SIGTERM in under 3 s.
     install_size_bytes: 12151000
     status: runtime-verified
     notes: >-
@@ -558,8 +620,10 @@ games:
       every start, so the module renders the whole file instead of binding keys.
       A release that changes the key list fails
       internal/templates/TestBeamMPConfigMatchesTheServersOwnFile, whose fixture
-      is the server's own generated file. No arm64 lane: the vendor publishes
-      arm64 assets, but none was rendered or run.
+      is the server's own generated file. Each architecture has its own pinned
+      arm64/x86_64 asset with its own digest; both Linux assets are bare ELFs
+      written to serverfiles/BeamMP-Server, so no runtime.executables entry is
+      needed. The arm64 lane's evidence is qemu-aarch64, not arm64 hardware.
   - name: "Beasts of Bermuda"
     slug: "beasts-of-bermuda"
     module: generic
@@ -574,16 +638,21 @@ games:
     # with the rendered argv, Forest_Island loaded, "broadcasting online" 21 s
     # after launch, UDP game + query sockets only, SIGTERM wrote the save and the
     # config and exited in 2-4 s. The depots carry native Linux and Windows
-    # builds; the server reads Saved/Config/<PlatformName>/Game.ini, and the
-    # per-platform fields (`file.paths`, `runtime.working_dirs`) now exist, but
-    # this module has not been converted or measured on Windows.
+    # builds; the server reads Saved/Config/<PlatformName>/Game.ini, and every
+    # binding now names the Windows tree's file under
+    # WindowsServer/BeastsOfBermuda/Saved/Config/WindowsServer/Game.ini.
     runtime:
       linux: native
+      windows: native
     steam_app_id: 882430
     install_size_bytes: 7714655582
     status: runtime-verified
     notes: >-
-      One Game.ini in the build's Saved tree is the whole operator surface, and
+      linux-amd64 and windows-amd64: the Windows build is the same app's
+      WindowsServer/BeastsOfBermuda/Binaries/Win64/BeastsOfBermudaServer.exe and
+      reads its Game.ini from the WindowsServer tree, so every binding names the
+      file the running host uses; the Linux lane was installed and run, the
+      Windows lane is rendered, not run. One Game.ini in the build's Saved tree is the whole operator surface, and
       the server rewrites it on every shutdown with only the keys it knows while
       keeping the keys it does not. The 17 fields bound are the create-time
       arguments the game takes only on the command line plus twelve keys the
@@ -597,6 +666,8 @@ games:
     amp_notes: null
     steam_app_id: 346680
     install_size_bytes: 34473264792
+    runtime:
+      linux: linux32
     status: blocked-steam
     notes: >
       Source dedicated server (app 346680, a free tool whose content depots are
@@ -606,10 +677,16 @@ games:
       account that owns Black Mesa. The size fits the rig (57 GB free against
       the ~52 GB 1.5x rule) but not CT201 (30 GB). Linux binary is 32-bit x86
       and wants libncurses5:i386 beside lib32gcc-s1/lib32stdc++6. The panel
-      writes bms/cfg/server.cfg whole: the game re-executes a command script on
-      every map load and it overrides the launch line, and the schema has no
-      format for it (G0 gap filed). mp_timelimit counts seconds in this game.
-      bms/addonlist.txt is a KeyValues set, so no activation block.
+      binds every setting to its command in bms/cfg/server.cfg through the
+      `source` format, because the game re-executes that console script on
+      every map load and a value there overrides the launch line.
+      mp_timelimit counts seconds in this game. bms/addonlist.txt is a KeyValues
+      set, so the activation block is a set with enable/disable rather than a
+      load order. The Workshop store declares layout: file for app 362890: a
+      public item downloads as one .vpk (measured 2026-11-20 with steamcmd) and
+      the engine mounts it only as a file in bms/addons/workshop, the path the
+      addonlist key `workshop\<id>.vpk` names; an item published as a folder is
+      refused rather than installed unmounted.
   - name: "Blackwake"
     slug: "blackwake"
     module: generic
@@ -620,30 +697,33 @@ games:
     # 4,075,375,440 bytes. Read from api.steamcmd.net/v1/info/423410 on
     # 2026-11-17 (change 38905983, public build 5059939, built 2020-05-21).
     # Measured on CT201 with Wine 10.0: the same app installs on a Linux host
-    # without a forced-platform flag (4,118,796,352 bytes, the extra depot being
-    # Steam's Linux client), the server is a Unity player that starts with
-    # -batchmode -nographics -logFile -, creates Server.cfg on its first start,
-    # never rewrites it, holds UDP 25001 (game) and UDP 27015 (Steam query),
-    # answers A2S_INFO on the query port and ended on SIGTERM; without an X
-    # display it dies at "Failed to create batch mode window", and the xvfb-run
-    # wrapper does not forward the stop signal.
+    # (4,118,796,352 bytes unforced, the extra depot being Steam's Linux client;
+    # 4,075,375,440 with the Windows platform forced), the server is a Unity
+    # player that starts with -batchmode -nographics -logFile -, creates
+    # Server.cfg on its first start, never rewrites it, holds UDP 25001 (game)
+    # and UDP 27015 (Steam query), answers A2S_INFO on the query port and ended
+    # on SIGTERM; without an X display it dies at "Failed to create batch mode
+    # window", which is why the module seats an Xvfb.
     runtime:
       linux: wine
     steam_app_id: 423410
     install_size_bytes: 4075375440
     status: rendered
     notes: >-
-      windows-amd64 only: the game's own SERVER GUIDE.txt says Windows servers
-      only, and the tool carries no Linux depot. The Linux lane is the Wine one
-      and is not claimed: this tree provisions no Wine runtime, and the display
-      wrapper that lane needs owns the stop signal (measured), so the module
-      renders Windows only. templates/blackwake/module.yaml binds the 18 keys
-      the server's own generated Server.cfg documents and leaves the nine it
-      writes without documentation, plus the stale `gamemode` key the guide
-      still lists, in the file manager. Both port numbers are panel allocations
-      written into that file, readiness waits for the log line and an A2S probe.
-      Tier is rendered rather than runtime-verified because no Windows host ran
-      it; the Wine run proved the facts, not the module's declared platform.
+      Both amd64 platforms from one launch line: the game's own SERVER GUIDE.txt
+      says Windows servers only and the tool carries no Linux depot, so Linux
+      runs the same BlackwakeServer.exe under the panel's Wine wrapper
+      (`runtimes: wine` with `display: xvfb`, scoped to linux-amd64). The
+      display is a measured requirement, not a precaution, and the panel seats
+      it itself — the old lane's blocker was that the xvfb-run wrapper owned the
+      stop signal, which is a wrapper the module does not ship. Both SteamCMD
+      steps force the Windows depots. templates/blackwake/module.yaml binds the
+      18 keys the server's own generated Server.cfg documents and leaves the
+      nine it writes without documentation, plus the stale `gamemode` key the
+      guide still lists, in the file manager. Both port numbers are panel
+      allocations written into that file, readiness waits for the log line and
+      an A2S probe. Tier stays rendered: the Wine run proved the facts, not an
+      instance this module created.
   - name: "Broke Protocol"
     slug: "broke-protocol"
     module: generic
@@ -681,9 +761,11 @@ games:
       and is declared only so the firewall lists it, so one instance per host is
       the practical limit. No query protocol answered, so readiness is the
       "[LOG] Ready to serve clients on UDP port" line with a ten-minute window
-      for the first NavMesh build. No update plan on purpose: both archives carry
-      the operator's settings.json and the panel's extract replaces existing
-      files, so a release move is a module bump plus a fresh instance. Tier is
+      for the first NavMesh build. The update plan replaces the game tree and
+      skips the five files the developer tells an operator to edit
+      (settings.json, groups.json, announcements.txt, whitelist.txt,
+      server_info.txt), so a release move is a module bump plus the instance's
+      own update, not a fresh instance. Tier is
       rendered, not runtime-verified: the Linux server was installed and run by
       hand from the same tarball (ready in about 50 s, SIGTERM exit 0 in about
       3 s, a panel-built settings file started), but no Windows host ran the
@@ -707,21 +789,40 @@ games:
     status: rendered
     notes: >-
       templates/call-of-duty-black-ops-plutonium-mod runs the T5 dedicated
-      server through Plutonium's bootstrapper (t5mp), Windows only: the mod is a
-      Windows program and this tree provisions no Wine runtime, so the Linux lane
-      the catalogue records is unclaimed. The 22 operator settings are bound to
+      server through Plutonium's bootstrapper (t5mp) on both amd64 platforms:
+      the same 32-bit Windows bootstrapper, run natively on Windows and under
+      the panel's instance-owned Wine prefix on Linux. The lane is a wine
+      runtime declaration scoped to linux-amd64, every steamcmd step forces the
+      Windows depots, and the install's two Windows operations are
+      platform-neutral: the `redirect` carries `wine: true` so the launcher's
+      local app-data folder resolves inside the prefix (wineboot creates it
+      first), and the launcher `run` carries `wine: true` so
+      `plutonium.exe -update-only` runs as `wine <path>` there. The 22 operator
+      settings are bound to
       the `set <dvar> "<value>"` lines of storage/t5/dedicated.cfg through the
       `cod` format added with this card; the server key, the slot count and the
       mod folder are command-line dvars. Tier is rendered: the manifest
-      validates, the Windows launch line renders in full and the Linux render is
-      refused by the platform statement, but nothing was installed or started —
-      the install needs a Steam account that owns Black Ops, a server key minted
-      on Plutonium's platform, and one run of Plutonium's launcher before the
-      bootstrapper exists; the module's install now runs it as a `run` step
-      (`plutonium.exe -update-only`). The
-      module declares no health probe and no console: its game port is UDP, its
-      query is the Quake 3-style status request this series inherited and its
-      rcon is the Quake world rcon, none of which the panel speaks.
+      validates and the launch line renders identically on both platforms, but
+      nothing was installed or started — the install needs a Steam account that
+      owns Black Ops and a server key minted on Plutonium's platform, and no
+      Wine prefix was built, so the launcher has not run under Wine. The lane's
+      own requirement is the 32-bit Wine loader: the bootstrapper is 32-bit
+      (`WINEARCH=win32`), and Debian answers `wine --version` on a host without
+      `wine32:i386`. `plutonium.exe -update-only` was measured
+      on DESKTOP-E562TQI (2026-11-20): started from `C:\plut-probe` it wrote the
+      bootstrapper to `%LOCALAPPDATA%\Plutonium\bin\` and put nothing beside
+      itself, so the module declares the same `redirect` step the MW3 and World
+      at War modules carry. The launcher never returned — it holds its own update
+      window open — so the `run` step declares `until_file:
+      server/Plutonium/info.json`, the manifest the launcher writes last, and ends
+      on that file: a probe install through a Windows controller on the same host
+      (2026-11-21) reported succeeded 30.3 s after the launcher started, with the
+      bootstrapper in the instance and no launcher process left, and an
+      update-shaped run succeeded in 10.3 s. The module declares no health probe
+      and no console: its
+      game port is UDP, its query is the Quake 3-style status request this series
+      inherited and its rcon is the Quake world rcon, none of which the panel
+      speaks.
   - name: "Call of Duty: Black Ops II (Plutonium Mod)"
     slug: "call-of-duty-black-ops-ii-plutonium-mod"
     module: generic
@@ -742,11 +843,29 @@ games:
     install_size_bytes: 24312803260
     status: rendered
     notes: >-
-      windows-amd64 only: every program is a 32-bit Windows binary and the Linux
-      lane is Wine, which this tree does not provision and cannot scope to one
-      platform. The install is two-part: SteamCMD fetches the two content apps
-      into T6/, and Plutonium's own launcher fetches the bootstrapper once on
-      the host, which the module's `run` step executes with `-update-only`.
+      Both amd64 platforms: every program is a 32-bit Windows binary, so
+      linux-amd64 is the same launch line under the panel's instance-owned Wine
+      prefix. The lane is a wine runtime declaration scoped to linux-amd64, every
+      steamcmd step forces the Windows depots (both content apps are Windows
+      depots), the redirect that brings the launcher's local app-data folder
+      inside the instance carries `wine: true` (so Linux resolves it inside the
+      prefix, wineboot first), and the launcher `run` carries `wine: true` so
+      `plutonium.exe -update-only` runs as `wine <path>` there. The lane needs
+      the 32-bit Wine loader: the bootstrapper is 32-bit, and Debian answers
+      `wine --version` on a host without `wine32:i386`.
+      The install is two-part: SteamCMD fetches the two content apps
+      into T6/, and Plutonium's own launcher fetches the bootstrapper once on the
+      host, which the module's `run` step executes with `-update-only`. That
+      launcher writes into `%LOCALAPPDATA%\Plutonium` whatever directory its file
+      sits in — measured on DESKTOP-E562TQI (2026-11-20) — so the module links
+      that folder to the instance's `Plutonium/` with a `redirect` step, the same
+      shape MW3 and World at War use. The launcher does not exit on its own
+      (still running 360 s after the tree completed), so the `run` step declares
+      `until_file: Plutonium/info.json`, the manifest the launcher writes last,
+      and succeeds on that file: a probe install through a Windows controller
+      (2026-11-21) reported succeeded 30.3 s after the launcher started, with the
+      bootstrapper in the instance and no launcher process left, and an
+      update-shaped run succeeded in 10.3 s.
       Settings are 21 dvars in the two `cod` console scripts,
       `Plutonium/storage/t6/dedicated.cfg` and `dedicated_zm.cfg`; the Zombies
       `gts` commands and `fs_game` are left to the Files and Launch tabs and the
@@ -754,7 +873,8 @@ games:
       no health gate and the tier is rendered: no install was attempted because
       the depots need a Steam account that owns the game (the app is an appid
       redirect, so anonymous download is refused) and CT201 has 22 GB free
-      against the 36.5 GB the 1.5x rule wants.
+      against the 36.5 GB the 1.5x rule wants. The Linux lane is declared and
+      rendered, not run: no launcher has been executed under Wine.
   - name: "Call Of Duty: Modern Warfare 2 (2009)"
     slug: "call-of-duty-modern-warfare-2-2009"
     module: generic
@@ -765,8 +885,9 @@ games:
     # from release.zip v0.2.43), so this is 12 GiB plus that.
     install_size_bytes: 13799527679
     # Every depot of 10180 is oslist windows (and macos): there is no Linux
-    # build, so Linux is the Wine lane, and this tree provisions no Wine runtime
-    # yet (t_2bcfad7a). The module claims windows-amd64.
+    # build, so Linux is the same iw4x.exe under the panel's Wine wrapper. Both
+    # amd64 platforms, one wine declaration scoped to linux-amd64, forced Windows
+    # depots, no display (-dedicated -stdout).
     runtime:
       linux: wine
     status: blocked-steam
@@ -778,7 +899,9 @@ games:
       binary. blocked-steam: app 10180 is a paid title and no account that owns
       it was available, so the install was not attempted; the module is authored
       from the IW4x project's own documentation and the two pinned releases'
-      digests, and rendered on windows-amd64. 10190 is the multiplayer sub-app
+      digests, and rendered on both amd64 platforms: linux-amd64 is the same
+      iw4x.exe under the panel's Wine wrapper, which is IW4x's own start shape.
+      10190 is the multiplayer sub-app
       whose depots are all shared installs of 10180's content, so a server
       installs the game app, not that one.
   - name: "Call Of Duty: Modern Warfare 3 (2011)"
@@ -814,7 +937,12 @@ games:
       `server.cfg` is never executed. Its 14 settings are bound to that script's
       `seta <dvar> "<value>"` lines through the `cod` format; the playlist body
       and the recipes stay in the Files tab. No probe and no query: the four
-      sockets are UDP and no run was available to prove one answers. The tier is
+      sockets are UDP and no run was available to prove one answers. Both amd64
+      platforms are claimed: linux-amd64 is the same iw5mp_server.exe under the
+      panel's Wine wrapper, with both SteamCMD steps forcing the Windows depots
+      and no display, because the dedicated engine is a console program — AMP's
+      xvfb-run is its generic Wine module's shape, not this engine's need. The
+      tier is
       blocked-steam, not rendered: Steam answers `Failed to install app '42750'
       (No subscription)` on an anonymous login (the app is
       visibleonlywhensubscribed and depends on the game app), so the panel needs
@@ -841,10 +969,21 @@ games:
       linux: wine
     steam_app_id: 42750
     install_size_bytes: 16240720001
-    status: blocked-steam
+    status: todo
     notes: >-
-      windows-amd64 only: the bootstrapper and the content are 32-bit Windows
-      binaries, and the Linux lane is Wine, which this tree does not provision.
+      unsupported — owner decision 2026-11-21: the project is not pursuing it,
+      but the module and every fact below stay in place so a community-submitted
+      fix can build on them. The install needs a Steam account that can fetch
+      app 42750 and a Plutonium server key. Earlier measurement: both amd64
+      platforms: the bootstrapper and the content are 32-bit Windows
+      binaries, so linux-amd64 is the same launch line under the panel's
+      instance-owned Wine prefix. The lane is a wine runtime declaration scoped
+      to linux-amd64, every steamcmd step forces the Windows depots, the
+      `redirect` carries `wine: true` (Linux resolves the known folder inside the
+      prefix, wineboot first) and the launcher `run` carries `wine: true` so
+      `plutonium.exe -update-only` runs as `wine <path>`. It needs the 32-bit
+      Wine loader: the bootstrapper is 32-bit and Debian answers `wine --version`
+      on a host without `wine32:i386`.
       The module installs the dedicated-server tool, extracts the pinned IW5
       config pack into admin/, junctions %LOCALAPPDATA%\Plutonium into the
       instance so the launcher's tree is addressable from the launch line,
@@ -852,7 +991,9 @@ games:
       that tree, so a create ends with the bootstrapper the launch line needs;
       the update plan re-runs the same step because the launcher is also
       Plutonium's update path. Settings bind 30 dvars in admin/server.cfg
-      through the cod format.
+      through the cod format. The lane is declared and rendered, not run: the
+      game content is blocked on the Steam subscription and the launcher has not
+      run under Wine.
   - name: "Call Of Duty 4: Modern Warfare"
     slug: "call-of-duty-4-modern-warfare"
     module: generic
@@ -868,17 +1009,18 @@ games:
     steam_app_id: 7940
     install_size_bytes: 8589934592
     # Every depot the Windows install takes is oslist windows and iw3mp.exe is a
-    # 32-bit Windows program, so Linux is the Wine lane this tree does not
-    # provision yet (t_2bcfad7a). The module claims windows-amd64.
+    # 32-bit Windows program, so Linux is the same binary under the panel's Wine
+    # wrapper: both amd64 platforms, the wine declaration scoped to linux-amd64,
+    # forced Windows depots, no display (dedicated mode renders nothing).
     runtime:
       linux: wine
     status: blocked-steam
     notes: >-
       templates/call-of-duty-4-modern-warfare runs the title's own dedicated
-      server, iw3mp.exe under `+set dedicated 2`, on windows-amd64 only: there is
+      server, iw3mp.exe under `+set dedicated 2`, on both amd64 platforms: there is
       no separate server application to install, the depot is
-      Windows-only and no Wine runtime exists in this tree, so the Linux lane the
-      catalogue records is unclaimed. Seed slug call-of-duty4mw at
+      Windows-only, so linux-amd64 is the same program under the panel's Wine
+      wrapper with every SteamCMD step forcing the Windows depots. Seed slug call-of-duty4mw at
       CubeCoders/AMPTemplates 93c2d1d (2026-11-17), template ConfigVersion 6; it
       supplied app 7940, iw3mp.exe, main/server.cfg, the three UDP ports
       28960/20800/20810 and the `+set` launch flags. The 32 bound dvars are the
@@ -887,9 +1029,8 @@ games:
       The game, authorization and master ports are on the launch line as well as
       in the file because the engine opens its sockets before it executes the
       config and answers a file-only net_port with "net_port will be changed upon
-      restarting". Tier is blocked-steam: the manifest validates, the Windows
-      launch line renders in full, the Linux render is refused by the platform
-      statement and a fixture round-trip proved a save touches only the dvars it
+      restarting". Tier is blocked-steam: the manifest validates, the
+      launch line renders identically on both platforms, a fixture round-trip proved a save touches only the dvars it
       names, but the install was not attempted — 7940 is a paid title and no
       account that owns it was available, so an anonymous SteamCMD cannot pass the
       subscription check. The readiness gate is the engine's own "Game
@@ -918,9 +1059,16 @@ games:
     install_size_bytes: 9804813199
     status: blocked-steam
     notes: >-
-      windows-amd64 only: every program is a 32-bit Windows binary and the Linux
-      lane is Wine, which this tree does not provision and cannot scope to one
-      platform. The install is five parts: SteamCMD fetches app 10090 into T4/,
+      Both amd64 platforms: every program is a 32-bit Windows binary, so
+      linux-amd64 is the same launch line under the panel's instance-owned Wine
+      prefix. The lane is a wine runtime declaration scoped to linux-amd64, every
+      steamcmd step forces the Windows depots, the `redirect` carries
+      `wine: true` (Linux resolves the known folder inside the prefix, wineboot
+      first) and the launcher `run` carries `wine: true` so
+      `plutonium.exe -update-only` runs as `wine <path>`. It needs the 32-bit
+      Wine loader: the bootstrapper is 32-bit and Debian answers `wine --version`
+      on a host without `wine32:i386`.
+      The install is five parts: SteamCMD fetches app 10090 into T4/,
       three commit-pinned downloads put the vendor's three console scripts in
       T4/main/, a redirect step makes %LOCALAPPDATA%\Plutonium a junction into
       the instance, and the plan downloads Plutonium's own launcher and runs it
@@ -935,7 +1083,9 @@ games:
       `ERROR! Failed to install app '10090' (No subscription)`, so no install was
       possible and nothing was started. The size does fit a test host (CT201 has
       22 GB free against 14.7 GB at the 1.5x rule), which is why the tier is the
-      entitlement rather than the disk.
+      entitlement rather than the disk. The Linux lane is declared and rendered,
+      not run: the game content is blocked and the launcher has not run under
+      Wine.
   - name: "Carrier Command 2"
     slug: "carrier-command-2"
     module: generic
@@ -947,8 +1097,10 @@ games:
     # a few megabytes beside the executable.
     install_size_bytes: 1297785747
     # Geometa ships the dedicated server as a win32 PE in the retail depot and
-    # its guide says the game runs well through Wine; this tree provisions no
-    # Wine runtime, so the module claims windows-amd64 only.
+    # its guide says the game runs well through Wine: the module claims both amd64
+    # platforms, scopes one wine declaration to linux-amd64, forces the Windows
+    # depots on all four SteamCMD steps and declares no display (a console
+    # program). A Linux host also needs wine32:i386, which the runtime reports.
     runtime:
       linux: wine
     status: rendered
@@ -975,23 +1127,31 @@ games:
     # takes 220072 and 1006, measured as 1,326,349,532 bytes downloaded and 1.3
     # GiB on disk. The server binary in 220072 is a 32-bit i386 ELF, so the
     # catalogue records no arm64, and no Wine: AMP's Wine choice is AMP's
-    # template rather than a missing Linux build.
+    # template rather than a missing Linux build. Steam's own launch entries name
+    # the two binaries and their directories: UDKGameServer-Linux from
+    # Binaries/Linux and UDK.exe from Binaries/Win32, and the settings file is the
+    # same UDKGame/Config/PCServer-UDKGame.ini on both.
     steam_app_id: 220070
     install_size_bytes: 1326349532
+    runtime:
+      linux: linux32
     status: runtime-verified
     notes: >-
       templates/chivalry-medieval-warfare runs the title's own Linux dedicated
-      server, Binaries/Linux/UDKGameServer-Linux, on linux-amd64. Seed slug
+      server, Binaries/Linux/UDKGameServer-Linux, on linux-amd64, and the
+      Windows lane on windows-amd64 runs Binaries/Win32/UDK.exe from
+      Binaries/Win32 — the binary and directory Steam's own launch entry names.
+      Seed slug
       chivalry-medieval-warfare at CubeCoders/AMPTemplates 93c2d1d (2026-11-17),
       template ConfigVersion 5; it supplied app 220070, the Windows executable
       and working directory, the three UDP ports 7777/7778/27015 and the
       UDKGame/Config/PCServer-UDKGame.ini path. Two of its facts did not survive
       the measurement: the engine bound only the game and query sockets (no
       socket appeared on the auth port with bAuthenticateServer on), and the
-      server is native Linux rather than Wine. The module claims linux-amd64
-      only, because the engine resolves UDKGame/ from the process directory and
-      the two binaries need two different ones while a module carries one
-      working_dir. Tier is runtime-verified: an anonymous install of 1.3 GiB,
+      server is native Linux rather than Wine. The module gives each platform its
+      own working directory with runtime.working_dirs, because the engine resolves
+      UDKGame/ from the process directory and the two binaries need different
+      ones. Tier is runtime-verified: an anonymous install of 1.3 GiB,
       started from Binaries/Linux with SteamAppId=219640, loaded
       AOCTO-Battlegrounds_V3_P, answered A2S_INFO on the query port inside 20 s
       (name, map, slots), took its server name and slot count from the config
@@ -1057,16 +1217,23 @@ games:
     notes: >-
       templates/conan-exiles-legacy/module.yaml pins steam.branch
       conan-exiles-legacy (the first title to need it; the schema gained
-      steam.branch with this card) and lists windows-amd64 only. Fifty
+      steam.branch with this card) and lists both amd64 platforms: the same
+      Windows binary under the panel's Wine wrapper on linux-amd64, with both
+      SteamCMD steps forcing the Windows depots because the branch's Linux depot
+      is 0 bytes, and no display because an Unreal dedicated build renders
+      nothing. Fifty
       variables: identity in Engine.ini [OnlineSubsystem], MaxPlayers in
       Game.ini [/Script/Engine.GameSession], and the game's rules in
       ServerSettings.ini across the ten sections the game writes itself,
       including the misspelt [StrutureSettings]. Ports and the RCON password are
-      launch arguments. Mods: the Workshop store and ConanSandbox/Mods are
-      declared, but modlist.txt is a keyless one-entry-per-line file the
-      activation schema cannot address, so there is no activation block yet.
-      Tier is rendered: no Windows host was used and the Wine runtime does not
-      exist in this tree.
+      launch arguments. Mods: the Workshop store, ConanSandbox/Mods and the
+      modlist.txt line list are declared. The measured line is a .pak path inside
+      the item's directory, so the template names the file (<file>) beside a
+      *.pak glob: switching an item on writes one line per .pak the item deploys
+      and refuses an item whose directory holds none, instead of writing the
+      directory the server does not mount.
+      Tier is rendered: no Windows host was used and the Linux lane was not run
+      under Wine.
   - name: "Conan Exiles Enhanced"
     slug: "conan-exiles-enhanced"
     module: generic
@@ -1086,10 +1253,12 @@ games:
     install_size_bytes: 4464977073
     status: rendered
     notes: >-
-      linux-amd64 only: the settings directory is LinuxServer/ or WindowsServer/
-      by platform and this module has not been converted to the per-platform
-      `file.paths`/`runtime.working_dirs` fields; Windows is recorded as a gap,
-      not silently bound to the Linux path. templates/conan-exiles-enhanced/module.yaml runs the native Linux
+      linux-amd64 and windows-amd64: every binding names the LinuxServer file and
+      overrides it under WindowsServer/, the Windows binary is
+      ConanSandbox/Binaries/Win64/ConanSandboxServer-Win64-Shipping.exe started
+      from ConanSandbox/Binaries/Win64, and the three ini files are the same
+      three the community template binds; the Windows lane is rendered, not run.
+      templates/conan-exiles-enhanced/module.yaml runs the native Linux
       binary, takes the player cap and the two traffic ports on the launch line,
       and binds 58 settings across Engine.ini, ServerSettings.ini and Game.ini
       (RCON is a [RconPlugin] block in Game.ini, not a launch flag, and the RCON
@@ -1142,8 +1311,9 @@ games:
       executable. No query protocol, no console, no RCON; the player ignores
       CTRL_BREAK (measured: still running 120 s after the event), which is why
       the stop is SIGKILL. Mods are the game's own loader (modloader/config.json,
-      key preferredLoadOrder, empty on a fresh install) fed by mod.io, which no
-      module provider names, so the module declares none.
+      key preferredLoadOrder, empty on a fresh install) fed by mod.io; the module
+      declares no store because the game's mod.io id has not been confirmed, and
+      a wrong id would offer another game's catalogue.
   - name: "Craftopia"
     slug: "craftopia"
     module: generic
@@ -1184,20 +1354,25 @@ games:
     # matching the appmanifest's own SizeOnDisk.
     steam_app_id: 1098260
     install_size_bytes: 326864867
-    status: rendered
+    status: runtime-verified
     notes: >-
       templates/creativerse/module.yaml installs the free Tool app at the
       instance root and runs CreativerseServer -worldId=world, a self-contained
       .NET 6 server that needs LD_LIBRARY_PATH=<instance>/linux64 and
-      SteamAppId=280790 before SteamAPI_Init succeeds. Settings are the 41
-      scalar members of the world's own config_world.json, bound in place; the
-      page cannot create that file because the game requires a Tags array and a
-      64-bit owner id, which the module language cannot write, so a new instance
-      needs a one-time seed recorded in the page. The three ports are GamePort,
-      GamePort+1 (Steam query) and GamePort+2 (WebAdmin HTTP). Tier is rendered
-      rather than runtime-verified for that reason, although a hand run with the
-      module's own argv and env reached Server [READYFORLOGIN], served the world
-      and stopped cleanly on SIGTERM.
+      SteamAppId=280790 before SteamAPI_Init succeeds. Settings are the 63
+      members of the world's own config_world.json, bound in place: 41 scalars
+      plus the 22 fractional knobs, each a decimal whose default, minimum and
+      maximum come from the game's generated world_config_schema.js and which is
+      written as a bare JSON number. An only_if_missing config template seeds the
+      smallest file the game accepts — Tags as an empty array and a 64-bit
+      WorldOwnerSteamId, the two required members a binding cannot write — so a
+      panel-created world starts without a hand-written file. The three ports are
+      GamePort, GamePort+1 (Steam query) and GamePort+2 (WebAdmin HTTP). Tier is
+      runtime-verified: a panel instance installed app 1098260 anonymously,
+      wrote the seeded world file from the module and its create values,
+      including three fractional knobs, the server read it, expanded it to its
+      own 102 members keeping those values and reported Server [READYFORLOGIN],
+      and SIGTERM closed it cleanly.
   - name: "Colony Survival"
     slug: "colony-survival"
     module: generic
@@ -1245,10 +1420,11 @@ games:
     # 21184730); nothing was downloaded, so this is the manifest's own size.
     steam_app_id: 293030
     install_size_bytes: 16832179420
-    # The content depots carry a Windows 32-bit Source 2013 server only. Wine is
-    # the Linux lane AMP uses (xvfb-run, because the binary is a
-    # GUI-subsystem program); the module claims windows-amd64 because a runtime
-    # declaration cannot yet be scoped to one platform.
+    # The content depots carry a Windows 32-bit Source 2013 server only, and the
+    # Linux depot is a shim with no binary. Wine is the Linux lane AMP uses, with
+    # a display because the binary is a GUI-subsystem program: the module claims
+    # both amd64 platforms, scopes one wine declaration (display: xvfb) to
+    # linux-amd64 and forces the Windows depots on both SteamCMD steps.
     runtime:
       linux: wine
     status: rendered
@@ -1262,9 +1438,18 @@ games:
       `source` format, because the engine re-executes that console script on
       every map load and a value there beats the command line. The seed's
       cx_max_zombies and cp_betterstartingweapons are not in the game's 4042-key
-      cvar list and are not exposed. Wine is recorded and unclaimed: the runtime
-      card owns it. rendered, not installed: 1.5x of 16.8 GB is 23.5 GB and no
-      free host had it (CT201 and CT104 21 GB, the Windows game host 3.4 GB).
+      cvar list and are not exposed. Linux is the same Windows binary under the
+      panel's Wine wrapper with an Xvfb, declared from the seed's xvfb-run line
+      and the binary's GUI subsystem rather than measured here; the tier stays
+      rendered. The Workshop store declares layout: file for app 238430: a
+      public item downloads as one .vpk (measured 2026-11-20 with steamcmd) and
+      the engine mounts VPKs only when the file sits directly in
+      contagion/addons, so the panel places <id>.vpk there instead of copying a
+      directory. An old item Steam serves as a legacy <uploadid>_legacy.bin
+      keeps that name and is therefore not expected to mount; every map
+      measured arrived as .vpk. rendered, not installed: 1.5x of 16.8 GB is
+      23.5 GB and no free host had it (CT201 and CT104 21 GB, the Windows game
+      host 3.4 GB).
   - name: "Counter-Strike 1.6"
     slug: "counter-strike-1-6"
     module: generic
@@ -1277,6 +1462,8 @@ games:
     # wrote and api.steamcmd.net/v1/info/90 on 2026-11-18.
     steam_app_id: 90
     install_size_bytes: 970035750
+    runtime:
+      linux: linux32
     status: runtime-verified
     notes: >-
       templates/counter-strike-1-6/module.yaml installs the free Tool anonymously
@@ -1321,14 +1508,21 @@ games:
     status: blocked-size
     notes: >-
       templates/counter-strike-2/module.yaml installs app 730 into the instance
-      root and starts game/cs2.sh on Linux — Valve's own wrapper, which is what
-      sets LD_LIBRARY_PATH — with game/bin/win64/cs2.exe as the Windows
-      executable and one platform-neutral argv: -dedicated -usercon -port …
-      -maxplayers … +game_type/+game_mode … +sv_setsteamaccount … +exec
+      root — on Windows only, a second step then installs Valve's Steamworks SDK
+      Redist (app 1007) into game/bin/win64 through that step's `target`, the
+      directory the binary loads steamclient64.dll from, and the update repeats
+      the same target — and starts game/cs2.sh on Linux, Valve's own wrapper,
+      which is what sets LD_LIBRARY_PATH, with game/bin/win64/cs2.exe as the
+      Windows executable and one platform-neutral argv: -dedicated -usercon
+      -port … -maxplayers … +game_type/+game_mode … +sv_setsteamaccount … +exec
       server.cfg +map …. The mode is a select that becomes Valve's five
       game_type/game_mode pairs, passed before the map because the mode is read
       while a map loads, and the GSLT is required because a server without one
-      accepts no internet players. Eight commands of game/csgo/cfg/server.cfg
+      accepts no internet players. `start_map` and `gslt` declare their convars
+      as flags, so the settings form prints them and the launch-options editor
+      refuses a duplicate `+map` or `+sv_setsteamaccount`; `+game_type` and
+      `+game_mode` are one field's conditional pair and declare none. Eight
+      commands of game/csgo/cfg/server.cfg
       are bound through the `source` format (hostname, sv_password,
       rcon_password, sv_lan, sv_region, sv_voiceenable, sv_logfile,
       sv_logecho); every command the game's own gamemode_*.cfg files set is
@@ -1337,8 +1531,11 @@ games:
       RCON on TCP. Tier is blocked-size, not rendered-only: 78.5 GB needs about
       118 GB free under the 1.5x rule, and the hosts measured on 2026-11-17 have
       between 21 GB and 56.4 GiB. No install was started and no Steam bandwidth
-      was spent; the two-platform render is verified and the runtime claims a
-      first start would settle are named in the page.
+      was spent; the two-platform render is verified, the Windows lane is
+      rendered only (the redistributable's directory is the community
+      template's and two public recipes', not a measurement, and whether its
+      DLLs satisfy the startup check without a Steam client is unmeasured), and
+      the runtime claims a first start would settle are named in the page.
   - name: "Counter-Strike: Condition Zero"
     slug: "counter-strike-condition-zero"
     module: generic
@@ -1353,7 +1550,7 @@ games:
     # beside it, made without the selector, does not. api.steamcmd.net/v1/info/90
     # (change 38905983) and /info/80 carry the same depot facts.
     runtime:
-      linux: native
+      linux: linux32
       windows: native
     steam_app_id: 90
     install_size_bytes: 1377320634
@@ -1398,7 +1595,7 @@ games:
     # 34,705,746,562 bytes and about 14.7 GB of transfer. Nothing was
     # downloaded, so these are the manifest's own sizes.
     runtime:
-      linux: native
+      linux: linux32
       windows: native
     steam_app_id: 740
     install_size_bytes: 34705746562
@@ -1441,7 +1638,7 @@ games:
     # SizeOnDisk 2395331145 into appmanifest_232330.acf on CT201, matching the
     # two depots a Linux host stages, and the tree measured 2.3 GiB.
     runtime:
-      linux: native
+      linux: linux32
       windows: native
     steam_app_id: 232330
     install_size_bytes: 2395331145
@@ -1457,7 +1654,10 @@ games:
       file)" and exited, and the install root alone was not enough because the
       library is in bin/. It binds four sockets at start: UDP 27015 for the game
       and A2S, TCP 27015 for Source RCON, UDP 27005 for its own client port and
-      UDP 27020 for SourceTV, which is held even with tv_enable 0. This engine
+      UDP 27020 for SourceTV, which is held even with tv_enable 0. The client
+      port is passed as +clientport: measured on CT201 2026-11-20, -clientport
+      28705 left the engine at 27005 while +clientport 28716 moved the engine's
+      own "ports 28715 SV / ... CL" line and the held socket to 28716. This engine
       answers neither A2S nor RCON on loopback (measured: 192.168.1.251:27015
       returned the A2S challenge and then the info reply, 127.0.0.1 and 127.0.0.2
       timed out; the TCP listener binds the host's own address), so the module
@@ -1479,8 +1679,16 @@ games:
       runtime-verified on linux-amd64 — installed on CT201 on 2026-11-18,
       started with the module's argv, ready on "Connection to Steam servers
       successful." in 4.8 s, VAC secure, settings read back over RCON and stopped
-      on SIGTERM in under a second. Windows is rendered only: srcds.exe is the
-      same engine and the Windows depot was not installed.
+      on SIGTERM in under a second. runtime-verified on windows-amd64 for the
+      start, ready and stop gates: installed on WinGSM on 2026-11-20, started
+      through instances.Service, ready on the same line in 2.1 s (printed 1.7 s
+      after launch) with a ConPTY as the child's console and its stdout and
+      stderr read as pipes — srcds.exe is a windowed-subsystem binary with no
+      standard handles unless they are passed, and it writes its log to stdout
+      rather than through the console API, so a pseudoconsole alone captures
+      nothing (measured: 30 s, zero bytes) while a piped standard input kills its
+      console reader with "!GetNumberOfConsoleInputEvents". The Windows install
+      stays at V:\GamekeeperTest\srcds on the rig.
   - name: "CryoFall"
     slug: "cryofall"
     module: generic
@@ -1514,7 +1722,8 @@ games:
       moves the socket with no +server.port argument; is_public_server=1
       registers with the master server; readiness is "UDPServer: Socket-server
       listening on"; SIGTERM saves and exits; the console takes help/load/save/
-      stop from stdin. The game also binds fixed UDP 6100 and 61000 for LAN
+      stop from stdin, and the module's stop writes that stop line before the
+      signal. The game also binds fixed UDP 6100 and 61000 for LAN
       discovery and connects out to atomictorch.com:4012, so only the game port
       is declared. Mods are .mpk files listed as element text in ModsConfig.xml
       with no Steam Workshop: mods.activation cannot express that list today and
@@ -1533,22 +1742,27 @@ games:
     # bytes on disk, the sum of that pair.
     steam_app_id: 3858450
     install_size_bytes: 1114132380
-    # The build is a 64-bit Windows PE with no Linux server in the depot; AMP's
-    # note names Wine, and this tree provisions no Wine runtime.
+    # The build is a 64-bit Windows PE with no Linux server in the depot, so the
+    # module claims both amd64 platforms: the same program under the panel's Wine
+    # wrapper on Linux, force_platform: windows on both steps, no display (the
+    # build is a console program).
     runtime:
       linux: wine
     status: rendered
     notes: >-
       templates/cubic-odyssey/module.yaml installs app 3858450 into the instance
       root and runs server/CubicOdysseyServer.exe — a Windows console binary, so
-      the module claims windows-amd64 only. The configuration is one block file,
+      Linux is the same program under the panel's Wine wrapper, declared and not
+      measured. The configuration is one block file,
       config/server_config.txt, holding the m_server and m_difficulty blocks; the
-      panel's formats speak none of that syntax (no section headers, no quoted
-      block names, no `=`), so the module renders the file whole from its
-      twenty-one declared keys and the page records what that costs. The server
-      never creates the live file: started without one it writes
-      server_config.txt.sample and runs on its own defaults. Readiness is the
-      `Interactive prompt is now active.` line; the game port is declared and
+      panel's formats spoke none of that syntax (no section headers, no quoted
+      block names, no `=`), so the panel gained a `blocks` format that addresses a
+      block's path (`GameParams/m_server`) and splices one `key value` line in
+      place, and the module binds all twenty keys with the file seeded once from
+      the game's own shape (`only_if_missing`) and every save after that editing
+      it in place. The server never creates the live file: started without one it
+      writes server_config.txt.sample and runs on its own defaults. Readiness is
+      the `Interactive prompt is now active.` line; the game port is declared and
       passed on the launch line but measured to bind no socket at all, because
       players arrive through EOS. Measured on the Windows GUI rig: anonymous
       install, start, prompt line, `quit` on stdin ends it — no lobby, because
@@ -1566,7 +1780,7 @@ games:
     # +app_set_config 90 mod dod, SteamCMD wrote dod/ 391,387,184 beside
     # valve/ 529,827,940 and cstrike/ 292,365,937, 1,353,607,959 bytes in total.
     runtime:
-      linux: native
+      linux: linux32
       windows: native
     steam_app_id: 90
     install_size_bytes: 1353607959
@@ -1617,7 +1831,7 @@ games:
     # appmanifest_232290.acf on CT201, matching the two depots a Linux host
     # stages, and the tree measured 1.8 GiB.
     runtime:
-      linux: native
+      linux: linux32
       windows: native
     steam_app_id: 232290
     install_size_bytes: 1881980262
@@ -1654,8 +1868,15 @@ games:
       one to every stdin-console module (card t_6997912d), and a start through
       instances.Service reported ready in 5.0 s with "Connection to Steam
       servers successful." printed 4.5 s after launch (health.interval: 1s).
-      windows-amd64 is rendered only.
-      The install stays at /srv/gk-dods-test as this title's reference.
+      runtime-verified on windows-amd64 for the start, ready and stop gates:
+      installed on WinGSM on 2026-11-20, started through instances.Service, ready
+      in 3.1–5.4 s across two runs with the line printed 2.7–4.4 s after launch,
+      with a ConPTY as the child's console and its stdout and stderr read as
+      pipes (srcds.exe is a windowed-subsystem binary that writes its log to
+      stdout and reads its console through the console API, so it needs both
+      halves).
+      The install stays at /srv/gk-dods-test as this title's reference, and the
+      Windows one at V:\GamekeeperTest\srcds-dods on the rig.
   - name: "Day Of Dragons"
     slug: "day-of-dragons"
     module: generic
@@ -1676,10 +1897,12 @@ games:
     install_size_bytes: 2691232661
     status: rendered
     notes: >-
-      linux-amd64 only: the settings file is LinuxServer/Game.ini or
-      WindowsServer/Game.ini by platform, and this module has not been converted
-      to `file.paths`, so Windows is recorded as a gap rather than bound to a file
-      its server never reads. templates/day-of-dragons/module.yaml runs
+      linux-amd64 and windows-amd64: the settings file is
+      Dragons/Saved/Config/LinuxServer/Game.ini or .../WindowsServer/Game.ini by
+      platform, so every binding names the file the running host reads; the
+      Windows binary is Dragons/Binaries/Win64/DragonsServer-Win64-Shipping.exe.
+      Both lanes rendered, neither installed or run.
+      templates/day-of-dragons/module.yaml runs
       Dragons/Binaries/Linux/DragonsServer-Linux-Shipping rather than the
       depot's DragonsServer.sh launcher, takes the game port, the query port and
       the advertised name on the launch line, and binds 28 settings plus the name
@@ -1722,10 +1945,11 @@ games:
       parameter list disagree on — stay in the file. Mods are the -mod= and
       -serverMod= launch lists because DayZ has no activation file, and the
       signatures a mod needs in keys/ are not something a workshop download does,
-      so no workshop block is declared. The module's stop is SIGTERM: the game's
-      own clean stop is the #shutdown console command, which the schema cannot
-      send, and a public report (DZEXP-253) describes the Linux experimental build
-      hanging after a signal stop until something writes quit to its stdin.
+      so no workshop block is declared. The module's stop is the game's own
+      #shutdown console line, written to the standard-input console, with SIGTERM
+      as the fallback if the server ignores it; a public report (DZEXP-253)
+      describes the Linux experimental build hanging after a signal stop until
+      something writes quit to its stdin.
   - name: "DayZ (Experimental)"
     slug: "dayz-experimental"
     module: generic
@@ -1763,10 +1987,10 @@ games:
       the file. Mods are the -mod= and -serverMod= launch lists because DayZ has no
       activation file, and the Workshop store is the game's app 221100 — the
       Experimental build of a mod ships inside the same item, and app 1024020 has no
-      browsable Workshop. The stop is SIGTERM with a 60 s timeout: the game's clean
-      stop is #shutdown, which the schema cannot send, and the public DZEXP-253 report
-      of a Linux experimental build hanging after a signal stop is this channel's own
-      build.
+      browsable Workshop. The stop is the game's own #shutdown console line, written
+      to the standard-input console, with SIGTERM as the fallback after the 60 s
+      timeout; the public DZEXP-253 report of a Linux experimental build hanging
+      after a signal stop is this channel's own build.
   - name: "DeadPoly"
     slug: "deadpoly"
     module: generic
@@ -1826,9 +2050,11 @@ games:
       and one 2026 hosting page put the session keys in SurvivalBaseGamestate
       where the reference and the AMP template now use DMGameSession, and the
       launch split between the Shipping and Test binaries (the seed runs
-      Shipping, the Pelican egg runs Test). The schema also cannot target app
-      1007 into Binaries/Win64, so the Steamworks libraries land at the instance
-      root and the working directory is the root for that reason. 6.1 GiB fits
+      Shipping, the Pelican egg runs Test). App 1007's step names
+      `target: DeadMatter/Binaries/Win64`, so the Steamworks libraries land
+      beside the shipping binary as both public recipes place them, and the
+      module names no working directory: the panel starts the server at the
+      instance root, which is also where the game content sits. 6.1 GiB fits
       the test hosts, so the tier is rendered rather than blocked-size.
   - name: "Desynced"
     slug: "desynced"
@@ -1992,16 +2218,20 @@ games:
     # exactly that sum. Depot 1956502 is the Windows server (933,166,693) beside
     # depot 1004 (67,863,136). Both content depots are x86_64. Runtime-verified
     # on Linux — installed, started as an unprivileged user, Altuis loaded, an
-    # A2S reply on UDP 27015, SIGTERM stopped it in 3-4 s. Windows is unverified:
-    # the server reads Saved/Config/WindowsServer/ and a file binding carries one
-    # path, so the module declares Linux alone (the page names the gap).
+    # A2S reply on UDP 27015, SIGTERM stopped it in 3-4 s. The Windows lane is
+    # Draconia/Binaries/Win64/DraconiaServer-Win64-Shipping.exe with its settings
+    # under Saved/Config/WindowsServer/, claimed and rendered, not run.
     runtime:
       linux: native
+      windows: native
     steam_app_id: 1956500
     install_size_bytes: 1219291001
     status: runtime-verified
     notes: >-
-      templates/draconia/module.yaml runs Draconia/Binaries/Linux/DraconiaServer-Linux-Shipping
+      linux-amd64 and windows-amd64: every binding names
+      Draconia/Saved/Config/LinuxServer/ServerSettings_Dedicated_1.ini or its
+      WindowsServer twin; the Linux lane was installed and run, the Windows lane
+      is rendered, not run. templates/draconia/module.yaml runs Draconia/Binaries/Linux/DraconiaServer-Linux-Shipping
       (the depot's DraconiaServer.sh is a wrapper that does not exec) with the
       project name, the map Altuis and the query port on the launch line, and
       binds eight keys of Draconia/Saved/Config/LinuxServer/ServerSettings_Dedicated_1.ini
@@ -2033,7 +2263,20 @@ games:
       equivalent. Module authored and both platforms render, but no host fits -
       Funcom asks 20 GB memory, an AVX2 CPU and a 100 GB SSD (AMP's note: 6
       cores/32 GB), and a single idle map server measured ~9.5 GiB. Multi-service
-      runtime, port ranges and a privileged install are recorded against G0.
+      runtime and the 7777-7810/udp port range are declared, and the six image
+      variables now default to the RepoTags the payload's own tars record (build
+      2181988-0-shipping; PostgreSQL 17.4-alpine-fc-13), so loading the tars is
+      the only preparation. The stack is wired from Funcom's own world template:
+      two queues (admin plain AMQP, game TLS-only on 5672 with the image's
+      certificates), a database with its three credentials, the director's and
+      text router's ini overlays, the gateway's settings, the map server's
+      arguments and its writable UserSettings mount. A component bring-up on
+      CT201 reached the queues, the text router's /v0/auth answers and the
+      director's FLS call; the database has no schema (Funcom's one-shot
+      migration job is not expressible as a stack service, and the shipped
+      utility stops with KeyError: 'linux'), and the map server expects a pod IP,
+      so a world is still not claimed. A privileged install is recorded against
+      G0.
   - name: "Eco"
     slug: "eco"
     module: generic
@@ -2082,10 +2325,12 @@ games:
       through EmpyrionLauncher.exe, which spawns the server as a child and
       exits), and binds twenty-two keys in its own instance-dedicated.yaml rather
       than the stock dedicated.yaml a Steam update rewrites. The YAML block
-      format is new to internal/configfiles on this card. No install or start
-      was observed, so the readiness line, the derived port range and the
-      save-on-stop behaviour are documented from the game's own files and two
-      independent server recipes, not measured here.
+      format is new to internal/configfiles on this card. The module declares the
+      game's raw line console as console.mode: tcp on Tel_Port and its stop sends
+      saveandexit 0 before the SIGINT fallback. No install or start was observed,
+      so the readiness line, the derived port range and the console's real
+      handshake are documented from the game's own files and two independent
+      server recipes, not measured here.
   - name: "Enshrouded"
     slug: "enshrouded"
     module: generic
@@ -2140,22 +2385,25 @@ games:
     # is Splash Damage's free WolfET 2.60b download. Linux engine
     # etlegacy-v2.86.2-x86_64.tar.gz 92,464,590 B (SHA-256 7f0d5aa3…8018,
     # 192,826,471 unpacked), Windows engine etlegacy-v2.86.2-x64.zip 71,818,852 B
-    # (b516a01a…cf79, 127,535,908 unpacked); the 2.60b package
-    # et260b.x86_full.zip 275,647,724 B carries pak0.pk3 (228,138,631 B) plus
-    # pak1/pak2 and is unpacked with the Makeself package's --tar on Linux only,
-    # because the Windows data ships as an NSIS installer no step type can open.
-    # Measured installed tree on CT104: 1,106,901,533 bytes after the install
-    # steps, including the two kept downloads and the .run inside wet260b/
-    # (~526 MB an operator can delete after the first start), so a host wants
-    # about 1.6 GB free.
+    # (b516a01a…cf79, 127,535,908 unpacked). The game data installs on both
+    # lanes: the Linux 2.60b package is a zip around a Makeself .run
+    # (275,647,724 B; the panel reads its filesizes header and tar stream, no
+    # shell) and the Windows one is the NSIS installer WolfET_2_60b_custom.exe
+    # (270,898,013 B; format: nsis through the pinned 7-Zip helper). Both
+    # produce pak0.pk3 at 228,138,631 B with SHA-256 712966b2…26e5, byte for
+    # byte; the game-data archives are removed after unpacking. Measured
+    # installed tree on CT104: 555,488,594 bytes after the install steps (the
+    # engine archive is kept for the update step; the data zip and .run are
+    # gone), so a host wants about 850 MB free.
     # Runtime-verified on Linux — installed from the published archives with
     # their digests checked, started with the rendered argv, "Game Initialization
     # completed" at 0.13 s, map oasis on the Map Voting rotation, WolfAdmin 1.2.1
     # and Omni-bot 0.93 loaded, `status` and `quit` on stdin, SIGTERM shut it
     # down with "Received signal 15" (the engine exits 1 on either signal). The
-    # Windows archive was downloaded and its layout read; no Windows host ran it,
-    # and its game data is a manual step, so Windows is rendered.
-    install_size_bytes: 1106901533
+    # Windows archive and installer were downloaded with their digests checked
+    # and the data extraction was proved on a Windows host; no Windows host ran
+    # the server, so the Windows start is still unverified.
+    install_size_bytes: 555488594
     status: runtime-verified
   - name: "European Truck Simulator 2"
     slug: "european-truck-simulator-2"
@@ -2267,7 +2515,10 @@ games:
       variables are exposed with the game's own undocumented scale. No workshop
       depot on either app, no loader and no activation list, so no mods block.
       Nothing was downloaded, so the missing-DLL report and the A2S reply remain
-      open questions on the page.
+      open questions on the page. The client port also stays unmeasured: the
+      module passes -clientport, which every Source build run here has ignored,
+      but the tool refuses an anonymous download, so +clientport cannot be
+      proved on this build without an account that owns app 91700.
   - name: "Factorio"
     slug: "factorio"
     module: generic
@@ -2459,6 +2710,8 @@ games:
     # 3,250,452,344 bytes.
     steam_app_id: 295230
     install_size_bytes: 3250452344
+    runtime:
+      linux: linux32
     status: rendered
     notes: >-
       templates/fistful-of-frags/module.yaml runs srcds_linux from the install
@@ -2469,9 +2722,12 @@ games:
       fof_sv_winlimit, fof_sv_maxteams and fof_sv_scrambleteams, because FoF
       registers the engine's mp_maxrounds, mp_winlimit, mp_autoteambalance and
       mp_teams_unbalance_limit but does not play by them. The game and RCON ports
-      share one number (UDP and TCP). Not installed or started: the engine facts
-      are the ones measured for Counter-Strike: Source on the same srcds build,
-      so the row stays at rendered.
+      share one number (UDP and TCP). Started on CT201 on 2026-11-20 for the
+      client port's spelling: -clientport 28705 left the engine at "ports 28715
+      SV / 27005 CL" with UDP 27005 held, and +clientport 28716 moved both to
+      28716, so the module passes +clientport and the readiness line is observed
+      rather than inherited. No panel instance has created or stopped it, so the
+      row stays at rendered.
   - name: "FiveM"
     slug: "fivem"
     # Not Steam and not versionless: Cfx.re publishes FXServer at
@@ -2536,10 +2792,14 @@ games:
       allocation. Nothing was installed or started, so readiness, the query
       answer on a private server and the stop behaviour are documented from the
       developer's dedicated-server page and two independent recipes, not
-      measured. Two gaps are recorded rather than worked around: the world lives
-      in %USERPROFILE%\AppData\LocalLow, outside the instance directory, so no
-      backup block is declared, and Mods/modList.json is a JSON array of objects
-      the activation schema cannot express.
+      measured. The world is declared rather than worked around: it lives in
+      %USERPROFILE%\AppData\LocalLow, outside the instance directory, so
+      `data.paths` names the account's save directory with `variable:
+      server_world_name`, and a backup, a restore and a delete act on this
+      instance's own world folder. The mod list is declared too —
+      Mods/modList.json is a JSON array of objects, and the module names the
+      three members the panel owns (workshopFileId, identifier, enabled) so the
+      Mods view lists, reorders and toggles the entries the file holds.
   - name: "Frozen Flame"
     slug: "frozen-flame"
     module: generic
@@ -2549,12 +2809,14 @@ games:
     # api.steamcmd.net/v1/info on 2026-11-18: depot 1348641 is the Linux build
     # (2,561,590,085 bytes) plus the borrowed Linux Steam library depot 1006 from
     # app 1007 (111,284,048), so a Linux install measures 2,672,874,133 bytes.
-    # Depot 1348643 is the Windows build (2,551,873,788) beside 1004 (67,863,136)
-    # and is not installed by this module.
+    # Depot 1348643 is the Windows build (2,551,873,788) beside 1004
+    # (67,863,136), and it is the Windows lane's binary, now claimed:
+    # FrozenFlame/Binaries/Win64/FrozenFlameServer-Win64-Shipping.exe with its
+    # Game.ini under WindowsServer/.
     steam_app_id: 1348640
     install_size_bytes: 2672874133
     status: rendered
-    notes: "linux-amd64 only: the settings file is FrozenFlame/Saved/Config/LinuxServer/Game.ini or .../WindowsServer/Game.ini by platform; the per-platform fields exist now but this module has not been converted to them, so Windows is a recorded gap, not silently bound to the Linux path. The module binds the 34 live keys of the example's Engine.GameSession, FGameSession and GameBalance sections with the game's own defaults, passes the name, three sockets and RCON password on the game's own switch-only launch line, and declares no console because the server's RCON wants an admin: prefix this panel's client does not send. No mods block: the game's Workshop hub lists no items and the vendor's server repository documents no mod loading."
+    notes: "linux-amd64 and windows-amd64: the settings file is FrozenFlame/Saved/Config/LinuxServer/Game.ini or .../WindowsServer/Game.ini by platform and every binding names the running host's file; the Windows binary is FrozenFlame/Binaries/Win64/FrozenFlameServer-Win64-Shipping.exe. Both lanes rendered, neither run. The module binds the 34 live keys of the example's Engine.GameSession, FGameSession and GameBalance sections with the game's own defaults, passes the name, three sockets and RCON password on the game's own switch-only launch line, and declares no console because the server's RCON wants an admin: prefix this panel's client does not send. No mods block: the game's Workshop hub lists no items and the vendor's server repository documents no mod loading."
   - name: "Garry\u2019s Mod"
     slug: "garrys-mod"
     module: generic
@@ -2569,6 +2831,8 @@ games:
     # module declares the public (32-bit) branch.
     steam_app_id: 4020
     install_size_bytes: 6886764390
+    runtime:
+      linux: linux32
     status: rendered
     notes: >-
       templates/garrys-mod/module.yaml runs srcds_linux from the install root
@@ -2578,11 +2842,15 @@ games:
       garrysmod/cfg/server.cfg including the sandbox limits, sv_location (the
       browser flag Facepunch's operator rules require), sv_region and a masked
       sv_setsteamaccount login token. Addons mount from garrysmod/addons with no
-      order, and no Workshop store is declared: a GMod item downloads as a single
-      .gma that the panel's deployment would nest one directory too deep for the
-      game to mount, so the store waits for the workshop service to place or
-      unpack a single archive (gap card t_3345d0e2). Not installed or started, so
-      the row stays at rendered.
+      order; the Workshop store declares layout: file, so an item's single .gma
+      is deployed as garrysmod/addons/<published id>.gma — the one depth the
+      engine mounts — and the manual upload stays beside it. Collections stay
+      operator-side (+host_workshop_collection). Started on CT201 on 2026-11-20
+      for the client port's spelling: -clientport 28705 was ignored and the
+      engine took an ephemeral socket ("ports 28715 SV / 56810 CL", no 27005
+      held), while +clientport 28716 bound 28716, so the module passes
+      +clientport. No panel instance has created or stopped it, so the row stays
+      at rendered.
   - name: "Ground Branch"
     slug: "ground-branch"
     # Windows-only Unreal Engine 4 server (tool app 476400 beside game 16900) run
@@ -2619,7 +2887,7 @@ games:
     # api.steamcmd.net/v1/info/90 (change 38905983, build 15961496) and the
     # appmanifest files the installs on CT201 wrote on 2026-11-18.
     runtime:
-      linux: native
+      linux: linux32
       windows: native
     steam_app_id: 90
     install_size_bytes: 970035750
@@ -2672,6 +2940,8 @@ games:
     # a 64-bit copy in bin/linux64/ and hl2mp/bin/linux64/, and no arm64 depot.
     steam_app_id: 232370
     install_size_bytes: 934978331
+    runtime:
+      linux: linux32
     status: rendered
     notes: >-
       templates/half-life-2-deathmatch/module.yaml runs srcds_linux from the
@@ -2681,11 +2951,12 @@ games:
       line, and binds 30 commands of hl2mp/cfg/server.cfg, the console script the
       engine executes at startup and at every map load - including the game's
       mode switch mp_teamplay and hl2mp_allow_pickup, which the February 2025
-      update added. The game and RCON ports share one number (UDP and TCP). Not
-      installed or started: 1.5x the install is 1.4 GB and no host here is free
-      for it (CT201 is at 97% with 1.6 GB free), and a free Tool's depots cannot
-      be fetched one at a time, so the row stays at rendered with the engine
-      facts measured on the same srcds build for Counter-Strike: Source.
+      update added. The game and RCON ports share one number (UDP and TCP).
+      Started on CT201 on 2026-11-20 for the client port's spelling: with
+      -clientport 28705 the engine printed "ports 28715 SV / 27005 CL" and held
+      UDP 27005, while +clientport 28716 moved both to 28716, so the module
+      passes +clientport. No panel instance has created or stopped it, so the
+      row stays at rendered.
   - name: "Half-Life Deathmatch: Source"
     slug: "half-life-deathmatch-source"
     module: generic
@@ -2699,6 +2970,8 @@ games:
     # lists no borrowed Steam client depot (1006).
     steam_app_id: 255470
     install_size_bytes: 1113627752
+    runtime:
+      linux: linux32
     status: runtime-verified
     notes: >-
       templates/half-life-deathmatch-source/module.yaml runs srcds_linux from
@@ -2728,7 +3001,7 @@ games:
     # wrote records UserConfig { "mod" "gearbox" } and lists depot 51 of app 50
     # among SharedDepots.
     runtime:
-      linux: native
+      linux: linux32
       windows: native
     steam_app_id: 90
     install_size_bytes: 1256301140
@@ -2876,7 +3149,8 @@ games:
       (space-separated published ids in load order) and a manual source for
       Oxide plugins, which it does not install. savepath moves the autosave into
       <instance>/Saves/ so a backup can name it; that redirect, the Workshop
-      directory and the stop signal are the facts a runtime card has to confirm.
+      directory and the console stop line (the module writes quit, the game's own
+      shutdown command) are the facts a runtime card has to confirm.
       Both sockets are declared twice (UDP and TCP on one number). Not installed
       or started, so the row stays at rendered.
   - name: "Hytale"
@@ -2930,26 +3204,30 @@ games:
     amp_notes: null
     # Not a Steam title: Impostor is a .NET server published on its own GitHub
     # releases. Pinned here to v1.10.10 (2026-11-16): the linux-x64 tarball is
-    # 649,809 bytes packed and the win-x64 zip 771,127, and both digests match
-    # the release API's own sha256. The release is framework-dependent
-    # single-file, so the module declares the .NET 10 ASP.NET Core runtime it
-    # was built against; internal/runtimes pins aspnetcore 10.0.15 (49,446,302
-    # bytes packed for Linux) with both shared frameworks. Measured on disk on
-    # 2026-11-18: 109,864,368 bytes of runtime plus 1,583,867 of server tree, so
-    # install_size_bytes is 111,448,235 and the 1.5x rule asks for about
-    # 160 MiB. One port serves both protocols - UDP 22023 for game traffic, TCP
-    # 22023 for the HTTP matchmaking service.
-    install_size_bytes: 111448235
+    # 649,809 bytes packed, the linux-arm64 tarball 649,824 and the win-x64 zip
+    # 771,127, and every digest matches the release API's own sha256. The release
+    # is framework-dependent single-file, so the module declares the .NET 10
+    # ASP.NET Core runtime it was built against; internal/runtimes pins
+    # aspnetcore 10.0.15 for all three platforms (49,446,302 bytes packed for
+    # linux-x64, 46,684,339 for linux-arm64). Measured on disk on 2026-11-18 and
+    # 2026-11-20: 109,864,368 bytes of runtime plus 1,583,867 of server tree on
+    # linux-amd64, and 118,923,477 plus 1,602,111 on linux-arm64, so the row
+    # carries the larger arm64 figure, 120,525,588, and the 1.5x rule asks for
+    # about 172 MiB. One port serves both protocols - UDP 22023 for game
+    # traffic, TCP 22023 for the HTTP matchmaking service.
+    install_size_bytes: 120525588
     status: rendered
     runtime:
       linux: dotnet
       windows: dotnet
     notes: >-
-      No update plan on purpose: both release archives carry config.json at the
+      No update plan on purpose: the release archives carry config.json at the
       path the operator edits, so an in-place extract would reset the settings.
       A new release is a module change. The seed's config_http.json does not
       exist in 1.10.10; its HTTP settings are the HttpServer object of
-      config.json.
+      config.json. The arm64 tarball has the linux-x64 layout, so the launch line
+      is the same on both Linux architectures; its evidence is a qemu-aarch64 run
+      with the pinned arm64 runtime, not arm64 hardware.
   - name: "Insurgency Sandstorm"
     slug: "insurgency-sandstorm"
     module: generic
@@ -2959,11 +3237,13 @@ games:
     # content (4,913,345,233 bytes) and 581332 the Windows one (4,926,801,039);
     # the borrowed Linux Steam library depot 1006 from app 1007 adds 111,284,048,
     # so a Linux install measures 5,024,629,281 bytes. The module claims
-    # linux-amd64 only: Game.ini sits under Saved/Config/LinuxServer/ and the
-    # per-platform `file.paths` field, though it exists, has not been applied here.
+    # linux-amd64 and windows-amd64: Game.ini and Engine.ini sit under
+    # Saved/Config/LinuxServer/ or WindowsServer/ by platform, and the Windows
+    # binary is Insurgency/Binaries/Win64/InsurgencyServer-Win64-Shipping.exe.
     steam_app_id: 581330
     install_size_bytes: 5024629281
     status: rendered
+    notes: "linux-amd64 and windows-amd64: every binding names the file the running host reads, Game.ini and Engine.ini under LinuxServer/ or WindowsServer/, and the Windows lane renders the Win64 binary; neither lane was installed or run"
   - name: "Just Cause 3"
     slug: "just-cause-3"
     module: generic
@@ -3027,14 +3307,17 @@ games:
     # install for either platform (31,977,736,861 bytes) and the borrowed Linux
     # Steam library depot 1006 adds 111,284,048, so a Linux install measures
     # 32,089,020,909 bytes - a host needs about 48 GB free. The module claims
-    # linux-amd64 only: the Windows server reads PCServer-KFGame.ini, a different
-    # path from the LinuxServer-KFGame.ini this module binds. No host fits the
-    # install: on 2026-11-18 the agent container had 17 GB free and the SteamCMD
-    # test host CT201 had 6.8 GB, so the tier is blocked-size and nothing was
-    # downloaded or started.
+    # linux-amd64 and windows-amd64: the two builds ship in that one depot as
+    # Binaries/Win64/KFGameSteamServer.bin.x86_64 and Binaries/Win64/KFServer.exe,
+    # and the game ini is KFGame/Config/LinuxServer-KFGame.ini or
+    # PCServer-KFGame.ini by platform, so every binding names the running host's
+    # file. No host fits the install: on 2026-11-18 the agent container had 17 GB
+    # free and the SteamCMD test host CT201 had 6.8 GB, so the tier is
+    # blocked-size and nothing was downloaded or started.
     steam_app_id: 232130
     install_size_bytes: 32089020909
     status: blocked-size
+    notes: "linux-amd64 and windows-amd64: KFGame/Config/LinuxServer-KFGame.ini on Linux and PCServer-KFGame.ini on Windows, KFWeb.ini on both, KFGameSteamServer.bin.x86_64 or KFServer.exe from the same depot; both lanes rendered, neither run (32 GB install)"
   - name: "Last Oasis"
     slug: "last-oasis"
     module: generic
@@ -3063,6 +3346,8 @@ games:
     # install measures 8,756,194,956 bytes - a host needs about 13 GB free.
     steam_app_id: 222840
     install_size_bytes: 8756194956
+    runtime:
+      linux: linux32
     status: rendered
   - name: "Left 4 Dead 2"
     slug: "left-4-dead-2"
@@ -3075,6 +3360,8 @@ games:
     # free. This app lists no borrowed Steam library depot 1006.
     steam_app_id: 222860
     install_size_bytes: 9792573129
+    runtime:
+      linux: linux32
     status: rendered
   - name: "Longvinter"
     slug: "longvinter"
@@ -3121,32 +3408,40 @@ games:
     slug: "minecraft-bedrock"
     module: generic
     amp_notes: null
-    # 1.26.65.1 Windows archive measured 2026-11-18: 88,757,609 bytes
-    # downloaded, 301,161,140 bytes unpacked, 232,650,056 of it
-    # bedrock_server.exe. The Linux tree was not fetched (Mojang's CDN refused
-    # connections all card) and is larger by its debug symbols; the install is
-    # about 300 MB either way.
-    install_size_bytes: 301161140
-    status: rendered
+    # A LeviLamina instance measured 2026-11-20 on WinGSM: 790,433,142 bytes
+    # total, which is Mojang's 1.26.60.6 Windows archive (88,759,231 bytes
+    # downloaded, about 301 MB unpacked), the six loader packages, the retained
+    # download and the patched server (232,660,992 bytes) beside the original
+    # as bedrock_server.exe.bak (232,647,024 bytes). Vanilla alone is about
+    # 301 MB plus the archive.
+    install_size_bytes: 790433142
+    status: runtime-verified
     notes: >-
-      templates/minecraft-bedrock/module.yaml is one resolver-backed variant —
-      Vanilla, from Mojang's own download-links document, release or preview,
-      per-platform archive stored on the instance — on linux-amd64 and
-      windows-amd64, with a native bedrock_server on Linux and
-      bedrock_server.exe on Windows and no launch arguments at all. Settings are
-      28 keys of the game's own server.properties (48 active keys and 26 more
-      documented in comments in a 1.26.65.1 file), bound key by key with a
-      fixture round-trip against that file; three defaults are the panel's where
-      the game's value breaks a multi-instance host (allow-list,
-      enable-lan-visibility, server-udp-ports). The port declaration is tcp
-      because the default nethernet transport listens for the signalling
-      handshake over TCP on server-port and negotiates UDP gameplay separately;
-      raknet puts the game back on UDP server-port/server-portv6. LeviLamina is
-      a loader the resolver names and this module does not offer: its release,
-      dependencies and PeEditor patch are an install the panel does not perform.
-      Tier is rendered — both platforms render, the module validates and the
-      settings file is tested, but nothing was installed or started, and the
-      Linux archive could not be fetched. Web page:
+      templates/minecraft-bedrock/module.yaml is two resolver-backed variants on
+      linux-amd64 and windows-amd64: Vanilla, Mojang's own archive from the
+      download-links document (release or preview, per-platform object stored on
+      the instance), and LeviLamina, which resolves the loader release and the
+      package set its manifest depends on, installs them beside the game, runs
+      the vendor's PeEditor -mb patch and launches bedrock_server_mod.exe. A
+      LeviLamina instance was created, installed, started, made ready on the
+      game's "Server started in (3.0s)!" line, loaded a native mod from mods/
+      (LeviOptimize 0.18.0; "ll list" named it) and stopped with the game's own
+      console "stop" on WinGSM (windows-amd64) on 2026-11-20. The loader is
+      Windows x64 only: the version matrix and the resolver both refuse
+      linux-amd64 with the vendor's reason, and the Linux lane stays on the
+      native ELF server, rendered but not run. Settings are 28 keys of the
+      game's own server.properties, bound key by key with a fixture round-trip
+      against a 1.26.65.1 file. The archive ships its own file, so a create,
+      install or update writes every declared key into it — the operator's
+      value or the module default, with the game's comments, key order, CRLF
+      endings and undeclared keys untouched — and the three panel defaults
+      (allow-list=false, enable-lan-visibility=false, server-udp-ports empty)
+      are in place before the first start, beside the two port allocations. A
+      later save writes only the keys an operator edited. The port declaration
+      is tcp because the default nethernet transport signals over TCP on
+      server-port and negotiates UDP gameplay separately; raknet puts the game
+      back on UDP server-port/server-portv6. Tier is runtime on Windows for the
+      LeviLamina lane; Vanilla on Linux remains rendered. Web page:
       docs/games/minecraft-bedrock.md.
   - name: "Minetest"
     slug: "minetest"
@@ -3163,7 +3458,11 @@ games:
     # A Linux install measures 17,563,916 bytes including the two archives kept
     # in .dist/ (11,701,438 unpacked); the Windows zip is 43,228,972 unpacked
     # because it carries the client too. Verified at the `rendered` tier with
-    # the 5.18.0 Linux build run headless; see docs/games/minetest.md.
+    # the 5.18.0 Linux build run headless; see docs/games/minetest.md. The mods
+    # block is loader none with deploy_dir mods and a prefixed flat set
+    # (load_mod_<id>) in the fixed world's world.mt; its store is ContentDB
+    # (sources: [{provider: contentdb}]), which the panel ships as a public
+    # source, so the Mods view can browse and install Luanti mods.
     install_size_bytes: 17563916
     status: rendered
   - name: "Miscreated"
@@ -3197,23 +3496,26 @@ games:
     slug: "mordhau"
     module: generic
     amp_notes: null
-    # The server is the free Tool 629800 beside game app 629760, on Linux only:
-    # the Windows build keeps its settings in Saved/Config/WindowsServer/Game.ini,
-    # a second path one binding cannot address, so it is a separate module. Read
+    # The server is the free Tool 629800 beside game app 629760, on Linux and
+    # Windows: the Windows build is
+    # Mordhau/Binaries/Win64/MordhauServer-Win64-Shipping.exe, keeps its settings
+    # in Saved/Config/WindowsServer/Game.ini, and starts without the Linux build's
+    # leading project argument (the module carries `windows_args` for that). Read
     # from api.steamcmd.net/v1/info/629800 on 2026-11-18: type Tool, depot 629802
-    # is the Linux build (5,520,679,746 bytes) and the app lists no borrowed
-    # library depot, so a Linux install measures 5,520,679,746 bytes - a host
+    # is the Linux build (5,520,679,746 bytes) and 629801 the Windows one
+    # (4,290,383,663), so a Linux install measures 5,520,679,746 bytes - a host
     # needs about 7.7 GiB (8.28 GB) free.
     #
     # blocked-size, not rendered: 1.5x is about 7.7 GiB and CT201, the Linux
     # host with a SteamCMD client, answered 1.9 GiB free of 49 GB at
     # 2026-11-19T04:40Z (a panel host plus other cards' live test trees).
-    # Nothing was downloaded. The module validates and renders; a run is what
-    # would settle whether the engine writes Game.ini from these declarations on
-    # first start.
+    # Nothing was downloaded. The module validates and renders on both platforms;
+    # a run is what would settle whether the engine writes Game.ini from these
+    # declarations on first start.
     steam_app_id: 629800
     install_size_bytes: 5520679746
     status: blocked-size
+    notes: "linux-amd64 and windows-amd64: every binding names Saved/Config/LinuxServer and overrides it under WindowsServer/, the Windows executable is MordhauServer-Win64-Shipping.exe, and its launch line omits the project argument; both lanes rendered, neither run"
   - name: "Motor Town Madness: Behind the Wheel"
     slug: "motor-town-madness-behind-the-wheel"
     # Checked 2026-11-18: the vendor template runs MotorTownServer-Win64-Shipping.exe under /usr/bin/wine, so this is a Wine title for a dedicated card.
@@ -3248,12 +3550,15 @@ games:
     # the module installs it beside the program from a pinned NuGet package.
     # Settings are a console script (Modules/Native/ds_config_*.txt shape) and
     # hosting needs a token from the game client, so the module installs,
-    # renders and boots but is not runtime-verified on Linux. Windows needs a
-    # second working directory the schema cannot name.
+    # renders and boots but is not runtime-verified on Linux. Both platforms
+    # are rendered: windows-amd64 runs
+    # bin/Win64_Shipping_Server/DedicatedCustomServer.Starter.exe from that
+    # directory with /port, and the tree carries its own ASP.NET Core and .NET
+    # frameworks, so the module's Linux framework download is filtered out.
     steam_app_id: 1863440
     install_size_bytes: 2552698917
     status: rendered
-    notes: "Linux only; settings are Modules/Native/ds_config_gamekeeper.txt; the start command and a token are operator steps."
+    notes: "Linux and Windows rendered; Linux install booted its dashboard; settings are Modules/Native/ds_config_gamekeeper.txt, written raw; a custom-server token is an operator step."
   - name: "Multi Theft Auto: San Andreas"
     slug: "multi-theft-auto-san-andreas"
     module: generic
@@ -3316,23 +3621,28 @@ games:
     install_size_bytes: 2395891658
     status: rendered
     notes: >-
-      templates/mx-bikes/module.yaml runs the game's own mxbikes.exe with
-      -dedicated and the allocated UDP game port, then -set params
-      dedicated.ini, which the panel creates because the game ships none. The
-      install is Steam app 655500 with the Windows depot forced, then the
-      publisher's server executable from mx-bikes.com over HTTPS (3,878,912
+      templates/mx-bikes/module.yaml ships two install variants. The default,
+      steam, installs Steam app 655500 with the Windows depot forced and then
+      the publisher's server executable from mx-bikes.com over HTTPS (3,878,912
       bytes, SHA-256 b75ba091…8742, CRC32-identical to the mxbikes.exe inside
-      the beta21e installer) replacing the copy Steam wrote; the Steam app is
-      paid, so the host needs a sealed account that owns the game. The other
-      free route is blocked by the file service, not the game: the standalone
-      installer carries a 1,751,015,009-byte member and a 2.38 GB tree, above
-      the 512 MiB per-file and 2 GiB total extraction caps (t_e9e26fe6). The
-      module binds 66 keys of dedicated.ini across seven groups, with the live
-      and remote-admin UDP ports carried from the allocation; the ten-slot
-      track list, the whitelist/blacklist blocks and [rating] class are left to
-      the Files tab. Everything renders on both platforms; nothing was installed
-      or started (no owning Steam account, and the publisher's installer cannot
-      be driven by a step), and Linux is the same program under Wine, unmeasured.
+      the beta21e installer) over the top; the app is paid, so that lane needs
+      a sealed account that owns the game, and the depots are its pinned part.
+      The standalone variant declares account_free and unpacks the publisher's
+      free installer (mxbikes-beta21e.exe, an unversioned 2,379,994,783-byte
+      file) into the instance root with a download and an extract step, so it
+      needs no Steam account; its 1,751,015,009-byte tracks.pkz and 2.38 GB
+      tree fit the install path's 4 GiB per-member and 16 GiB total budget, and
+      the panel unpacked it into an instance-shaped tree (mxbikes.exe,
+      mxbikes.ini, the .pkz content; internal/instances/live_mx_bikes_test.go).
+      Both builds run the game's own mxbikes.exe with -dedicated and the
+      allocated UDP game port, then -set params dedicated.ini, which the panel
+      creates because the game ships none. The module binds 66 keys of
+      dedicated.ini across seven groups, with the live and remote-admin UDP
+      ports carried from the allocation; the ten-slot track list, the
+      whitelist/blacklist blocks and [rating] class are left to the Files tab.
+      Both variants render on both platforms; nothing was started (no owning
+      Steam account, and the Linux Wine run is unmeasured), and no complete
+      install job of either lane was run.
   - name: "Myth of Empires"
     slug: "myth-of-empires"
     # Checked 2026-11-18: the vendor template installs the Windows depot and runs it under its own .proton build, so this is a Proton title for a dedicated card.
@@ -3387,8 +3697,9 @@ games:
     # argv value after -password rejects the whole command line), split from the
     # ServerConfig.json members it rewrites from its own lua/ServerConfig.lua at
     # every start; readiness is the Steam query reply on the game port plus one,
-    # and the engine needs a host-provided $HOME/.steam/sdk64/steamclient.so
-    # before that socket binds.
+    # and the engine loads $HOME/.steam/sdk64/steamclient.so before that socket
+    # binds — the module's runtime.host_links provisions it from the panel's own
+    # SteamCMD at install and before every start.
     steam_app_id: 4940
     install_size_bytes: 3872928258
     status: runtime-verified
@@ -3433,8 +3744,9 @@ games:
       server's own "Started server using port" line. Installed and started three
       times on CT201 on 2026-11-19: readiness reached on the allocated UDP port,
       a restart loaded the existing world, and "quit" on the console saved the
-      world; SIGTERM ends the process without a save. The module sets no
-      environment. No mods block: the enabled set lives in the binary
+      world; SIGTERM ends the process without a save. The module's stop writes
+      that quit line before any signal, so a panel stop saves too. The module
+      sets no environment. No mods block: the enabled set lives in the binary
       mods/modlist.data and a Workshop item is a single jar the panel's
       directory-per-item deployment would not load.
   - name: "Night Of The Dead"
@@ -3508,11 +3820,14 @@ games:
     # says. Read from api.steamcmd.net/v1/info/317670 on 2026-11-18: depot 317673
     # is the shared content (5,227,549,702 bytes) and 317672 plus 317675 the Linux
     # build (730,686,860 and 117,610,424), so a Linux install measures
-    # 6,075,846,986 bytes - a host needs about 9 GB free. Measured on VM 101 on
-    # 2026-11-19: an anonymous app_update wrote 5.7 GB in 1m0s ("Success! App
-    # '317670' fully installed."), and the catalogue size is the manifest's.
+    # 6,075,846,986 bytes - a host needs about 9 GB free. Measured on the PVE
+    # node bootstrapduo (192.168.1.101) on 2026-11-19: an anonymous app_update
+    # wrote 5.7 GB in 1m0s ("Success! App '317670' fully installed."), and the
+    # catalogue size is the manifest's.
     steam_app_id: 317670
     install_size_bytes: 6075846986
+    runtime:
+      linux: linux32
     status: runtime-verified
     notes: >-
       templates/no-more-room-in-hell/module.yaml runs the Tool's own
@@ -3522,12 +3837,19 @@ games:
       which it executes at start and after every map change. The page exposes
       this game's difficulty ruleset (casual/classic/nightmare from
       nmrih/rulesets/), realism, hardcore survival and the settings the ruleset
-      does not own. Verified end to end through a throwaway controller on VM 101
-      on 2026-11-19: created, installed (1m0s), started, ready on "Connection to
-      Steam servers successful." about 6.6 s after launch, stopped with the
-      sockets released, and a save wrote sv_difficulty nightmare which the
-      running server read back. Windows renders from the same line and was not
-      run.
+      does not own. Verified end to end through a throwaway controller on the
+      PVE node bootstrapduo on 2026-11-19: created, installed (1m0s), started,
+      ready on "Connection to Steam servers successful." about 6.6 s after
+      launch, stopped with the sockets released, and a save wrote sv_difficulty
+      nightmare which the running server read back. Its own map Workshop was
+      measured working on a fresh SteamCMD tree on 2026-11-21: workshop_download
+      installed item 1563718549 under workshop/content/224260/, workshop_list
+      read it back, and changelevel loaded it. The module's Workshop store was
+      then proved through the panel the same day: the store deployed the same
+      item to workshop/content/224260/1563718549/, an enable-and-save wrote the
+      map-name-keyed nmrih/workshop_maps.txt, and the running server listed
+      nmo_ghostbuster and loaded it with changelevel. Windows renders from the
+      same line and was not run.
   - name: "No One Survived"
     slug: "no-one-survived"
     # Checked 2026-11-18: the vendor template runs WRSHServer.exe under /usr/bin/wine, so this is a Wine title for a dedicated card.
@@ -3714,7 +4036,23 @@ games:
     # 285310 with ForceDownloadPlatform Windows; and its config.ini arrives from
     # a CDN copy rather than from the game. Nothing here is pinnable, so the
     # title waits for a card that decides how the retail assets are supplied.
-    status: todo
+    steam_app_id: 285330
+    requires_owned_game: steam-owning-account
+    # The 4,226,332,943-byte RCT2 depot sum (285331 1,342,395,926 + 285332
+    # 720,837,882 + 285333 721,136,938 + 285334 721,036,278 + 285335
+    # 720,925,919) plus the 114,693,224-byte unpacked OpenRCT2 tarball.
+    install_size_bytes: 4341026167
+    status: rendered
+    notes: >-
+      Owner decision 2026-11-21 (t_23193a1a): supported, paid game files. The
+      RollerCoaster Tycoon 2 content comes from Steam app 285330 (285310 is the
+      optional first game and is not installed), fetched with the Windows depots
+      forced on both hosts because only its data files are used. The card's
+      "OpenRCT2-v0.5.7-Linux-x86_64.tar.gz" does not exist: v0.5.7 publishes one
+      Linux tarball per glibc line (bookworm/trixie/noble/resolute), and this
+      module pins the Debian 13 trixie build because the tarballs are not
+      interchangeable. Rendered for linux-amd64 and windows-amd64 and never
+      runtime-verified: no host here owns app 285330.
   - name: "OpenTTD"
     slug: "openttd"
     module: generic
@@ -3775,7 +4113,27 @@ games:
     amp_notes: "Linux support via Wine."
     runtime:
       linux: wine
+    steam_app_id: 3052620
+    install_size_bytes: 3614666607
     status: todo
+    notes: >-
+      unsupported — owner decision 2026-11-21: the project is not pursuing it,
+      but every measurement below stays so a community-submitted fix can build on
+      them. The install needs a Steam account that owns Over the Top: WWI (game
+      2778610). Earlier measurement: Tool 3052620 ("Over The Top: WWI -
+      Dedicated Server", parent game
+      2778610) carries one depot, 3052621 (public manifest 2013166144,
+      3,614,666,607 bytes) and no freetodownload flag. Measured 2026-11-19 with
+      `steamcmd +force_install_dir <dir> +login anonymous +app_update 3052620
+      +quit`: exit 8, `ERROR! Failed to install app '3052620' (No
+      subscription)`, no depot 3052621 and zero files written. The client and
+      network are not the cause: on the same host the same anonymous login
+      installed the vendor's component app 1007 (Steamworks SDK Redist, the
+      111,284,048-byte Linux depot) in full. The vendor template agrees,
+      setting App.SteamUpdateAnonymousLogin=False. An account that owns the
+      game may install it; the panel's anonymous SteamCMD lane cannot, so no
+      module is authored. Had it installed, the shape would be Wine plus
+      display (Over_The_Top_WWI.exe under xvfb-run) with settings as argv.
   - name: "Palworld"
     slug: "palworld"
     module: generic
@@ -3807,6 +4165,12 @@ games:
     # install needs an Alderon Games account token. Nothing to pin or hash until
     # the vendor publishes versioned server archives.
     status: todo
+    notes: >-
+      unsupported — owner decision 2026-11-21 (t_23193a1a): unpinnable upstream.
+      The installer is a live launcher served from launcher-cdn.alderongames.com
+      and the version is whatever the CDN names; it also needs an Alderon Games
+      auth token the owner has not supplied. Nothing to pin, so no module is
+      authored.
   - name: "Pavlov VR"
     slug: "pavlov-vr"
     module: generic
@@ -3835,12 +4199,33 @@ games:
     status: rendered
   - name: "Portal Knights"
     slug: "portal-knights"
-    # Checked 2026-11-18: the vendor template runs pk_dedicated_server.exe under /usr/bin/xvfb-run, so this is a Wine-plus-display title for a dedicated card.
+    # Authored 2026-11-21 by t_2ae25d4c. The vendor template runs
+    # pk_dedicated_server.exe under /usr/bin/xvfb-run, so the module declares
+    # Wine + display: xvfb rather than a wrapper, and the recipe installs no
+    # Windows component (only wineboot), so the prefix carries none. Steam read
+    # 2026-11-21: app 374040 is type Game with no freetodownload and one content
+    # depot 374041 (windows, 64-bit) = 11,030,638,396 bytes, no borrowed library
+    # depot. The server rides inside the depot as dedicated_server.zip, which the
+    # install and the update unpack in place; the launch line is
+    # `-config server_config.json -log Server.log` and the whole settings surface
+    # is that JSON document (basicServerData, gameplayMode, universeSize,
+    # universeId, and the admins/users/guests credential blocks). Installing
+    # needs a Steam account that owns 374040 (owner decision 2026-11-21,
+    # t_07f4f7ba); no account is staged, so T1 stays blocked.
     module: generic
     amp_notes: "Linux support via Wine."
     runtime:
       linux: wine
-    status: todo
+    steam_app_id: 374040
+    requires_owned_game: steam-owning-account
+    install_size_bytes: 11030638396
+    status: rendered
+    notes: >-
+      Owner decision 2026-11-21 (t_07f4f7ba): supported with an owning account.
+      Installing needs a Steam account that owns Portal Knights (374040): the
+      dedicated server ships inside the paid game as dedicated_server.zip and
+      there is no free server Tool. No install has been attempted because no
+      such account is staged; the page records what is unmeasured.
   - name: "Post Scriptum"
     slug: "post-scriptum"
     module: generic
@@ -3870,28 +4255,37 @@ games:
     # 6,505,733,666 bytes unpacked, with a pf2/ tree at the root. GitHub
     # publishes both volumes' sha256, so each is its own pinned download step;
     # the extract step names the .001 and the panel finds the .002 beside it.
-    # A full install is 7,538,424,420 bytes, so a host needs about 12 GB free
-    # while the volumes are still on disk. The engine joins Steam's session as
-    # game 243750 (Source SDK Base 2013 Multiplayer).
+    # A full install measured 7,187,251,691 bytes (the content's
+    # 6,505,733,666 plus the previous2021 engine), so a host needs about 12 GB
+    # free while the volumes are still on disk. The engine joins Steam's
+    # session as game 243750 (Source SDK Base 2013 Multiplayer).
     steam_app_id: 244310
-    install_size_bytes: 7538424420
-    status: rendered
+    install_size_bytes: 7187251691
+    runtime:
+      linux: linux32
+    status: runtime-verified
     notes: >-
-      templates/pre-fortress-2/module.yaml installs Tool 244310 into server/,
-      downloads both pinned volumes into .dist/, and unpacks the set into
-      server/ with remove_archive deleting both; srcds_linux (srcds.exe on
-      Windows) starts from server/ with -game pf2 -console -usercon
-      -nobreakpad, the allocated game port, -ip 0.0.0.0, the player cap,
-      -tickrate, +tv_port, +clientport, +sv_logfile 1, +exec server.cfg, +map
-      and +log on, with SteamAppId=243750 and an LD_LIBRARY_PATH naming
+      templates/pre-fortress-2/module.yaml installs Tool 244310 (branch
+      previous2021) into server/, downloads both pinned volumes into .dist/,
+      unpacks the set into server/ with remove_archive deleting both, deletes
+      server/bin/libstdc++.so.6, and creates the ten bin/*.so aliases plus
+      server/pf2/bin/server_srv.so on the Linux lane only. srcds_linux
+      (srcds.exe on Windows) starts from server/ with -game pf2 -console
+      -usercon -nobreakpad, the allocated game port, -ip 0.0.0.0, the player
+      cap, -tickrate, +tv_port, +clientport, +sv_logfile 1, +exec server.cfg,
+      +map and +log on, with SteamAppId=243750 and an LD_LIBRARY_PATH naming
       server/, server/bin and server/pf2/bin. Twenty settings in the module:
-      seventeen bind pf2/cfg/server.cfg, and the player cap, tick rate and
-      starting map are launch arguments. The content install was measured on a
-      throwaway controller
-      (2,835,542,141 bytes downloaded, 404 files / 18 folders /
-      6,505,733,666 bytes written, .dist emptied); the SDK step could not run
-      because this estate's container lacks the SteamCMD i386 runtime, so the
-      tier stays rendered. docs/games/pre-fortress-2.md records both halves.
+      seventeen bind server/pf2/cfg/server.cfg, and the player cap, tick rate
+      and starting map are launch arguments. Runtime-verified on Linux twice:
+      on 2026-11-20 (7,187,267,401 bytes) and again on 2026-11-21 on CT 104
+      (7,187,251,691 bytes), each run installing engine build 6982827,
+      downloading both volumes under their pinned digests, unpacking the
+      content, deleting the depot's old libstdc++.so.6, making the eleven
+      links, reaching ctf_2fort, registering with Steam, answering A2S from
+      another host (protocol 17, map ctf_2fort, folder pf2) and stopping on
+      SIGTERM. The engine does not answer A2S on loopback, so readiness is the
+      Steam registration line rather than an A2S probe; Windows is unverified.
+      docs/games/pre-fortress-2.md records the runs.
   - name: "Project 5: Sightseer"
     slug: "project-5-sightseer"
     module: generic
@@ -3990,6 +4384,12 @@ games:
     # client. There is no pinned binary and no digest, so the title needs a card
     # that decides which ioquake3 build to pin and how the retail pak is supplied.
     status: todo
+    notes: >-
+      unsupported — owner decision 2026-11-21 (t_23193a1a): unpinnable upstream.
+      ioquake3 distributes rebuilt-in-place zips at files.ioquake3.org with no
+      version or digest (its old GitHub releases are gone), and the baseq3
+      content is the paid app 2200. Both halves would have to be pinned; neither
+      can be.
   - name: "Quake Live"
     slug: "quake-live"
     module: generic
@@ -4023,28 +4423,100 @@ games:
     # needs the paid GTA V game files. Out of this lane until a card decides how
     # both are supplied.
     status: todo
+    notes: >-
+      unsupported — owner decision 2026-11-21 (t_23193a1a): unpinnable upstream.
+      Server files and conf.json come from an unversioned cdn.rage.mp pointer
+      with no version and no digest, and the install also needs the paid GTA V
+      tree. Nothing to pin.
   - name: "RedM"
     slug: "redm"
-    # Checked 2026-11-18: the server build is fetched from the changelog API at whatever version it names and the runtime needs Red Dead Redemption 2, so it needs a card that decides how both are supplied.
+    # Authored 2026-11-21 by t_1b226fea. FXServer for rdr3, pinned to build
+    # 38435-5c3065c2…: the Windows archive is 67,135,665 bytes packed and
+    # 197,857,518 unpacked in 563 files (SHA-256 1a952c88…), and one archive runs
+    # on both platforms - natively on windows-amd64, through the panel's Wine
+    # wrapper on linux-amd64 - so there is one artifact, one digest and one
+    # launch line to verify. Cfx.re also publishes fx.tar.xz for the same build
+    # (70,965,968 bytes); it is not used here (docs/games/redm.md says why). The
+    # install also pins cfx-server-data at commit c6afa390 (344,895 bytes packed,
+    # 450,116 unpacked), which carries redm-map-one. Measured: FXServer is
+    # separate from the game, so the server needs no Red Dead Redemption 2
+    # installation and this row carries no requires_owned_game - the RDR2 copy is
+    # a player requirement, and the install fetches everything it runs.
     module: generic
     amp_notes: "Cannot be used with AMP Enterprise licences due to licensing restrictions imposed by the developer."
-    status: todo
+    runtime:
+      linux: wine
+    install_size_bytes: 198307634
+    status: rendered
+    notes: >-
+      Both platforms render from one pinned Windows build: linux-amd64 under the
+      panel's Wine wrapper and windows-amd64 natively, with `+set gamename rdr3`
+      making FXServer a RedM server rather than a FiveM one. The panel owns
+      server-data/panel.cfg, which starts the official default-redm recipe's five
+      resources (mapmanager, chat, spawnmanager, redm-map-one, hardcap) and sets
+      `resources_useSystemChat true`; six settings are bound in
+      server-data/server.cfg, two more travel as `+set` on the launch line, and
+      both endpoints plus netPort carry the allocation. A Cfx.re licence key
+      minted for the host's own IP is mandatory and is the gate every start
+      passes. Tier is rendered: no install, start or stop was run, because the
+      key belongs to an IP this estate does not own. AMP's Enterprise-licence
+      note is CubeCoders' restriction, not this project's. Web page:
+      docs/games/redm.md.
   - name: "Reign Of Kings"
     slug: "reign-of-kings"
-    # Checked 2026-11-18: the vendor template runs ROK.exe under /usr/bin/xvfb-run and adds Oxide from a moving GitHub release, so this is a Wine-plus-display title for a dedicated card.
+    # Authored 2026-11-21 by t_c677d300 on the landed `format: quoted`. The Tool
+    # 381690 depot is a Windows Unity player started as `wine ROK.exe -batchmode
+    # -nographics -silent-crashes`; the vendor recipe still wraps it in xvfb-run,
+    # so the module declares Wine + display: xvfb, and -batchmode plus
+    # -nographics stay on the launch line. Configuration/ServerSettings.cfg is a
+    # flat list of single-quoted `key = 'value'` lines (28 settings, comments and
+    # headings kept); Configuration/ConsoleSettings.cfg carries enableRCon /
+    # rConPort / rConPassword and is created by the panel, and the console is
+    # Source RCON on the auth port. Two numbers carry four protocols: 7350 is the
+    # game and ping socket (declared UDP), 27015 is Steam auth and RCON (declared
+    # TCP). Steam read 2026-11-21: freetodownload 1, depot 381691 = 2,881,053,041
+    # bytes, no borrowed library depot. Two builds at creation: `stock` (the
+    # default, the depot alone) and `oxide`, which fetches Oxide.ReignOfKings.zip
+    # from the release's own 2.0.3867 tag (11,939,101 bytes, SHA-256
+    # 6c35c623…72c6c8, 37 members all below ROK_Data/Managed) and unpacks it
+    # over the depot; the update re-extracts after SteamCMD's validate.
     module: generic
     amp_notes: "Linux support via Wine."
     runtime:
       linux: wine
-    status: todo
+    steam_app_id: 381690
+    install_size_bytes: 2881053041
+    status: rendered
   - name: "Renegade X"
     slug: "renegade-x"
-    # Checked 2026-11-18: the vendor template runs the UDK server under /usr/bin/xvfb-run behind the Totem Arts patcher, so this is a Wine-plus-display title for a dedicated card.
+    # Authored 2026-11-21 by t_4eb744c7 from the decision on t_24bdb9c4 and the
+    # capability on t_cc2a9054. No Steam app: the tree is built by Totem Arts'
+    # own CLI patcher, which the module pins by SHA-256 (Linux/Windows) together
+    # with jmacd xdelta3 3.2.2 (both digests are GitHub's published ones), and
+    # the content version follows release.json, whose instructions_hash and
+    # per-file NewHash the pinned patcher enforces. The server is the UE3
+    # program server/Binaries/Win64/UDK.exe under Wine + display on linux-amd64
+    # and natively on windows-amd64, with the vendor's ten prefix components on
+    # a win7 prefix. 7777 carries game (UDP) and RCON (TCP) on one number.
     module: generic
     amp_notes: "Linux support via Wine."
     runtime:
       linux: wine
-    status: todo
+    # The current release's compressed payload, measured on 2026-11-19:
+    # 8,943,540,299 bytes over 1,423 entries. It is the distribution figure, not
+    # the tree: one measured file inflated 45,143 -> 155,538 bytes, so budget
+    # about 30 GB free and expect a 30-minute run-step ceiling to need a resume.
+    install_size_bytes: 8943540299
+    status: rendered
+    notes: >-
+      templates/renegade-x/module.yaml runs `tapatcher update renegade_x
+      ./server -X ./.dist/xdelta/xdelta3` on install and on update. The map and
+      the player limit travel on the engine's URL token; fourteen ini keys under
+      server/UDKGame/Config/ are bound, and which of the engine's two config
+      files each key is written to follows UE3's config-class rule (Engine.* and
+      UTGame.* to UDKGame.ini, RenX_Game.* to UDKRenegadeX.ini) because a module
+      cannot automap the vendor's four files at render time. Rendered only: the
+      8.94 GB payload was not installed.
   - name: "Renown"
     slug: "renown"
     module: generic
@@ -4058,16 +4530,37 @@ games:
     # card that decides how to supply them before a module can be authored.
     steam_app_id: 1512690
     status: todo
+    notes: >-
+      unsupported — owner decision 2026-11-21 (t_23193a1a): vendor credentials.
+      The server reaches Epic Online Services only with a client id and secret
+      that live in the vendor template; the owner has not supplied them and they
+      are not this project's to ship. The free Tool 1512690 is pinnable - the
+      credentials are the wall.
   - name: "Rimworld Together - RimWorld Server"
     slug: "rimworld-together-rimworld-server"
     module: generic
     amp_notes: null
     # Checked 2026-11-18: the mod server is a GitHub release asset taken at the
-    # "latest" tag, and it needs the paid RimWorld game files beside it to load a
-    # world. Nothing in the vendor template names a version or a digest, so the
-    # title waits for a card that pins a release and decides how the retail files
-    # are supplied.
-    status: todo
+    # "latest" tag, and an earlier note said it needs the paid RimWorld game
+    # files beside it. That was wrong: measured 2026-11-21, the release is one
+    # self-contained RTServer that starts with no game tree. Nothing in the
+    # vendor template names a version or a digest, so the module pins a tag and
+    # both asset digests; there is no retail dependency to supply.
+    # The unpacked RTServer from Server-linux-x64.zip; the Windows build is the
+    # same size (75,272,529). No Steam depot is installed: the server is
+    # self-contained.
+    install_size_bytes: 75321290
+    status: rendered
+    notes: >-
+      Owner decision 2026-11-21 (t_23193a1a) called this a paid-files title on
+      the strength of a note that the server needs the RimWorld tree. Measured
+      wrong on 2026-11-21: Server-linux-x64.zip holds one self-contained RTServer
+      (75,321,290 bytes) which starts with no RimWorld installation, prints
+      "| Server launched", listens on 25555 and writes Configs/, Assets/,
+      Backups/ and Logs/. RimWorld (Steam 294100) is a client requirement only,
+      so the row carries no requires_owned_game. Pinned to tag 26.11.2.1 with
+      both digests; rendered for linux-amd64 and windows-amd64, not
+      runtime-verified (no panel install or stop).
   - name: "Rising Storm 2: Vietnam"
     slug: "rising-storm-2-vietnam"
     module: generic
@@ -4236,25 +4729,43 @@ games:
     slug: "scp-secret-laboratory"
     module: generic
     amp_notes: "Includes EXILED plugin framework support."
-    # Re-checked 2026-11-18 by the continuation card: the "server requires Mono
-    # on Linux" line is the vendor template's own Docker advice
+    # Measured 2026-11-21 on CT 201 (t_c80cfb50). The "server requires Mono on
+    # Linux" line is the vendor template's own Docker advice
     # (Meta.ContainerPolicyReason, with a cubecoders/ampbase:mono-latest image),
-    # not its launch line. That template starts 996560/LocalAdmin directly,
-    # sets LD_LIBRARY_PATH to 996560/linux64 and never invokes mono, so the Mono
-    # claim described the container choice rather than the title. The depots
-    # agree the server is native: 996562 (Linux, 487,678,160 bytes) and 996561
-    # (Windows, 672,040,875) beside the borrowed 1006 (111,284,048), so a Linux
-    # install is 598,962,208 bytes and small enough for the games host. What
-    # kept it out of the rendered batch is the config path: the vendor template
-    # names AppData/config/<port>/config_gameplay.txt, and the game's own Linux
-    # wiki (techwiki.scpslgame.com, "2. Gameplay Config Setup") puts the same
-    # file at ~/.config/SCP Secret Laboratory/config/<port>/config_gameplay.txt
-    # under the user running LocalAdmin - outside the instance, under the
-    # service account's home. A settings descriptor can bind it only once the G0
-    # card that declares a data directory outside the instance lands, and the
-    # install that would confirm the path is worth spending after that, not
-    # before.
-    status: todo
+    # not its launch line: that template starts LocalAdmin directly and never
+    # invokes mono. The depots agree the Linux server is native - 996562
+    # (487,678,160 bytes) beside the borrowed 1006 (111,284,048), and a real
+    # SteamCMD install wrote exactly 598,962,208 bytes with LocalAdmin at the
+    # top of the install directory. The Windows lane borrows 228980 instead of
+    # 1006 and measured 955,991,993 bytes. The config path is settled: a bare
+    # start puts config_gameplay.txt under the service account's
+    # ~/.config/SCP Secret Laboratory/config/<port>/, a hoster_policy.txt with
+    # gamedir_for_configs: true moves it (and LabAPI, logs and the EULA record)
+    # under <instance>/AppData/, and the game's own -configpath argument, which
+    # LocalAdmin forwards after `--`, pins the gameplay config to a fixed
+    # <instance>/config/ - the shape the module uses, because a binding path
+    # cannot carry the port.
+    steam_app_id: 996560
+    runtime:
+      linux: native
+      windows: native
+    install_size_bytes: 598962208
+    status: runtime-verified
+    notes: >-
+      templates/scp-secret-laboratory/module.yaml runs LocalAdmin with the port
+      as a positional argument, hoster_policy.txt and -configpath config making
+      the instance self-contained, ports 7777/udp (game and server list) and
+      7777/tcp (admin query, off by default), a "Waiting for players..." log
+      readiness gate, stdin console with an `exit` stop, and 22 gameplay keys
+      bound in config/config_gameplay.txt. The game's config validator extends a
+      panel-written file and keeps its values; the first start asks the EULA in
+      the console and is answered once per instance. Runtime-verified on Linux
+      x86-64: SteamCMD installed the app, LocalAdmin 2.5.16 (game 14.2.9)
+      reached "Waiting for players..." and shut down through `exit` and SIGINT;
+      the query socket was watched binding 7777 TCP with a valid password and
+      refusing a short one. The Windows depot was installed and its layout read
+      (LocalAdmin.exe at the root, MonoBleedingEdge beside it) but no Windows
+      host ran it.
   - name: "SCUM"
     slug: "scum"
     module: generic
@@ -4294,14 +4805,35 @@ games:
     status: rendered
   - name: "Skyrim Together Reborn"
     slug: "skyrim-together-reborn"
+    # Authored 2026-11-21 by t_1b226fea. Pinned to the project's v1.8.4 GitHub
+    # release (2026-10-22): SkyrimTogether-1.8.4-windows-x64.zip is 166,172,642
+    # bytes with SHA-256 784d54bb…, and its SkyrimTogetherReborn/ folder holds
+    # the server. Measured from it: SkyrimTogetherServer.exe is 875,008 bytes,
+    # STServer.dll 7,322,112 and config/STServer.ini 2,361 - 8,199,481 in all -
+    # and the executable imports only STServer.dll, KERNEL32, ADVAPI32, USER32
+    # and WS2_32, so the Wine lane needs no redistributable and the server needs
+    # no game tree. The release also publishes a native Linux server tarball
+    # (5,253,155 bytes); the module keeps the Windows program so both platforms
+    # share one artifact, one digest and one launch line (docs/games/
+    # skyrim-together-reborn.md records the alternative).
     module: generic
     amp_notes: "Linux support via Wine."
-    # Checked 2026-11-18: the vendor template's Linux executable is
-    # /usr/bin/wine and the server is server/SkyrimTogetherReborn/
-    # SkyrimTogetherServer.exe, so this is a Wine title for a dedicated card.
     runtime:
       linux: wine
-    status: todo
+    install_size_bytes: 8199481
+    status: rendered
+    notes: >-
+      One Windows program on both platforms - under the panel's Wine wrapper on
+      linux-amd64, natively on windows-amd64 - with no winetricks step and no
+      display. The install takes three members out of the release zip; the update
+      takes the same three and skips the operator's config/STServer.ini. 22
+      settings are bound across the file's own sections, and the UDP game port
+      10578 is the allocation written into GameServer.uPort. The server needs no
+      Skyrim Special Edition installation: the release's own Linux server tarball
+      is the same standalone tree, and the game is a client requirement. Tier is
+      rendered: no install, start or stop was run, so whether the server boots
+      with no game tree on disk is the one open fact. Web page:
+      docs/games/skyrim-together-reborn.md.
   - name: "Smalland: Survive the Wilds"
     # The module directory is templates/smalland (id: smalland); the earlier
     # seed slug named the catalogue row only, which left the row pointing at a
@@ -4419,14 +4951,44 @@ games:
     runtime:
       linux: wine
     status: todo
+    notes: >-
+      unsupported — owner decision 2026-11-21 (t_23193a1a): needs
+      winetricks/winescript. The vendor template runs the Windows server through
+      its winescript and this project has no winetricks capability; the owner
+      ruled the title stays unsupported until one exists. Do not invent one
+      inside a module.
   - name: "Space Engineers (Torch API)"
     slug: "space-engineers-torch-api"
-    # Checked 2026-11-18: the vendor template runs the Windows server under /usr/bin/xvfb-run and Wine, so this is a Wine-plus-display title for a dedicated card.
+    # Authored 2026-11-21 by t_4eb744c7. The blocker round 3 left was the Torch
+    # release: the vendor fetches
+    # .../job/Torch/job/master/lastSuccessfulBuild/artifact/bin/torch-server.zip
+    # with no version and no digest. Measured 2026-11-21: the Jenkins job answers
+    # numbered builds, and builds 300/340/350 are still served alongside the
+    # current 351, so a build number is a pin. The module pins build 351
+    # (4,708,502 B, sha256 66502331039a...) and starts Torch with -noupdate,
+    # which is what stops it replacing itself with the vendor's next nightly.
+    # Steam: Tool 298740 (freetodownload 1, oslist windows), content depot 298741
+    # = 8,654,115,379 B plus the borrowed Windows library depot 1004
+    # (67,863,136 B); the module's total adds Torch's 4,708,502 B.
     module: generic
     amp_notes: "Only supported on Windows Server and Linux. Linux support via Wine."
     runtime:
       linux: wine
-    status: todo
+    steam_app_id: 298740
+    install_size_bytes: 8726687017
+    status: rendered
+    notes: >-
+      templates/space-engineers-torch-api/module.yaml installs Tool 298740's
+      Windows depot into 298740/, unpacks the pinned Torch build over it and
+      runs Torch.Server.exe with `-instancepath servers -noupdate -autostart
+      -nogui` under Wine + display on linux-amd64 and natively on windows-amd64;
+      the prefix carries corefonts, vcrun2022 and dotnet48 on win10 with the GDI
+      renderer. The game's own servers/SpaceEngineers-Dedicated.cfg is the
+      settings surface (37 bound elements, in the SessionSettings element and at
+      the document root) plus three Torch.cfg switches. The vendor's three
+      "Mods Workaround" DLL copies are expressed as symlinks on linux-amd64
+      only. Rendered, not installed: the depot is 8.7 GB and no Wine is present
+      on the authoring host.
   - name: "Space Station 14"
     slug: "space-station-14"
     module: generic
@@ -4481,7 +5043,22 @@ games:
     # its depots are 6021-6024 for windows and 6025 for macos, every one with
     # download=0, so an anonymous SteamCMD step cannot fetch it. The title waits
     # for a card that decides how the paid game files are supplied.
-    status: todo
+    steam_app_id: 6020
+    requires_owned_game: steam-owning-account
+    # The Windows depot sum (6021 1,332,353,423 + 6022/6023/6024 at 14,030,
+    # 14,028 and 14,030) plus the 18,308,712-byte OpenJK tree. Depot 6025 is
+    # the macOS build and is not installed.
+    install_size_bytes: 1350704223
+    status: rendered
+    notes: >-
+      Owner decision 2026-11-21 (t_23193a1a): supported, paid game files. The
+      server binary is a JACoders/OpenJK release - the repository has no
+      numbered tag, only a rolling "latest" (2026-09-29) and a 2023 v0.0.0, so
+      the assets are pinned by digest. Steam app 6020 is paid with every depot
+      refusing anonymous download, so the install needs an account that owns it
+      and forces the Windows depots on both hosts; the data is platform-neutral
+      and the server is the native OpenJK build. Rendered for linux-amd64 and
+      windows-amd64, never runtime-verified: no host here owns app 6020.
   - name: "Starbound"
     slug: "starbound"
     module: generic
@@ -4495,26 +5072,62 @@ games:
     install_size_bytes: 1126979394
     status: rendered
     # The Windows build runs from 211820/win64 where the Linux one needs
-    # 211820/linux for ../storage to resolve; `runtime.working_dirs` now names
-    # both, but this module has not been converted to it.
+    # 211820/linux for ../storage to resolve; runtime.working_dirs names both and
+    # the two builds share the one storage/starbound_server.config.
     notes: >-
-      templates/starbound/module.yaml claims linux-amd64 and takes no launch
-      arguments: fourteen keys of 211820/storage/starbound_server.config are
-      bound in place, including the game and RCON sockets, so the file is the
-      only surface. The server rewrites that document on start, so from the
-      second start its own copy is the source of truth.
+      templates/starbound/module.yaml claims linux-amd64 and windows-amd64 and
+      takes no launch arguments: fourteen keys of
+      211820/storage/starbound_server.config are bound in place, including the
+      game and RCON sockets, so the file is the only surface. The Windows build
+      is 211820/win64/starbound_server.exe started from 211820/win64; both lanes
+      are rendered, neither was installed or run. The server rewrites that
+      document on start, so from the second start its own copy is the source of
+      truth.
   - name: "Stardew Valley"
     slug: "stardew-valley"
-    # Checked 2026-11-18: the vendor template runs StardewValley.Server under an X display and needs the paid game files, so it is out of this lane.
+    # Authored 2026-11-21 by t_4eb744c7. Owner decision 2026-11-21 on
+    # t_07f4f7ba: supported with an owning account. Re-read from
+    # api.steamcmd.net on 2026-11-21: app 413150 is common.type "Game" with no
+    # common.freetodownload. Depot 413153 is the Linux build (708,901,690
+    # bytes); 413151 is Windows and 413152 macOS. The module claims linux-amd64
+    # only: the install runs SMAPI 4.5.2's own Linux installer against the game
+    # tree and unpacks the DedicatedServer mod v1.2.8 beside it, and the Windows
+    # lane exists only as the vendor's PowerShell script (expand
+    # internal/windows/install.dat, copy Stardew Valley.deps.json over
+    # StardewModdingAPI.deps.json), which the step vocabulary cannot express. The
+    # launch line is server/StardewModdingAPI with the module-level display: xvfb
+    # the vendor's xvfb-run stands for. T1 stays blocked until an account owning
+    # 413150 is staged.
     module: generic
     amp_notes: null
-    status: todo
+    steam_app_id: 413150
+    requires_owned_game: steam-owning-account
+    # Depot 413153 plus the two pinned releases: SMAPI-4.5.2-installer.zip
+    # 41,889,142 B, DedicatedServer.1.2.8.zip 96,452 B and the release's
+    # config.json 1,172 B.
+    install_size_bytes: 750888456
+    status: rendered
+    notes: >-
+      templates/stardew-valley/module.yaml installs the paid game's Linux depot
+      into server/, runs SMAPI 4.5.2's installer (--install --game-path
+      <instance>/server --no-prompt, gated on the StardewModdingAPI file it
+      writes) and unpacks the DedicatedServer mod v1.2.8 with the release's own
+      config.json over the copy the zip carries. Both releases are pinned by tag,
+      asset and SHA-256; the 38 bound members of
+      Mods/DedicatedServer/config.json are the whole settings surface. Rendering
+      is the only tier: installing needs a Steam account that owns 413150, and
+      none is staged.
   - name: "Starmade"
     slug: "starmade"
     # Checked 2026-11-18: the server is whatever build the publisher index names, unpacked over the previous tree, and the JDK comes from Adoptium at `latest`, so there is no digest to pin and it belongs to a card that decides both.
     module: generic
     amp_notes: null
     status: todo
+    notes: >-
+      unsupported — owner decision 2026-11-21 (t_23193a1a): unpinnable upstream.
+      The server is whatever build the publisher index names, unpacked over the
+      previous tree, and the JDK comes from Adoptium at "latest"; no version or
+      digest to pin.
   - name: "StarRupture"
     slug: "starrupture"
     # Checked 2026-11-18: the vendor template runs the Windows Unreal server under Wine, so this is a Wine title for a dedicated card.
@@ -4612,18 +5225,42 @@ games:
     slug: "stormworks"
     module: generic
     amp_notes: null
-    # Checked 2026-11-18 and left for the Wine lane: app 1247090's server is
-    # server64.exe only, and the vendor template's Linux executable is
-    # /usr/bin/xvfb-run -a wine ./server64.exe with a WINEPREFIX inside the
-    # instance. A Wine module needs the runner, the prefix and the boot step,
-    # which this lane does not build.
-    status: todo
+    # Authored 2026-11-21 by t_2ae25d4c. The server is server64.exe inside the
+    # paid game, not in the free Tool 1247090 (its one depot, 1247091, is 26,624
+    # bytes of Steamworks redistributables). Steam read 2026-11-21: app 573090 is
+    # type Game with no freetodownload and depot 573091 (windows, 64-bit) =
+    # 2,224,579,480 bytes, no borrowed library depot. The module installs the
+    # game's Windows depot into 1247090/ and declares Wine + display: xvfb plus
+    # the two-token launch line `+server_dir "./"`; every rule is an attribute of
+    # server_config.xml's server_data element (socket, save name, seed and
+    # starting island, the day cycle, the damage/unlock switches). Installing
+    # needs a Steam account that owns 573090 (owner decision 2026-11-21,
+    # t_07f4f7ba); no account is staged, so T1 stays blocked.
+    steam_app_id: 573090
+    requires_owned_game: steam-owning-account
+    install_size_bytes: 2224579480
+    runtime:
+      linux: wine
+    status: rendered
+    notes: >-
+      Owner decision 2026-11-21 (t_07f4f7ba): supported with an owning account.
+      Installing needs a Steam account that owns Stormworks (573090): the
+      dedicated server is server64.exe inside the paid game's Windows depot, and
+      Tool 1247090 carries no server content of its own. No install has been
+      attempted because no such account is staged; the page records what is
+      unmeasured.
   - name: "Subnautica (Legacy Nitrox Mod)"
     slug: "subnautica-legacy-nitrox-mod"
     # Checked 2026-11-18: the module would need the paid Subnautica files to build a server tree, so it waits for a card that decides how those are supplied.
     module: generic
     amp_notes: "Game files no longer available on Steam."
     status: todo
+    notes: >-
+      unsupported — owner decision 2026-11-21 (t_23193a1a): the content is no
+      longer obtainable. The mod targets the pre-2.0 Subnautica build, and app
+      264710 now publishes only the public and experimental branches (measured
+      2026-11-21), so an account that owns the game still cannot produce the
+      tree it loads. Paid is supported; unobtainable is not.
   - name: "Subnautica (Nitrox Mod)"
     slug: "subnautica-nitrox-mod"
     # Authored 2026-11-19 as the T0 module templates/subnautica-nitrox-mod.
@@ -4654,21 +5291,41 @@ games:
     amp_notes: "Linux support via Wine."
     runtime:
       linux: wine
-    # Checked 2026-11-18 and left for the Wine lane: the depot's server is a
-    # Windows executable and the vendor template's Linux side wraps it in
-    # xvfb-run wine with a winescript.sh bootstrap.
-    status: todo
+    # Authored 2026-11-21 by t_2ae25d4c on the landed Wine prefix components.
+    # Steam read 2026-11-21: Tool 1362640, freetodownload 1, one content depot
+    # 1362641 (windows, 64-bit) = 962,235,089 bytes and no borrowed library
+    # depot. The player is 1362640/Binaries/Win64/UDK.exe started as
+    # `server coldmap1?steamsockets -Port=<game>`; the vendor's winescript
+    # installs vcrun6, vcrun2019, corefonts, d3dcompiler_43, d3dx9 and dotnet40
+    # on a win7 prefix and wraps the player in xvfb-run, so the module declares
+    # Wine + display: xvfb + those components and windows_version: win7.
+    # Settings live in the three shipped ini files: UDKDedServerSettings.ini
+    # (session, admin logins, web login), UDKEngine.ini (both sockets) and
+    # UDKWeb.ini (the optional web API).
+    steam_app_id: 1362640
+    install_size_bytes: 962235089
+    status: rendered
   - name: "Sunkenland"
     slug: "sunkenland"
     module: generic
     amp_notes: "Linux support via Wine."
     runtime:
       linux: wine
-    # Checked 2026-11-18 and left for the Wine lane: the server is
-    # Sunkenland-DedicatedServer.exe only, and the vendor template runs it under
-    # xvfb-run wine with a WINEPREFIX inside the instance plus a wineboot step and
-    # a junction for the world directory under the user profile.
-    status: todo
+    # Authored 2026-11-21 by t_c677d300 on the landed redirect.wine_user_path.
+    # Steam read 2026-11-21: Tool 2667530, freetodownload 1, one Windows depot
+    # 2667531 = 17,591,233,735 bytes and no borrowed library depot. The player is
+    # started as `wine Sunkenland-DedicatedServer.exe -nographics -batchmode
+    # -logFile ./server.log -port/-publicPort <n> -ip <bind> -worldGuid <guid>
+    # -region <r> -maxPlayerCapacity <n>` (the vendor wraps it in xvfb-run, so
+    # the Wine runtime carries display: xvfb). The server ships no world: the
+    # install redirects drive_c/users/<wine user>/AppData/LocalLow/Vector3
+    # Studio/Sunkenland/Worlds to <instance>/Worlds, then unpacks the publisher's
+    # 1,535-byte sunkenlandworld.zip (sha256 6e4f81ca...ba5d6b51, one
+    # SunkenlandAMP~9280d1af-... directory) into it. There is no settings file;
+    # every value is an argument.
+    steam_app_id: 2667530
+    install_size_bytes: 17591233735
+    status: rendered
   - name: "Sven Co-op"
     slug: "sven-co-op"
     module: generic
@@ -4683,7 +5340,7 @@ games:
     # the store API contradicts — but its content is a depot of the game, and the
     # vendor template asks for a Steam login rather than an anonymous one.
     runtime:
-      linux: native
+      linux: linux32
       windows: native
     steam_app_id: 276060
     install_size_bytes: 2789156061
@@ -4705,6 +5362,11 @@ games:
     runtime:
       linux: wine
     status: todo
+    notes: >-
+      unsupported — owner decision 2026-11-21 (t_23193a1a): needs
+      winetricks/winescript. The vendor template runs the Windows server through
+      its winescript and this project has no winetricks capability; the owner
+      ruled the title stays unsupported until one exists.
   - name: "Synergy"
     slug: "synergy"
     module: generic
@@ -4720,7 +5382,7 @@ games:
     # campaign maps ship in 17522, so the module runs from those. AMP's Metamod
     # and SourceMod option is a plugin layer this module does not install.
     runtime:
-      linux: native
+      linux: linux32
       windows: native
     steam_app_id: 17520
     install_size_bytes: 846697752
@@ -4736,10 +5398,26 @@ games:
       operator's.
   - name: "Tarkov (Fika Mod) (Legacy and 4.0.0+)"
     slug: "tarkov-fika-mod-legacy-and-4-0-0"
-    # Checked 2026-11-18: the vendor template starts server/SPT.Server.exe, a .NET application, and the module would need the paid Escape from Tarkov files and a specific client build, so it waits for a .NET runtime card and a decision on how the game tree is supplied.
     module: generic
     amp_notes: null
-    status: todo
+    # Measured 2026-11-21: SPT 4.0.13 (sp-tarkov/build) ships a 219,807,500-byte
+    # 7z that unpacks to 921,759,134 bytes and needs EFT 0.16.9-40087; Fika
+    # 2.3.5 is a 1,665,628-byte zip. The server is a .NET 9 app, which the
+    # panel's dotnet runtime line covers (9 rolls forward onto the pinned 10).
+    # The game is Steam app 3932890 (87,061,389,318 + 417,669,288 bytes), but a
+    # run needs the older build, so the operator supplies the patched tree.
+    steam_app_id: 3932890
+    requires_owned_game: operator-supplied
+    install_size_bytes: 88403132046
+    status: rendered
+    notes: >-
+      templates/tarkov-fika-mod-legacy-and-4-0-0/module.yaml installs SPT 4.0.13
+      and Fika 2.3.5 into server/EFT on both platforms and leaves the Escape
+      from Tarkov tree to the operator, copied in at the 0.16.9-40087 build SPT
+      requires; the module creates the folder so a first start names the missing
+      tree. Only the 4.0.0+ line is authored - SPT 3.11 is a Node.js source
+      build an install plan cannot express. Tier is rendered: no EFT tree is on
+      this host.
   - name: "Team Fortress 2"
     slug: "team-fortress-2"
     module: generic
@@ -4754,6 +5432,8 @@ games:
     # depot is the game itself, so a host needs about 23 GB free.
     steam_app_id: 232250
     install_size_bytes: 15245763276
+    runtime:
+      linux: linux32
     status: rendered
     notes: >-
       templates/team-fortress-2/module.yaml installs Tool 232250 into 232250/
@@ -4821,7 +5501,7 @@ games:
     # Source modification of a similar name — the app ids and the GoldSrc engine
     # are what this row follows.
     runtime:
-      linux: native
+      linux: linux32
       windows: native
     steam_app_id: 90
     install_size_bytes: 787201109
@@ -4853,18 +5533,42 @@ games:
     status: rendered
   - name: "TerraTech Worlds"
     slug: "terratech-worlds"
-    # Checked 2026-11-18: the vendor template runs the Windows server under a winescript, so this is a Wine title for a dedicated card.
     module: generic
     amp_notes: "Linux support via Wine."
     runtime:
       linux: wine
-    status: todo
+    # Authored 2026-11-21 by t_c677d300 on the landed Wine prefix components.
+    # Steam read 2026-11-21: Tool 2533070, freetodownload 1, content depot
+    # 2533071 = 6,225,612,967 bytes plus the borrowed Windows depot 1004 =
+    # 67,863,136, so a Windows install measures 6,293,476,103 bytes. The player
+    # is TT2/Binaries/Win64/TT2Server-Win64-Shipping.exe started as `TT2 -stdout
+    # -FullStdOutLogOutput`; the vendor recipe runs it under xvfb-run wine and
+    # installs vcrun2022 into the prefix with winetricks, so the module declares
+    # Wine + display: xvfb + prefix.components [vcrun2022]. Every setting is a
+    # member of dedicated_server_config.json (Port, SlotCount, Password,
+    # MaxBackupCount, BackupInterval, ReplacePlanetSettings and the
+    # PlanetSettings.Details rules); readiness is the vendor's LogWorld line.
+    steam_app_id: 2533070
+    install_size_bytes: 6293476103
+    status: rendered
   - name: "TES3MP - The Elder Scrolls III: Morrowind Server"
     slug: "tes3mp-the-elder-scrolls-iii-morrowind-server"
-    # Checked 2026-11-18: the server needs the retail Morrowind data files, which the module cannot download, so it waits for a card that decides how the operator supplies them.
     module: generic
     amp_notes: null
-    status: todo
+    # Measured 2026-11-21: TES3MP 0.8.1 Linux server tar.gz 11,119,060 bytes and
+    # Windows x64 zip 64,798,924 bytes (31,844,382 unpacked). Morrowind's English
+    # content depot 22321 is 1,142,479,546 bytes; the German and French depots
+    # are alternatives, not additions.
+    steam_app_id: 22320
+    requires_owned_game: operator-supplied
+    install_size_bytes: 1174323928
+    status: rendered
+    notes: >-
+      templates/tes3mp-the-elder-scrolls-iii-morrowind-server/module.yaml
+      installs the pinned TES3MP 0.8.1 server and creates server/data, the folder
+      the engine's openmw.cfg reads as its game data; the operator copies the
+      licensed Morrowind Data Files in, because the module cannot download them.
+      Tier is rendered: no Morrowind data files are on this host.
   - name: "The Lord of the Rings: Return to Moria"
     slug: "the-lord-of-the-rings-return-to-moria"
     # Checked 2026-11-18: the vendor template runs MoriaServer-Win64-Shipping.exe under /usr/bin/wine, so this is a Wine title for a dedicated card.
@@ -4967,8 +5671,9 @@ games:
     # cannot drift, and the twelve keys the panel declares are written into that
     # ini in place. Both platform builds are installed by two platform-filtered
     # steamcmd steps into server/. The vendor's extra app-1007 stage (the
-    # Steamworks redistributable) is not expressible with one install_dir and is
-    # recorded in the page instead.
+    # Steamworks redistributable) is left out because the borrowed depots already
+    # carry the runtime library, and a steamcmd step's `target` could name
+    # ProjectWar/Binaries/<platform> if a host shows it is needed.
     steam_app_id: 2334200
     install_size_bytes: 3371538269
     status: rendered
@@ -5002,6 +5707,11 @@ games:
     module: generic
     amp_notes: null
     status: todo
+    notes: >-
+      unsupported — owner decision 2026-11-21 (t_23193a1a): the vendor publishes
+      no Linux server manifest. Tool 412680 lists depot 412682 as linux with no
+      published manifest, so there is no Linux build to install or launch. The
+      legacy server on the same tool keeps its own rendered row.
   - name: "Titanfall 2"
     slug: "titanfall-2"
     # Checked 2026-11-18: the server is the Northstar mod beside the paid Titanfall 2 files, so it waits for a card that decides how both are supplied.
@@ -5009,7 +5719,24 @@ games:
     amp_notes: "Uses Northstar Dedicated Server Mod. Linux support via Wine."
     runtime:
       linux: wine
-    status: todo
+    steam_app_id: 1237970
+    requires_owned_game: steam-owning-account
+    # api.steamcmd.net/v1/info/1237970 on 2026-11-21: twelve content depots
+    # (1237971 at 67,602,196,163 plus eleven of 676-754 MB) and depot 3340991
+    # at 270,091,527 = 75,900,742,989 bytes of game, plus the 233,024,135-byte
+    # Northstar zip and the 148,786-byte stub zip. The shared 228xxx depots are
+    # not counted. At the 1.5x rule this needs about 114 GB free.
+    install_size_bytes: 76133915910
+    status: rendered
+    notes: >-
+      Owner decision 2026-11-21 (t_23193a1a): supported, paid game files.
+      Northstar ships tagged GitHub releases (pinned v1.31.16 by digest, plus
+      the NorthstarStubs v1 zip), the retail Titanfall 2 tree (Steam 1237970,
+      Windows depots only) comes from an account that owns it, and the Windows
+      launcher runs under the existing Wine runtime on Linux with Xvfb - no
+      winetricks step. Rendered for linux-amd64 and windows-amd64 and never
+      runtime-verified: 76 GB needs about 114 GB free and no host here has it,
+      and no account here owns the game.
   - name: "tModLoader (Legacy and 1.4+)"
     slug: "tmodloader-legacy-and-1-4"
     # Checked 2026-11-18 by the .NET batch: the Steam claim below is true of app
@@ -5070,21 +5797,41 @@ games:
     slug: "unreal-tournament-2004"
     module: generic
     amp_notes: null
-    # Checked 2026-11-18: the same shape as unreal-tournament-99 - the server is
-    # System/UCC out of a retail Unreal Tournament 2004 install, with the vendor
-    # template applying a downloaded patch over game files the operator supplies.
-    # Nothing the module could download is the server on its own.
-    status: todo
+    # Measured 2026-11-21: retail app 13230's four public depots are
+    # 1,308,372,447 + 1,770,723,591 + 1,674,872,381 + 1,464,760,835 =
+    # 6,217,730,254 bytes. The module installs only the OldUnreal 3374-rc3 patch
+    # (Linux 59,191,321, Windows 47,460,147 bytes; Linux tree 209,609,350
+    # unpacked), which is an overlay: it carries no Maps, Textures or Sounds.
+    steam_app_id: 13230
+    requires_owned_game: operator-supplied
+    install_size_bytes: 6427339604
+    status: rendered
+    notes: >-
+      templates/unreal-tournament-2004/module.yaml installs the pinned OldUnreal
+      3374-rc3 patch into server/ and the operator copies the retail Unreal
+      Tournament 2004 tree in, then runs Update once to re-apply the patch over
+      it; nothing the module downloads is the server on its own. Tier is
+      rendered: no retail tree is on this host.
   - name: "Unreal Tournament 99"
     slug: "unreal-tournament-99"
     module: generic
     amp_notes: null
-    # Checked 2026-11-18: the engine comes from a versioned OldUnreal release
-    # (OldUnreal-UTPatch469x-Linux-amd64.tar.bz2 on GitHub), which a card could
-    # pin, but the game content is not downloadable at all - the patch is applied
-    # over an install of the retail Unreal Tournament, so a module would need the
-    # operator to upload the game tree first. That decision is not this lane's.
-    status: todo
+    # Measured 2026-11-21: the paid GOTY app 13240 has one public depot,
+    # 701,101,404 bytes. The module installs only the OldUnreal v469e patch
+    # (Linux amd64 75,316,202 bytes, Windows x86 106,165,760 bytes - the Windows
+    # asset GitHub serves is not the size/digest its release API lists), a
+    # 252,054,894-byte Windows tree unpacked, and that is an overlay with no
+    # Maps, Textures or Sounds.
+    steam_app_id: 13240
+    requires_owned_game: operator-supplied
+    install_size_bytes: 953156298
+    status: rendered
+    notes: >-
+      templates/unreal-tournament-99/module.yaml installs the pinned OldUnreal
+      v469e patch into server/ and the operator copies the retail Unreal
+      Tournament tree in, then runs Update once to re-apply the patch over it;
+      nothing the module downloads is the server on its own. Tier is rendered:
+      no retail tree is on this host.
   - name: "Unturned"
     slug: "unturned"
     module: generic
@@ -5098,11 +5845,19 @@ games:
     module: generic
     amp_notes: "Linux support via Wine."
     runtime:
-      linux: wine
-    # Skipped by the Linux-native template lane: the vendor template runs
-    # 1829350\VRisingServer.exe from app 1829350 under Wine (its Linux executable
-    # is /usr/bin/xvfb-run), so it belongs to the Wine lane.
-    status: todo
+      linux: proton
+    # Authored 2026-11-21 by t_c677d300 on the landed Proton display. Steam read
+    # 2026-11-21: Tool 1829350, freetodownload 1, content depot 1829351 public
+    # build = 1,956,640,933 bytes, borrowed Windows depot 1004 = 67,863,136, so a
+    # Windows install measures 2,024,504,069 bytes. The module runs the Windows
+    # player through GE-Proton11-12 with display: xvfb (the vendor recipe wraps
+    # `proton runinprefix` in xvfb-run), starts it as `-persistentDataPath
+    # save-data -lanMode <bool>`, and binds ServerHostSettings.json and
+    # ServerGameSettings.json under save-data/Settings; the console is Source
+    # RCON on 25575. Readiness is a delay (the vendor's is an RCON login).
+    steam_app_id: 1829350
+    install_size_bytes: 2024504069
+    status: rendered
   - name: "Valheim"
     slug: "valheim"
     module: generic
@@ -5143,6 +5898,11 @@ games:
     # source a module can pin; the title waits for a durable versioned server
     # release.
     status: todo
+    notes: >-
+      unsupported — owner decision 2026-11-21 (t_23193a1a): unpinnable upstream.
+      The project publishes rolling weekly/nightly artifacts, and its one
+      versioned Linux build is a GitLab job artifact that expires; there is no
+      durable release to pin.
   - name: "Vintage Story (Legacy and 1.18.8+)"
     slug: "vintage-story-legacy-and-1-18-8"
     module: generic
@@ -5196,6 +5956,12 @@ games:
     runtime:
       linux: wine
     status: todo
+    notes: >-
+      unsupported — owner decision 2026-11-21 (t_23193a1a): needs
+      winetricks/winescript. The Windows Unreal server runs under Wine through
+      the vendor's script, its update plan chains Windrose+ with PowerShell and
+      the repak/retoc asset tools, and no winetricks capability exists.
+      Unsupported until one does.
   - name: "Windward"
     slug: "windward"
     module: generic
@@ -5312,18 +6078,22 @@ games:
     slug: "wurm-unlimited"
     module: generic
     amp_notes: null
-    # Checked 2026-11-18 by the batch-16 card and left for a dedicated card.
-    # The facts are good: Tool 402370 installs anonymously, the launcher is a
-    # native Linux binary, and the depot carries its own JRE
-    # (runtime/jre1.8.0_*/lib/amd64/server/libjvm.so), so no host Java is
-    # needed. The launch is what blocks the claim: WurmServerLauncher starts a
-    # JavaFX/SWT window even in "headless" mode — Wurmpedia documents Xvfb plus
-    # libswt-gtk-3-java and DISPLAY for Linux, and LinuxGSM's own start command
-    # is "xvfb-run ./WurmServerLauncher" — and the panel has no per-instance X
-    # display and would have to own the wrapper's PID to stop the JVM. A module
-    # also has to settle how start=<world> provisions a world: the depot ships
-    # dist/Adventure and dist/Creative as templates, not as live worlds.
-    status: todo
+    # Authored 2026-11-21 by t_2ae25d4c on the landed module-level `display`.
+    # Steam read 2026-11-21: Tool 402370, freetodownload 1, oslist
+    # windows,linux. Linux depots 402371 (229,523,349), 402374 (223,692,460) and
+    # 402375 (217,905,561) plus borrowed 1006 (111,284,048) = 782,405,418 bytes;
+    # the Windows depots 402371/402372/402373 plus 1004 = 654,456,477. The
+    # launcher is native on both platforms (402370/WurmServerLauncher and
+    # WurmServerLauncher.exe) beside its own JRE, so no host Java is needed. It
+    # starts a JavaFX window even in server mode, which is why the module
+    # declares display: xvfb instead of a wrapper; every setting is one
+    # name="value" launch argument (ip, externalport, queryport, servername,
+    # adminpwd, maxplayers, start, epicsettings, pvp, loginserver, homeserver,
+    # homekingdom, serverpassword) and the world is the dist/<mode> directory the
+    # backup covers.
+    steam_app_id: 402370
+    install_size_bytes: 782405418
+    status: rendered
   - name: "Xonotic"
     slug: "xonotic"
     module: generic
@@ -5347,6 +6117,8 @@ games:
     # content it mounts; a host needs about 12 GB free.
     steam_app_id: 17505
     install_size_bytes: 7862602819
+    runtime:
+      linux: linux32
     status: rendered
     notes: >-
       templates/zombie-panic-source/module.yaml installs Tool 17505 into 17505/

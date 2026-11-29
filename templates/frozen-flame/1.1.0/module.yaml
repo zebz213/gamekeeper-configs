@@ -1,0 +1,755 @@
+schema: 1
+id: frozen-flame
+name: Frozen Flame
+version: 1.1.0
+homepage: https://store.steampowered.com/app/715400/
+description: >-
+  Frozen Flame dedicated server, the free Steam Tool app 1348640 beside the game
+  app 715400. The depot is one Unreal shipping build per platform under
+  FrozenFlame/Binaries, and the server takes its name, both sockets and the RCON
+  password on the command line while the world's rules live in
+  FrozenFlame/Saved/Config/LinuxServer/Game.ini, the file the game's own
+  documentation ships an example of. The file sits under a platform-named
+  directory, so every binding names the one the running host reads:
+  LinuxServer for the binary in FrozenFlame/Binaries/Linux, WindowsServer for
+  the one in FrozenFlame/Binaries/Win64. Readiness
+  is the engine line the world logs once it is up for play, and the console is
+  not wired because the server's RCON wants the password prefixed with admin:,
+  which the panel's Source RCON client does not do.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 1348640 lists depot 1348641 for linux and 1348643 for windows, both
+    x86_64 builds of one Unreal project, beside the borrowed Steam client depots
+    1006 and 1004. No arm64 depot is published and nothing here claims one.
+
+# Read from api.steamcmd.net/v1/info/1348640 on 2026-11-18: type Tool,
+# freetodownload 1, public build 11289146 (the candidate branch points at the
+# same build). Depot 1348641 is the Linux build (2,561,590,085 bytes) and the
+# borrowed Linux Steam library depot 1006 from app 1007 is 111,284,048, so a
+# Linux install measures 2,672,874,133 bytes - the figure the catalogue row
+# carries. Depot 1348643 is the Windows build (2,551,873,788) beside 1004
+# (67,863,136), recorded for a future Windows module. The game itself is app
+# 715400.
+steam:
+  app_id: 1348640
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 1348640 }
+  # The bindings write Game.ini on the first save, before the server has run and
+  # created its Saved tree, so the directory is made here; each platform's own
+  # tree gets one.
+  - { type: mkdir, path: FrozenFlame/Saved/Config/LinuxServer, platforms: [linux-amd64] }
+  - { type: mkdir, path: FrozenFlame/Saved/Config/WindowsServer, platforms: [windows-amd64] }
+update:
+  - { type: steamcmd, app_id: 1348640, validate: true }
+
+runtime:
+  executable: FrozenFlame/Binaries/Linux/FrozenFlameServer-Linux-Shipping
+  # The Windows depot carries the same server under Win64; the community
+  # template's App.ExecutableWin names this path.
+  windows_executable: FrozenFlame/Binaries/Win64/FrozenFlameServer-Win64-Shipping.exe
+  # The engine resolves FrozenFlame/Saved against the directory the process
+  # starts in, which is the install root the depot wrote.
+  working_dir: .
+  args:
+    # The game's own documented launcher, which passes switches only: the
+    # vendor's README, the official Pterodactyl egg and the community Docker
+    # image all do. The community AMP template opens with a bare "FrozenFlame"
+    # token; Unreal reads a bare first token as the map URL, and no other
+    # launcher passes one, so it is not repeated here. -log is what makes the
+    # server write the engine log the readiness marker is read from.
+    - "-log"
+    # Timestamps in the host's own timezone rather than UTC.
+    - "-LOCALLOGTIMES"
+    # The name the server is listed under. It is a launch argument, not a
+    # Game.ini key, which is why it carries no file binding below.
+    - "-MetaGameServerName={{ .server_name }}"
+    - "-Port={{ .game_port }}"
+    # The socket Steam queries the server on for its player list.
+    - "-QueryPort={{ .query_port }}"
+    - "-RconPort={{ .rcon_port }}"
+    - "-RconPassword={{ .rcon_password }}"
+  stop:
+    # The world saves through the engine's own shutdown path, so the signal is
+    # SIGTERM with a generous timeout rather than a kill. No console stop is
+    # declared: this module declares no console at all (its RCON wants the
+    # password prefixed with admin: and the panel's client sends it verbatim), so
+    # a stop line has nowhere to go and this build's console stop is unproven.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # The game's own documented defaults: 7777 for game traffic on both protocols,
+  # 25575/udp for Steam queries and 27015/tcp for RCON. The community template
+  # this title's facts came from numbers query and RCON the other way round; the
+  # values here are the ones the game's own README and its port table agree on.
+  #
+  # A port key carries one protocol, so the game port is declared twice on the
+  # same number: `game` is the UDP socket the launch line passes as -Port, and
+  # `game_tcp` is the TCP side the game binds on the same number. Both default to
+  # 7777, so a fresh instance allocates one number for both; moving one without
+  # the other would leave a firewall hole on a port the server does not use.
+  - { key: game, label: Game, protocol: udp, default: 7777 }
+  - { key: game_tcp, label: Game (TCP), protocol: tcp, default: 7777 }
+  - { key: query, label: Steam query, protocol: udp, default: 25575 }
+  - { key: rcon, label: RCON, protocol: tcp, default: 27015 }
+
+variable_groups:
+  - name: Server
+  - name: Rules
+  - name: World
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under, passed as -MetaGameServerName. It is
+      a launch argument: the game does not read it from Game.ini.
+    type: string
+    required: true
+    default: "Frozen Flame Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    flag: -MetaGameServerName
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password for the server's RCON listener, passed as -RconPassword and
+      masked by the panel. The game expects an RCON client to send it prefixed
+      with admin:, which is why this module declares no console transport.
+    type: password
+    required: true
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: server_password
+    label: Join password
+    description: >-
+      Password a player must type to join; empty quotes leave the server open.
+      Written to Game.ini as ServerPassword under
+      [/Script/FrozenFlame.FGameSession], and masked by the panel.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.FGameSession
+      key: ServerPassword
+      write_only: true
+
+  - key: max_players
+    label: Player cap
+    description: >-
+      How many players may be connected at once. Written to Game.ini as
+      MaxPlayers under [/Script/Engine.GameSession]; the game's own value is 10.
+    type: int
+    default: 10
+    group: Server
+    validation: { min: 1, max: 64 }
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Engine.GameSession
+      key: MaxPlayers
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: free_pvp
+    label: PvP against strangers
+    description: >-
+      Whether players who are not friends can damage each other. True is the
+      game's own value. Written to Game.ini as bFreePVP under
+      [/Script/FrozenFlame.GameBalance].
+    type: select
+    options: ["True", "False"]
+    default: "True"
+    group: Rules
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bFreePVP
+
+  - key: drop_equipped_items
+    label: Drop equipped items on death
+    description: >-
+      Whether a player drops what they were wearing when they die. False is the
+      game's own value. Written to Game.ini as bDropEquippedItems.
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: Rules
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bDropEquippedItems
+
+  - key: drop_equipable_items
+    label: Drop equipable items on death
+    description: >-
+      Whether a player drops the weapons and tools they carried when they die.
+      False is the game's own value. Written to Game.ini as bDropEquipableItems.
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: Rules
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bDropEquipableItems
+
+  - key: drop_food_items
+    label: Drop food on death
+    description: >-
+      Whether a player drops the food they carried when they die. False is the
+      game's own value. Written to Game.ini as bDropFoodItems.
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: Rules
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bDropFoodItems
+
+  - key: min_level_to_drop
+    label: Minimum level to drop items
+    description: >-
+      The level a player must reach before the drop rules above apply at all; 0
+      is the game's own value and applies them from the first level. Written to
+      Game.ini as MinimalLevelToDropItemAfterDeath.
+    type: int
+    default: 0
+    group: Rules
+    validation: { min: 0, max: 1000 }
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: MinimalLevelToDropItemAfterDeath
+
+  - key: health_after_respawn
+    label: Health after respawn
+    description: >-
+      The fraction of full health a player starts with after dying; 0.5 is the
+      game's own value. Written to Game.ini as HealthRateAfterRespawn.
+    type: string
+    default: "0.5"
+    group: Rules
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: HealthRateAfterRespawn
+
+  - key: restore_health_on_level_up
+    label: Restore health on level up
+    description: >-
+      Whether levelling up heals the player. True is the game's own value.
+      Written to Game.ini as bRestoreHealthOnLevelUp.
+    type: select
+    options: ["True", "False"]
+    default: "True"
+    group: Rules
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bRestoreHealthOnLevelUp
+
+  - key: level_up_flame_rate
+    label: Flame rate for levelling up
+    description: >-
+      The multiplier on the flame a player must gather before the next level; 1
+      is the game's own value. Written to Game.ini as LevelUpFlameRate.
+    type: string
+    default: "1"
+    group: Rules
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: LevelUpFlameRate
+
+  - key: jump_stamina_cost
+    label: Stamina cost of jumping
+    description: >-
+      Stamina one jump spends; 6 is the game's own value. Written to Game.ini
+      as JumpStaminaCost.
+    type: int
+    default: 6
+    group: Rules
+    validation: { min: 0, max: 1000 }
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: JumpStaminaCost
+
+  - key: sprint_stamina_cost
+    label: Stamina cost of sprinting
+    description: >-
+      Stamina one second of sprinting spends; 1 is the game's own value.
+      Written to Game.ini as SprintStaminaCost.
+    type: string
+    default: "1"
+    group: Rules
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: SprintStaminaCost
+
+  - key: overweight_slowdown_ratio
+    label: Overweight slow-walk threshold
+    description: >-
+      The carry weight, as a multiple of the player's limit, at which sprinting
+      stops; 1 is the game's own value. Written to Game.ini as
+      HalfSlowdownOverweightRatio.
+    type: string
+    default: "1"
+    group: Rules
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: HalfSlowdownOverweightRatio
+
+  - key: overweight_full_stop_ratio
+    label: Overweight full-stop threshold
+    description: >-
+      The carry weight, as a multiple of the player's limit, at which even
+      running and picking items up stop; 1.5 is the game's own value. Written
+      to Game.ini as FullSlowdownOverweightRatio.
+    type: string
+    default: "1.5"
+    group: Rules
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: FullSlowdownOverweightRatio
+
+  - key: teleport_while_overweight
+    label: Allow teleporting while overweight
+    description: >-
+      Whether an overloaded player may still teleport. False is the game's own
+      value. Written to Game.ini as bIsAllowedToTeleportWithOverweight.
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: Rules
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bIsAllowedToTeleportWithOverweight
+
+  - key: glide_while_overweight
+    label: Allow gliding while overweight
+    description: >-
+      Whether an overloaded player may still glide. False is the game's own
+      value. Written to Game.ini as bIsAllowedToGlideWithOverweight.
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: Rules
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bIsAllowedToGlideWithOverweight
+
+  - key: armor_durability_on_death
+    label: Armour durability lost on death
+    description: >-
+      How much armour durability a death costs; 5 is the game's campaign value
+      and 25 its survival value, which is the example its own Game.ini ships.
+      Written to Game.ini as ArmorDurabilityReducementAfterDeath.
+    type: int
+    default: 25
+    group: Rules
+    validation: { min: 0, max: 100 }
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: ArmorDurabilityReducementAfterDeath
+
+  - key: weapon_durability_cost
+    label: Weapon durability loss speed
+    description: >-
+      How fast a weapon loses durability with use; 0.3 is the campaign value and
+      0.5 the survival one its own Game.ini ships. Written to Game.ini as
+      DefaultWeaponDurabilityCost.
+    type: string
+    default: "0.5"
+    group: Rules
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: DefaultWeaponDurabilityCost
+
+  - key: monsters_health_multiplier
+    label: Monster health multiplier
+    description: >-
+      Multiplies every creature's health; 1 is the game's own value. Written to
+      Game.ini as MonstersHealthMultiplier.
+    type: string
+    default: "1"
+    group: Rules
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: MonstersHealthMultiplier
+
+  - key: monsters_damage_multiplier
+    label: Monster damage multiplier
+    description: >-
+      Multiplies every creature's damage; 1 is the game's own value. Written to
+      Game.ini as MonstersDamageMultiplier.
+    type: string
+    default: "1"
+    group: Rules
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: MonstersDamageMultiplier
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: duration_of_day
+    label: Day length
+    description: >-
+      Seconds one in-game day lasts; 3600 is the game's own value. Written to
+      Game.ini as DurationOfDay.
+    type: int
+    default: 3600
+    unit: seconds
+    group: World
+    validation: { min: 60, max: 86400 }
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: DurationOfDay
+
+  - key: decay_threshold
+    label: Weather decay floor
+    description: >-
+      The durability weather decay stops at, so a building is damaged but never
+      destroyed by it; 0 is the survival value and 0.5 the campaign one.
+      Written to Game.ini as DecayThreshold.
+    type: string
+    default: "0"
+    group: World
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: DecayThreshold
+
+  - key: invulnerable_modules
+    label: Buildings never decay
+    description: >-
+      Stops weather decay damaging player buildings at all. False is the game's
+      own value. Written to Game.ini as bInvulnerableModules.
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: World
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bInvulnerableModules
+
+  - key: no_module_cost
+    label: Build without material costs
+    description: >-
+      Lets players place building modules without paying their material cost.
+      False is the game's own value. Written to Game.ini as bNoModuleCost.
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: World
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bNoModuleCost
+
+  - key: limitless_support
+    label: Build without support rules
+    description: >-
+      Lifts the support restrictions on building, so a module no longer needs
+      ground or a neighbouring piece under it. False is the game's own value.
+      Written to Game.ini as bLimitlessSupport.
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: World
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bLimitlessSupport
+
+  - key: demolish_resource_return
+    label: Resources returned when demolishing
+    description: >-
+      The share of a module's cost a player gets back when demolishing it; 0.5
+      is the game's own value. Written to Game.ini as
+      bDemolishResourceDropMultiplier, which despite the b is a fraction.
+    type: string
+    default: "0.5"
+    group: World
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bDemolishResourceDropMultiplier
+
+  - key: ownership_required_to_demolish
+    label: Only the owner can demolish
+    description: >-
+      Requires ownership before a module may be destroyed with the demolition
+      hammer. True is the game's own value. Written to Game.ini as
+      bDisallowToDestroyModulesWithoutOwnership.
+    type: select
+    options: ["True", "False"]
+    default: "True"
+    group: World
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bDisallowToDestroyModulesWithoutOwnership
+
+  - key: only_one_sentinel
+    label: One sentinel per player
+    description: >-
+      Allows a single sentinel per player. True is the game's own value.
+      Written to Game.ini as bOnlyOneSentinelAllowed.
+    type: select
+    options: ["True", "False"]
+    default: "True"
+    group: World
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bOnlyOneSentinelAllowed
+
+  - key: require_active_sentinel
+    label: Build only inside a sentinel's radius
+    description: >-
+      Restricts building to the radius of an active sentinel. False is the
+      game's own value. Written to Game.ini as
+      bRequireActiveSentinelForBuildingMode.
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: World
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bRequireActiveSentinelForBuildingMode
+
+  - key: sentinel_radius_multiplier
+    label: Sentinel protection radius
+    description: >-
+      Multiplies the protection radius of a sentinel; 1 is the game's value
+      when the key is absent, which is how its example file ships it. Written
+      to Game.ini as SentinelRadiusMultiplier.
+    type: string
+    default: "1"
+    group: World
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: SentinelRadiusMultiplier
+
+  - key: players_damage_buildings
+    label: Players can damage buildings
+    description: >-
+      Whether players can damage other players' buildings. True is the game's
+      own value. Written to Game.ini as bAllowPlayersToDamageBuildings.
+    type: select
+    options: ["True", "False"]
+    default: "True"
+    group: World
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bAllowPlayersToDamageBuildings
+
+  - key: creatures_damage_buildings
+    label: Creatures can damage buildings
+    description: >-
+      Whether the world's creatures can damage player buildings. False is the
+      game's own value. Written to Game.ini as bAllowCreaturesToDamageBuildings.
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: World
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bAllowCreaturesToDamageBuildings
+
+  - key: ignore_difficulty
+    label: Ignore difficulty settings
+    description: >-
+      Ignores the difficulty settings, which the game documents as a local
+      co-op option. False is the game's own value. Written to Game.ini as
+      bIgnoreDifficulty.
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: World
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bIgnoreDifficulty
+
+  - key: disable_item_requirements
+    label: Ignore item level requirements
+    description: >-
+      Removes the level requirement from equipping and using items. False is
+      the game's value when the key is absent, which is how its example file
+      ships it. Written to Game.ini as bDisableItemRequirements.
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: Rules
+    file:
+      path: FrozenFlame/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: FrozenFlame/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/FrozenFlame.GameBalance
+      key: bDisableItemRequirements
+
+health:
+  # Readiness is the world-load line the engine logs once the level is playable;
+  # the sockets are up before it, so a probe would report a server that cannot
+  # take a player. The wording is the engine's own LogWorld summary and the
+  # marker a community egg for this title waits on; it was not measured here.
+  type: none
+  log_pattern: 'LogWorld: Bringing up level for play took'
+  interval: 1s
+  ready_timeout: 10m
+
+console:
+  # The server answers RCON, but its client authentication expects the password
+  # prefixed with admin: (its own README says so), and this panel's Source RCON
+  # client sends the stored password verbatim. Declaring the transport would
+  # offer a console that always fails to authenticate, so it is a recorded gap
+  # rather than a broken button.
+  mode: none
+
+backup:
+  # The depot is re-downloadable; what an operator cannot get back is the world
+  # under SaveGames and the Game.ini the panel edits.
+  include:
+    - FrozenFlame/Saved/SaveGames
+    # The parent covers whichever platform directory this host has; the other
+    # platform's copy is absent and skipped.
+    - FrozenFlame/Saved/Config
+  exclude:
+    - FrozenFlame/Saved/Logs

@@ -1,0 +1,416 @@
+schema: 1
+id: impostor-among-us
+name: Impostor (Among Us)
+version: 1.0.1
+homepage: https://github.com/Impostor/Impostor
+description: >-
+  Impostor, the private server for Among Us. It is not a Steam app: the vendor
+  publishes a .NET release on its own GitHub releases, so the install is a
+  pinned download rather than a SteamCMD step. The release is a
+  framework-dependent single-file build — one Impostor.Server host with the
+  managed assemblies bundled inside it and no Impostor.Server.dll on disk — so
+  the module declares the panel's .NET 10 ASP.NET Core runtime, which the panel
+  installs beside the game and points the host at with DOTNET_ROOT. One port
+  serves both protocols: Among Us asks the TCP HTTP service where the game is
+  and then plays over UDP, so 22023 is allocated for TCP and UDP together. The
+  server reads config.json at startup and writes it back on a save; the panel
+  binds the operator-facing keys of it and leaves the anti-cheat tuning it does
+  not expose to the file manager. Readiness is the matchmaker line the server
+  prints once the UDP socket is open.
+platforms: [linux-amd64, linux-arm64, windows-amd64]
+arm64:
+  status: supported
+  notes: >-
+    Measured on the vendor's linux-arm64 asset of v1.10.10
+    (Impostor-Server_1.10.10_linux-arm64.tar.gz, 649,824 bytes, sha256
+    9af6f001…4b0a) with Microsoft's linux-arm64 ASP.NET Core runtime 10.0.15
+    pinned in internal/runtimes. The tarball has the same layout as the x86_64
+    one — Impostor.Server at the archive root, mode 0700, beside config.json — so
+    the executable path and the launch line are unchanged and
+    runtime.executables is not needed. There was no arm64 host, so it ran under
+    qemu-aarch64 10.0.13 on a Debian 13 amd64 machine with a hand-built arm64
+    sysroot: the arm64 dotnet host answered --list-runtimes with both shared
+    frameworks; a start from the instance root with only DOTNET_ROOT set logged
+    "Starting Impostor v1.10.10", the matchmaker line "Matchmaker is listening on
+    0.0.0.0:22133", the plugin scan, and "Now listening on: http://0.0.0.0:22134";
+    ss showed UDP 22133 and TCP 22134 on the process and curl answered 200 with
+    the vendor's banner; SIGTERM printed the shutdown lines and released both
+    sockets. Not measured: an Among Us client joining, and any native arm64 host.
+
+# Read from github.com/Impostor/Impostor releases on 2026-11-18: v1.10.10 is the
+# newest tag (published 2026-11-16) and the newest non-prerelease. The release
+# publishes linux-arm, linux-arm64, linux-x64, osx-x64 and win-x64 server
+# archives; this module installs linux-x64, linux-arm64 and win-x64. Every
+# archive ships its files at the archive root — no wrapping directory, so
+# strip_components is 0 on all three — and each carries config.json, which is why
+# an in-place update would reset the operator's settings and why this module
+# declares none.
+
+# The release is framework-dependent. Its embedded runtimeconfig asks for
+# Microsoft.NETCore.App 10.0.0 and Microsoft.AspNetCore.App, so the module
+# declares the 10.0 line and the ASP.NET Core archive: that archive carries both
+# shared frameworks, while the base runtime carries only the first. The panel
+# pins the patch (10.0.15 today) per platform in internal/runtimes, arm64
+# included.
+runtimes:
+  - kind: dotnet
+    versions: [10]
+    framework: aspnetcore
+
+runtime:
+  # The seed's executable names, checked against the archives: the Linux tarball
+  # holds Impostor.Server (1,270,989 bytes, mode 0700) and the Windows zip holds
+  # Impostor.Server.exe (1,510,409 bytes).
+  executable: Impostor.Server
+  windows_executable: Impostor.Server.exe
+  # The seed carries no working directory and the server resolves config.json,
+  # plugins/ and libraries/ against the process's current directory: measured,
+  # a start in the instance root logged "Content root path: <instance root>".
+  working_dir: .
+  # No launch flags: the seed's command line is both of AMP's placeholders and
+  # nothing else, and the release's own docs start the binary bare.
+  #
+  # DOTNET_ROOT is the whole runtime story, and the panel sets it: the apphost
+  # resolves the shared frameworks from it, and a relative value is ignored by
+  # the host (measured: the same start logs "DOTNET_ROOT = <not set>"). The
+  # panel's value is the instance's absolute runtime/dotnet-10-aspnetcore
+  # directory, so this module no longer names install_dir at all.
+  stop:
+    # Measured on Linux: SIGTERM ran the host's shutdown path ("Application is
+    # shutting down...", then "Matchmaker is shutting down!") and released both
+    # sockets in under a second. The timeout is for a slow plugin, not for the
+    # measured stop.
+    signal: SIGTERM
+    timeout: 30s
+  # Measured: the matchmaker line arrives in well under a second on a cold
+  # install; this keeps the supervisor from reporting a process that died
+  # inside its first second as running.
+  ready_delay: 3s
+
+ports:
+  # The game traffic is UDP 22023 and the HTTP service Among Us asks where to
+  # play is TCP 22023: the vendor's own docs say Impostor "uses port 22023
+  # using both the TCP and UDP protocols", and both keys of the shipped
+  # config.json default to that number. Two keys, one default.
+  - { key: game, label: Game traffic, default: 22023, protocol: udp }
+  - { key: http, label: Matchmaking HTTP, default: 22023, protocol: tcp }
+
+variable_groups:
+  - name: Server
+  - name: Network
+  - name: Anti-cheat
+  - name: Timeouts
+  - name: Compatibility
+  - name: Debug
+
+variables:
+  # ---- config.json, "Server" ----
+  - key: public_ip
+    label: Public IP or host name
+    description: >-
+      The address Among Us clients are told to connect to, as an IPv4 address or
+      a host name. This is the one value a server cannot do without: measured, a
+      start with the shipped 127.0.0.1 logs three error lines ("Your PublicIp is
+      set to the default value of 127.0.0.1") and only a client on the host
+      itself can reach it. A host name is resolved to an IPv4 address at start.
+    type: string
+    required: true
+    group: Server
+    validation:
+      max_length: 253
+      pattern: '^[A-Za-z0-9][A-Za-z0-9.-]*$'
+    file: { path: config.json, format: json, section: Server, key: PublicIp }
+  - key: listen_ip
+    label: Listen address
+    description: >-
+      Interface the game traffic is bound to. 0.0.0.0 is every interface and is
+      what a panel-managed host wants; set a single address only on a machine
+      with several. The vendor's own advice is to leave the game listener on
+      0.0.0.0 even behind a reverse proxy, because proxying UDP is not
+      supported.
+    type: string
+    default: 0.0.0.0
+    group: Network
+    validation:
+      max_length: 253
+      pattern: '^[A-Za-z0-9][A-Za-z0-9.:-]*$'
+    file: { path: config.json, format: json, section: Server, key: ListenIp }
+  - key: listen_port
+    label: Game port (UDP)
+    description: >-
+      UDP port the matchmaker binds and the port clients are told to play on.
+      The panel allocates it and writes it into ListenPort on create and on
+      every start, so the number the firewall lists, the number the conflict
+      check reserved and the number the server binds are one number. Read-only
+      in the form.
+    type: int
+    port: game
+    group: Server
+    file: { path: config.json, format: json, section: Server, key: ListenPort }
+  - key: public_port
+    label: Public game port (UDP)
+    description: >-
+      The UDP port clients are told to use, which the panel sets to the same
+      allocation as the listen port — measured, a server with ListenPort and
+      PublicPort at 22123 logged "Matchmaker is listening on ...:22123, the
+      public server ip is ...:22123". A router or firewall that rewrites the
+      external port to a different number is the one case this cannot express:
+      the panel's model is one allocated number end to end, so such a host is
+      edited in the file manager instead.
+    type: int
+    port: game
+    group: Server
+    file: { path: config.json, format: json, section: Server, key: PublicPort }
+
+  # ---- config.json, "HttpServer" ----
+  - key: http_enabled
+    label: Enable the HTTP service
+    description: >-
+      Serve the HTTP matchmaking endpoint Among Us contacts before it plays.
+      Since Among Us 16.0.5 that endpoint must be HTTPS, so a public server runs
+      it behind a reverse proxy; turning it off leaves a server that answers
+      only players who were already given the region file and a direct address.
+      Measured: with it off the server binds UDP only and still prints the
+      readiness line, which is why readiness is a log match and not a TCP probe.
+    type: bool
+    default: true
+    group: Network
+    file: { path: config.json, format: json, section: HttpServer, key: Enabled }
+  - key: http_listen_ip
+    label: HTTP listen address
+    description: >-
+      Interface the HTTP service is bound to. 127.0.0.1 is the recommended
+      value behind a reverse proxy, so nothing reaches the service except
+      through it; 0.0.0.0 exposes the plain-HTTP port directly to the internet.
+    type: string
+    default: 0.0.0.0
+    group: Network
+    validation:
+      max_length: 253
+      pattern: '^[A-Za-z0-9][A-Za-z0-9.:-]*$'
+    file: { path: config.json, format: json, section: HttpServer, key: ListenIp }
+  - key: http_listen_port
+    label: HTTP port (TCP)
+    description: >-
+      TCP port the HTTP service listens on — the same 22023 the game traffic
+      uses, on the other protocol. The panel allocates it and writes it into
+      the file, so the TCP number a reverse proxy forwards to is the number the
+      instance reserved. Read-only in the form.
+    type: int
+    port: http
+    group: Network
+    file: { path: config.json, format: json, section: HttpServer, key: ListenPort }
+
+  # ---- config.json, "AntiCheat" ----
+  - key: anticheat_enabled
+    label: Enable anti-cheat
+    description: >-
+      Run the server-side checks that can kick and ban a cheating player. The
+      vendor's note is that the checks are tuned on the vanilla game, so a
+      server hosting client-side mods may want this off and compatibility
+      loosened with it.
+    type: bool
+    default: true
+    group: Anti-cheat
+    file: { path: config.json, format: json, section: AntiCheat, key: Enabled }
+  - key: ban_ip_from_game
+    label: Ban the address, not just the game
+    description: >-
+      With anti-cheat on, a caught player is banned from the game rather than
+      only kicked; the address ban keeps them out of later games on this
+      server. Turning it off makes every catch a kick.
+    type: bool
+    default: true
+    group: Anti-cheat
+    file: { path: config.json, format: json, section: AntiCheat, key: BanIpFromGame }
+  - key: allow_cheating_hosts
+    label: Allow cheating hosts
+    description: >-
+      Whether a game's host may ignore server authority. "Never" forbids it,
+      "Always" allows it, and "IfRequested" allows it only for hosts that
+      connect with the disable-server-authority flag set. The vendor ships
+      Never and does not recommend the other two.
+    type: select
+    default: Never
+    options: [Never, Always, IfRequested]
+    group: Anti-cheat
+    file: { path: config.json, format: json, section: AntiCheat, key: AllowCheatingHosts }
+  - key: packet_size_limit
+    label: Packet size limit (bytes)
+    description: >-
+      Largest network message the server accepts, checked when packet-size
+      checks are on. The shipped 1203 is the official servers' own limit: a
+      Hazel packet must stay under 1204 bytes, headers excluded. Raising it
+      lets clients send more than the vanilla game does, which is what a mod
+      that needs bigger messages would ask for; lowering it refuses traffic the
+      game sends.
+    type: int
+    default: 1203
+    group: Anti-cheat
+    validation:
+      min: 1
+      max: 1203
+    file: { path: config.json, format: json, section: AntiCheat, key: PacketSizeLimit }
+
+  # ---- config.json, "Timeout" ----
+  - key: spawn_timeout
+    label: Spawn timeout
+    description: >-
+      How long the server waits for a client to spawn before it drops it, in
+      milliseconds. The shipped 2500 is two and a half seconds; a client on a
+      slow link that the server keeps dropping is the case to raise it for.
+    type: int
+    default: 2500
+    unit: milliseconds
+    group: Timeouts
+    validation:
+      min: 0
+      max: 60000
+    file: { path: config.json, format: json, section: Timeout, key: SpawnTimeout }
+  - key: connection_timeout
+    label: Connection timeout
+    description: >-
+      How long the server keeps a connection that has sent nothing, in
+      milliseconds. The shipped 2500 matches the spawn timeout; raise both
+      together for players on a slow link.
+    type: int
+    default: 2500
+    unit: milliseconds
+    group: Timeouts
+    validation:
+      min: 0
+      max: 60000
+    file: { path: config.json, format: json, section: Timeout, key: ConnectionTimeout }
+
+  # ---- config.json, "Compatibility" ----
+  - key: allow_future_versions
+    label: Allow future game versions
+    description: >-
+      Let a game version newer than this release was built for join. The vendor
+      calls it unsupported and says it can misbehave when Among Us changes
+      something structural; it is useful in the days after a small patch.
+    type: bool
+    default: false
+    group: Compatibility
+    file: { path: config.json, format: json, section: Compatibility, key: AllowFutureGameVersions }
+  - key: allow_host_authority
+    label: Allow hosts to disable server authority
+    description: >-
+      Accept the client-side option some Among Us mods offer that turns parts
+      of the server-authoritative model off. The vendor does not recommend it:
+      those code paths are less tested and have bugs the Impostor side cannot
+      fix.
+    type: bool
+    default: false
+    group: Compatibility
+    file: { path: config.json, format: json, section: Compatibility, key: AllowHostAuthority }
+  - key: allow_version_mixing
+    label: Allow version mixing
+    description: >-
+      Let players on different Among Us versions share one lobby even when the
+      Impostor release has not marked those versions compatible. The shipped
+      value is off; on is a debugging aid for a server whose players have not
+      all updated.
+    type: bool
+    default: false
+    group: Compatibility
+    file: { path: config.json, format: json, section: Compatibility, key: AllowVersionMixing }
+
+  # ---- config.json, "Debug" ----
+  - key: game_recorder
+    label: Enable the game recorder
+    description: >-
+      Record games for debugging. The vendor describes it as a development
+      tool; the recordings land in the directory set by GameRecorderPath, which
+      this module leaves to the file manager because it is only meaningful with
+      the recorder on.
+    type: bool
+    default: false
+    group: Debug
+    file: { path: config.json, format: json, section: Debug, key: GameRecorderEnabled }
+
+install:
+  # The release is a GitHub asset, so there is no Steam app to ask for a build:
+  # the tag and the digest are the pin. Every digest was checked by downloading
+  # the asset of v1.10.10 and hashing it, and each matches the release API's own
+  # sha256 (the three Linux and Windows archives on 2026-11-18 and 2026-11-20).
+  - type: download
+    platforms: [linux-amd64]
+    url: "https://github.com/Impostor/Impostor/releases/download/v1.10.10/Impostor-Server_1.10.10_linux-x64.tar.gz"
+    path: .dist/impostor-linux.tar.gz
+    sha256: "39362bc4fe5f09098fb60140be8ea55ca05a4c020a06a2a6e594269b71b0905d"
+  - type: download
+    platforms: [linux-arm64]
+    url: "https://github.com/Impostor/Impostor/releases/download/v1.10.10/Impostor-Server_1.10.10_linux-arm64.tar.gz"
+    path: .dist/impostor-linux-arm64.tar.gz
+    sha256: "9af6f001135fb5b94746f8131fa4eba8d0dc80cfa19d593d743c96a7efeb4b0a"
+  - type: download
+    platforms: [windows-amd64]
+    url: "https://github.com/Impostor/Impostor/releases/download/v1.10.10/Impostor-Server_1.10.10_win-x64.zip"
+    path: .dist/impostor-windows.zip
+    sha256: "a53189f03dcc822e2dbf07027197ebbda112642c0ea5322ebc1abaca911124e9"
+  # The archives' root is the server tree: the Linux tarballs are seven files
+  # each (Impostor.Server, config.json, two .pdb, two .xml, one staticwebassets
+  # list) and the Windows zip is eleven, so all three extract at the instance root
+  # with strip_components 0. That root is also where the server looks for
+  # config.json, plugins/ and libraries/. The arm64 tarball carries the same
+  # seven files at the same paths, so the launch line is the same on both Linux
+  # architectures.
+  - type: extract
+    platforms: [linux-amd64]
+    archive: .dist/impostor-linux.tar.gz
+    path: .
+  - type: extract
+    platforms: [linux-arm64]
+    archive: .dist/impostor-linux-arm64.tar.gz
+    path: .
+  - type: extract
+    platforms: [windows-amd64]
+    archive: .dist/impostor-windows.zip
+    path: .
+  # The runtime is not in this plan: the module declares dotnet 10 with the
+  # ASP.NET Core framework, and the panel prepends the download and extract
+  # steps that declaration generates into runtime/dotnet-10-aspnetcore. The
+  # archive carries both Microsoft.NETCore.App and Microsoft.AspNetCore.App,
+  # which is what the apphost's embedded runtimeconfig names.
+  # The server loads external assemblies from these two directories relative to
+  # its working directory; the Windows zip ships them empty and the Linux
+  # tarball does not. Creating both gives a plugin a home and the backup
+  # something to include on an instance that never ran.
+  - { type: mkdir, path: plugins }
+  - { type: mkdir, path: libraries }
+
+# There is deliberately no update plan. The panel's extract step replaces
+# existing files and both release archives carry config.json at the path the
+# operator edits, so an in-place update would reset every setting — including
+# the ones this module does not bind. Moving to a new Impostor release is a
+# module change (new tag, new digests, new .NET patch) followed by a fresh
+# instance; the page says so.
+
+console:
+  # The server reads nothing from standard input: it is an ASP.NET Core host
+  # that prints "Press Ctrl+C to shut down" and offers no command prompt.
+  # Declaring stdin would put an input box on a page nothing consumes.
+  mode: none
+
+health:
+  # Measured readiness line, printed once the UDP socket is open:
+  # "[07:07:17 INF] Matchmaker is listening on 127.0.0.1:22123, the public
+  # server ip is 10.1.2.3:22123." The Serilog timestamp prefixes the line, so
+  # the pattern is not anchored; the shutdown line says "Matchmaker is shutting
+  # down!" and does not match it. No probe: there is no A2S or other query
+  # protocol on either port, and the HTTP service can be switched off, so a TCP
+  # check would fail a server that is serving players.
+  type: none
+  log_pattern: 'Matchmaker is listening on '
+  ready_timeout: 2m
+
+backup:
+  # Everything an operator cannot re-download from the pinned release: the
+  # settings file the server reads and writes, and the plugin and library
+  # directories a server may have filled. The server itself and dotnet/ are
+  # the install.
+  include:
+    - config.json
+    - plugins
+    - libraries

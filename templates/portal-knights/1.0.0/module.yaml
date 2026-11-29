@@ -1,0 +1,311 @@
+schema: 1
+id: portal-knights
+name: "Portal Knights"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/374040/Portal_Knights/
+description: >-
+  Portal Knights' dedicated server, pk_dedicated_server.exe, ships inside the
+  paid game (374040) as a zip the depot carries, so the install takes the game's
+  Windows depot, unpacks dedicated_server.zip in place and the instance needs a
+  Steam account that owns the game. The program is a 64-bit Windows build, so
+  the panel runs it natively on Windows and under Wine with an Xvfb display on
+  Linux. One JSON document, server_config.json, is the whole settings surface:
+  the basic server data (name, address, socket, save folder), the gameplay mode
+  and universe size, and the three credential blocks -- admin, user and guest --
+  each with its own password and permission flags.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Game 374040's one content depot, 374041, is an x86_64 Windows tree and the
+    app borrows no library depot. There is no arm64 build and no arm64 Windows
+    host in the estate, and an arm64 Linux host would need Wine plus an x86_64
+    emulation layer under a build that was never tested that way. No arm64
+    platform is claimed.
+
+# Game 374040 is "Portal Knights", type Game, with no freetodownload, so the
+# install needs a Steam account that owns it (owner decision 2026-11-21,
+# t_07f4f7ba). api.steamcmd.net/v1/info/374040 read 2026-11-21: one content
+# depot, 374041 (windows, 64-bit), 11,030,638,396 bytes and no borrowed library
+# depot. The dedicated server is not a Steam Tool: the zip inside the game's
+# depot is the only distribution.
+steam:
+  app_id: 374040
+  install_dir: 374040
+install:
+  - { type: steamcmd, force_platform: windows }
+  # The depot ships the server as a zip beside the game tree; the vendor recipe
+  # unpacks it in place before the first start.
+  - { type: extract, archive: 374040/dedicated_server.zip, path: 374040, existing: replace }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+  - { type: extract, archive: 374040/dedicated_server.zip, path: 374040, existing: replace }
+
+# Both platforms run the same Windows program; the Linux lane wraps it with Wine
+# and seats the display its renderer opens. The vendor recipe initialises the
+# prefix but installs no Windows component, so the module declares none.
+runtimes:
+  - kind: wine
+    display: xvfb
+    platforms: [linux-amd64]
+
+runtime:
+  executable: 374040/pk_dedicated_server.exe
+  windows_executable: 374040/pk_dedicated_server.exe
+  working_dir: 374040
+  env:
+    SteamAppId: "374040"
+    WINEDEBUG: "-all"
+  args:
+    # The server takes its settings document and a log file from the launch
+    # line and reads nothing else. Both paths are relative to the working
+    # directory, which is the directory the program sits in.
+    - "-config"
+    - "server_config.json"
+    - "-log"
+    - "Server.log"
+  # The server closes on an OS close (the vendor's exit method), so the panel's
+  # signal is the same door.
+  stop:
+    signal: SIGTERM
+    timeout: 45s
+
+ports:
+  # One UDP socket carries the game. The vendor template declares the same
+  # single port, and the launch line names no number: the allocation reaches the
+  # server through server_config.json.
+  - { key: game, label: Game, default: 28001, protocol: udp }
+
+health:
+  # The server prints this line once its session is up and joinable; it is the
+  # vendor template's ready expression, so it is this module's only gate. A
+  # first start generates the universe, so the wait is generous.
+  type: none
+  log_pattern: "^.*'ReadyToServe'::Execute .*$"
+  ready_timeout: 10m
+
+console:
+  # The server reads console commands on standard input (the vendor template's
+  # admin method is STDIO).
+  mode: stdin
+
+backup:
+  # The save tree the server writes under the save folder the settings document
+  # names, and the document itself.
+  include:
+    - 374040/savedata
+    - 374040/server_config.json
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Admin
+  - name: Players and guests
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server lists itself under.
+    type: string
+    default: "Portal Knights Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: 374040/server_config.json, format: json, section: basicServerData, key: name }
+
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The address the server listens on. 0.0.0.0 listens on every interface.
+    type: string
+    default: "0.0.0.0"
+    group: Server
+    validation:
+      pattern: '^(\d{1,3}\.){3}\d{1,3}$'
+    file: { path: 374040/server_config.json, format: json, section: basicServerData, key: ipv4 }
+
+  - key: listen_port
+    label: Game port
+    description: >-
+      The UDP socket the server binds, written to `basicServerData.port`.
+    type: int
+    group: Server
+    port: game
+    file: { path: 374040/server_config.json, format: json, section: basicServerData, key: port }
+
+  - key: save_folder
+    label: Save folder
+    description: >-
+      Where the server writes its universe, relative to the directory the
+      program runs from. It is the server's own path and the backup covers the
+      module's `./savedata` default, so a value that points elsewhere is a world
+      the backup does not take.
+    type: string
+    default: "./savedata"
+    group: Server
+    validation:
+      max_length: 120
+      pattern: '^\.?/?[A-Za-z0-9_./-]+$'
+    file: { path: 374040/server_config.json, format: json, section: basicServerData, key: saveFolderPath }
+
+  - key: hide_console_window
+    label: Hide the server console window
+    description: >-
+      Hides the program's own console window on Windows. The panel reads the
+      process's standard output either way, so this only changes what a desktop
+      session shows.
+    type: bool
+    default: false
+    group: Server
+    file: { path: 374040/server_config.json, format: json, section: "", key: hideConsoleWindow }
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: gameplay_mode
+    label: Gameplay mode
+    description: >-
+      Adventure is the campaign rule set and Creative the building one.
+    type: select
+    default: Adventure
+    options: [Adventure, Creative]
+    group: World
+    file: { path: 374040/server_config.json, format: json, section: "", key: gameplayMode }
+
+  - key: universe_size
+    label: Universe size
+    description: >-
+      How many islands the universe is generated with: Small, Normal or Large.
+    type: select
+    default: Normal
+    options: [Small, Normal, Large]
+    group: World
+    file: { path: 374040/server_config.json, format: json, section: "", key: universeSize }
+
+  - key: universe_id
+    label: Universe id
+    description: >-
+      The number that identifies the universe the server hosts. Changing it on a
+      world that already exists starts a different universe.
+    type: int
+    default: 0
+    group: World
+    validation:
+      min: 0
+    file: { path: 374040/server_config.json, format: json, section: "", key: universeId }
+
+  # ---------------------------------------------------------------------------
+  # Admin
+  # ---------------------------------------------------------------------------
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password the admin account logs in with. It has no default because the
+      vendor template generates a random one; choose one when the instance is
+      created.
+    type: password
+    required: true
+    group: Admin
+    validation:
+      min_length: 8
+    file: { path: 374040/server_config.json, format: json, section: admins.credentials, key: password, write_only: true }
+
+  - key: admin_can_login
+    label: Admin may log in
+    description: >-
+      Lets the admin account connect to the server.
+    type: bool
+    default: true
+    group: Admin
+    file: { path: 374040/server_config.json, format: json, section: admins, key: canLogin }
+
+  - key: admin_can_kick_players
+    label: Admin may kick players
+    description: >-
+      Lets the admin account remove a player from the server.
+    type: bool
+    default: true
+    group: Admin
+    file: { path: 374040/server_config.json, format: json, section: admins, key: canKickPlayers }
+
+  - key: admin_can_modify_world
+    label: Admin may modify the world
+    description: >-
+      Lets the admin account change the world while it runs.
+    type: bool
+    default: true
+    group: Admin
+    file: { path: 374040/server_config.json, format: json, section: admins, key: canModifyWorld }
+
+  - key: admin_can_interact_crafting
+    label: Admin may use crafting stations
+    description: >-
+      Lets the admin account open and use crafting stations.
+    type: bool
+    default: true
+    group: Admin
+    file: { path: 374040/server_config.json, format: json, section: admins, key: canInteractWithCraftingStations }
+
+  - key: admin_can_interact_chests
+    label: Admin may open chests
+    description: >-
+      Lets the admin account open storage chests.
+    type: bool
+    default: true
+    group: Admin
+    file: { path: 374040/server_config.json, format: json, section: admins, key: canInteractWithChests }
+
+  - key: admin_can_interact_npcs
+    label: Admin may talk to NPCs
+    description: >-
+      Lets the admin account open the NPC dialogues.
+    type: bool
+    default: true
+    group: Admin
+    file: { path: 374040/server_config.json, format: json, section: admins, key: canInteractWithNPCs }
+
+  # ---------------------------------------------------------------------------
+  # Players and guests
+  # ---------------------------------------------------------------------------
+  - key: user_password
+    label: Player password
+    description: >-
+      The password the player account logs in with. Empty leaves that account
+      without a password, which the server accepts.
+    type: password
+    group: Players and guests
+    file: { path: 374040/server_config.json, format: json, section: users.credentials, key: password, write_only: true }
+
+  - key: users_can_login
+    label: Players may log in
+    description: >-
+      Lets the player account connect. Off leaves the server to the admin only.
+    type: bool
+    default: true
+    group: Players and guests
+    file: { path: 374040/server_config.json, format: json, section: users, key: canLogin }
+
+  - key: guest_password
+    label: Guest password
+    description: >-
+      The password the guest account logs in with. Empty leaves that account
+      without a password.
+    type: password
+    group: Players and guests
+    file: { path: 374040/server_config.json, format: json, section: guests.credentials, key: password, write_only: true }
+
+  - key: guests_can_login
+    label: Guests may log in
+    description: >-
+      Lets the guest account connect. The vendor template leaves this off, and
+      the guest account has no permission beyond logging in.
+    type: bool
+    default: false
+    group: Players and guests
+    file: { path: 374040/server_config.json, format: json, section: guests, key: canLogin }

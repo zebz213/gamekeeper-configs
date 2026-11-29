@@ -1,0 +1,350 @@
+schema: 1
+id: redm
+name: RedM
+version: 1.0.0
+homepage: https://redm.net/
+description: >-
+  RedM is the Cfx.re multiplayer platform for Red Dead Redemption 2, and its
+  server is FXServer: the same program FiveM runs, told to host `rdr3` instead
+  of `gta5` by one launch argument. Cfx.re publishes it as a per-build artifact,
+  not a Steam app, so the module pins one build id and the digest of the
+  Windows archive that build answers; on `windows-amd64` that archive runs as it
+  is, and on `linux-amd64` the panel runs the same archive's `FXServer.exe`
+  under Wine, which is why both platforms render from one download. A server
+  will not start without a licence key minted for its own IP at portal.cfx.re,
+  and the stock content is the cfx-server-data set: resources plus the panel's
+  own `panel.cfg`, which starts the RedM map and the managers a fresh instance
+  needs. Players need their own copy of Red Dead Redemption 2; the server does
+  not.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Cfx.re publishes no arm64 server artifact: the Windows archive this module
+    pins is an x86-64 PE and the Linux one is an x86-64 musl container tree.
+    Nothing here was attempted under emulation, so the module claims no arm64
+    host.
+
+# Not a Steam title. Cfx.re publishes FXServer at
+#   https://runtime.fivem.net/artifacts/fivem/build_server_windows/master/<build>/server.zip
+#   https://runtime.fivem.net/artifacts/fivem/build_proot_linux/master/<build>/fx.tar.xz
+# where <build> is a build number joined to the commit it was cut from, and the
+# changelog API at changelogs-live.fivem.net/api/changelog/versions/{win32,linux}/server
+# names the recommended, optional, critical and latest builds of the day. There
+# is no versionless endpoint, so following "recommended" is a module that
+# installs something different every update; this one pins the build id in a
+# variable and the archive's SHA-256 beside it.
+#
+# Measured 2026-11-21 on build 38435-5c3065c261fb3ba82032fee6803f247198fec221:
+# the Windows archive is 67,135,665 bytes packed and 197,857,518 bytes in 563
+# files, and its SHA-256 is the digest the install declares. The Linux artifact
+# of the same build is 70,965,968 bytes packed - it exists, and FiveM's module
+# extracts it with the inside-skip link policy - but this module does not use
+# it: it runs the Windows archive on both platforms so there is one artifact,
+# one digest and one launch line to verify, and on a Linux host Wine provides
+# the only Windows API surface FXServer uses. FXServer.exe imports KERNEL32,
+# USER32, WININET, CoreRT and the VC++ runtime, and the archive ships every one
+# of those DLLs beside it (msvcp140, vcruntime140, vcruntime140_1, ucrtbase,
+# the api-ms-win-crt set and CoreRT.dll), so the Wine prefix needs no
+# redistributable installed into it.
+#
+# The data set is content, not the engine, but it is pinned too: a move of
+# cfx-server-data's master branch would change what a fresh install runs. The
+# tarball is 344,895 bytes packed and 450,116 unpacked, and cfx-server-data's
+# c6afa390 commit carries redm-map-one (resources/[gamemodes]/[maps]), which is
+# the map resource the official RedM recipe starts in place of the FiveM one.
+install:
+  - type: download
+    url: "https://runtime.fivem.net/artifacts/fivem/build_server_windows/master/{{ .server_build }}/server.zip"
+    path: .dist/server.zip
+    sha256: "1a952c88bff255694dc0d22c675dc75ac8235cad013fa7347ef8029eeed29e86"
+  - type: extract
+    archive: .dist/server.zip
+    path: server
+  - type: download
+    url: "https://codeload.github.com/citizenfx/cfx-server-data/tar.gz/c6afa3909c763e3327ed76825e78453286c99f05"
+    path: .dist/cfx-server-data.tar.gz
+    sha256: "f4d7f7a20c0cbb9905db150b81ea4be103eb38ebe0a3a60615592a758c576960"
+  - type: extract
+    archive: .dist/cfx-server-data.tar.gz
+    path: server-data
+    strip_components: 1
+update:
+  # Binaries only. The archive replaces the files it carries and leaves the ones
+  # a newer build dropped in place - there is no delete step - so a build that
+  # removes a library needs server/ cleared from the file manager before the
+  # update rather than after it. The data set is the operator's content once it
+  # is installed: re-extracting it on every update would replace a resource they
+  # edited with the upstream copy.
+  - type: download
+    url: "https://runtime.fivem.net/artifacts/fivem/build_server_windows/master/{{ .server_build }}/server.zip"
+    path: .dist/server.zip
+    sha256: "1a952c88bff255694dc0d22c675dc75ac8235cad013fa7347ef8029eeed29e86"
+  - type: extract
+    archive: .dist/server.zip
+    path: server
+
+# Wine on Linux only, and the same program on both platforms: the module names
+# the Windows executable once and the panel prepends the wrapper on Linux,
+# running `wine server/FXServer.exe ...` with WINEPREFIX inside the instance.
+# Wine is the host's package; the panel probes `wine --version` after an install
+# and before every start and refuses a host that lacks it. No display is
+# declared: FXServer is a console program, and no card has measured a window.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  executable: server/FXServer.exe
+  windows_executable: server/FXServer.exe
+  # The server resolves `+exec server.cfg` and every resource path against its
+  # working directory, so the data directory is where it starts.
+  working_dir: server-data
+  args:
+    # Both endpoints carry the instance's allocation before server.cfg runs, so
+    # the port the panel opened is the port that binds. The same number carries
+    # the TCP endpoint (client connection and the HTTP API) and the UDP one (the
+    # game stream); netPort is the primary port the server reports to the
+    # listing, and the HTTP API answers there too.
+    - "+endpoint_add_tcp"
+    - "0.0.0.0:{{ .game_port }}"
+    - "+endpoint_add_udp"
+    - "0.0.0.0:{{ .game_port }}"
+    - "+netPort"
+    - "{{ .game_port }}"
+    # What makes this FXServer a RedM server rather than a FiveM one. Measured
+    # in the game's documentation: without `set gamename rdr3` the same binary
+    # starts as a FiveM server and RedM clients cannot join.
+    - "+set"
+    - "gamename"
+    - "rdr3"
+    # OneSync is a convar, not a console command: `+onesync on` answers "No such
+    # command onesync" (measured on FiveM's module) while `+set onesync on` is
+    # accepted. Population follows the same rule.
+    - "+set"
+    - "onesync"
+    - "{{ .onesync }}"
+    - "+set"
+    - "onesync_population"
+    - "{{ .onesync_population }}"
+    # The panel's own file first: it starts the stock resources a fresh instance
+    # needs, and sets the chat convar RedM requires. The operator's file runs
+    # last, so nothing in it can move the port the panel opened.
+    - "+exec"
+    - "panel.cfg"
+    - "+exec"
+    - "server.cfg"
+  stop:
+    # `quit` is the console command the game documents, and the console is on
+    # stdin. SIGTERM is what the panel sends if the line does not end the
+    # process; whether Wine delivers it to the child or only to the loader is a
+    # fact the first real start proves, which is why this title is at the
+    # rendered tier.
+    command: "quit"
+    signal: SIGTERM
+    timeout: 60s
+
+# One number for game traffic in both directions: endpoint_add_tcp carries the
+# HTTP API and the client connection, endpoint_add_udp the game stream, and the
+# game's own documentation keeps them equal. The protocol named here is the one
+# the panel probes and opens; the label says the other direction is in use on
+# the same number.
+ports:
+  - { key: game, label: Game (TCP and UDP), default: 30120, protocol: udp }
+
+console:
+  # FXServer is a console application: it reads commands on stdin and answers
+  # there. Its own RCON is the Quake dialect, which the panel's Source RCON
+  # client cannot speak, so the console stays on stdin.
+  mode: stdin
+
+# The server answers no A2S and no Source query packet. Its player list is JSON
+# on the game port (/players.json), which needs sv_playersToken and an
+# X-Players-Token header - a shape the panel has no query type for. Recorded on
+# the page as a gap rather than faked with a TCP probe that only proves the
+# socket is open.
+health:
+  # No probe: a TCP connect proves only that the socket was bound. Readiness is
+  # the line the shipped svadhesive component prints once Cfx.re has accepted
+  # the key, which is the gate every start passes through. Listed as a pattern
+  # but not enabled as a probe: with the key gate in front of it, a host without
+  # a key would otherwise report a start timeout instead of the licence error.
+  type: none
+  log_pattern: 'Server license key authentication succeeded'
+  ready_timeout: 5m
+
+config:
+  # The panel owns this file and rewrites it on every start, so it holds only
+  # what the panel decides: the stock resources a fresh RedM instance needs.
+  # The list is the official default-redm recipe's - mapmanager, chat,
+  # spawnmanager, redm-map-one and hardcap - and redm-map-one is the map
+  # resource that replaces FiveM's gamemode map. `set resources_useSystemChat
+  # true` is the recipe's own line: RedM starts the engine's system chat rather
+  # than the resource FiveM used, and `ensure chat` selects it. An operator
+  # changes the result from server.cfg, which runs after this file: a
+  # `stop redm-map-one` there stops the stock map for a framework that starts
+  # its own.
+  - path: server-data/panel.cfg
+    mode: "0644"
+    template: |
+      # Written by the panel on every start. Change what it does from the
+      # instance's settings page or from server.cfg, which runs after this file.
+      set resources_useSystemChat true
+      ensure mapmanager
+      ensure chat
+      ensure spawnmanager
+      ensure redm-map-one
+      ensure hardcap
+
+backup:
+  # What an operator cannot re-download: their resources, the console script
+  # that starts them, and the settings the panel writes into it. The engine
+  # comes back with an update; the cache is rebuilt by the server from the
+  # resources.
+  include:
+    - server-data
+  exclude:
+    - server-data/cache
+
+# No mod block. RedM has no Workshop and no loader: a resource is a directory
+# under server-data/resources with an fxmanifest.lua that declares game 'rdr3'
+# and the rdr3_warning line, and which ones run is the `ensure` list in a
+# console script - repeated one-argument commands, a shape the activation block
+# cannot express and no store provider serves. Recorded on the page.
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Gameplay
+
+variables:
+  - key: server_build
+    label: Server build
+    description: >-
+      The FXServer build to install and update to, as the changelog API names it:
+      a build number, a hyphen, and the full commit hash the build was cut from
+      (38435-5c3065c261fb3ba82032fee6803f247198fec221). The API at
+      changelogs-live.fivem.net lists the recommended, optional, critical and
+      latest builds of the day with their hashes; paste one here and the next
+      install or update fetches it. The archive's digest is pinned with it, so a
+      build whose bytes change is refused rather than installed.
+    type: string
+    required: true
+    default: 38435-5c3065c261fb3ba82032fee6803f247198fec221
+    group: Server
+    restart_required: false
+    validation:
+      max_length: 64
+      pattern: '^[0-9]{1,8}-[0-9a-f]{40}$'
+
+  - key: license_key
+    label: Cfx.re licence key
+    description: >-
+      The registration key for this server, created at portal.cfx.re against the
+      IP address the server runs on. FXServer refuses to start without it
+      ("This server does not have a license key specified") and rejects a key
+      that belongs to another address ("Could not authenticate server license
+      key"), so the key has to be minted for the host this instance lives on.
+    type: string
+    required: true
+    secret: true
+    group: Access
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: server-data/server.cfg, format: source, key: sv_licenseKey, write_only: true }
+
+  - key: server_name
+    label: Server name
+    description: >-
+      The server's own host name. Cfx.re marks sv_hostname deprecated in favour
+      of the Portal project, which now carries the name and description a player
+      sees in the server list, so this convar is no longer what sets the listed
+      name; it is still a registered command and still the name every example
+      configuration sets.
+    type: string
+    default: RedM server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 200
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: server-data/server.cfg, format: source, key: sv_hostname }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server accepts, 1 to 2048. The game needs OneSync for anything
+      above 32 slots: values from 32 up require it to be on or legacy, and
+      values above 64 require on.
+    type: int
+    default: 32
+    group: Server
+    validation:
+      min: 1
+      max: 2048
+    file: { path: server-data/server.cfg, format: source, key: sv_maxclients }
+
+  - key: game_build
+    label: RDR2 game build
+    description: >-
+      The RDR2 build every player is forced onto, as `sv_enforceGameBuild`. The
+      RedM documentation lists build 1491 (the September 2022 update) as the one
+      build this convar is used with; a framework that requires another build
+      changes this value and the server enforces it on every client.
+    type: int
+    default: 1491
+    group: Server
+    validation:
+      min: 1
+      max: 999999
+    file: { path: server-data/server.cfg, format: source, key: sv_enforceGameBuild }
+
+  - key: onesync
+    label: OneSync
+    description: >-
+      Server-side state awareness. on is the mode a modern server runs and the
+      one a slot count above 32 needs; off leaves the server relaying the game's
+      own peer-to-peer traffic; legacy exists for scripts written against the old
+      behaviour and is not recommended by Cfx.re. It is read once at startup and
+      is not a convar a line of its own can set ("No such command onesync"), so
+      the panel passes it as `+set onesync <value>` on the launch line.
+    type: select
+    options: [on, off, legacy]
+    default: "on"
+    group: Gameplay
+    flag: "+set onesync"
+
+  - key: onesync_population
+    label: OneSync population
+    description: >-
+      Lets the server spawn NPCs and vehicles for players rather than leaving
+      the world empty; it needs OneSync on. Passed as `+set onesync_population`
+      for the same reason as onesync - it is a convar, not a console command.
+    type: bool
+    default: true
+    group: Gameplay
+    flag: "+set onesync_population"
+
+  - key: endpoint_privacy
+    label: Hide player addresses
+    description: >-
+      Keeps player IP addresses out of the reports the server publishes. Off is
+      the game's default; a public server that does not want to hand out its
+      players' addresses turns it on.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server-data/server.cfg, format: source, key: sv_endpointPrivacy }
+
+  - key: script_hook_allowed
+    label: Allow Script Hook
+    description: >-
+      Lets players connect with a script hook loaded, which the game refuses by
+      default. Cfx.re documents it as a security risk: a client-side hook is
+      code the server does not control.
+    type: bool
+    default: false
+    group: Access
+    file: { path: server-data/server.cfg, format: source, key: sv_scriptHookAllowed }

@@ -1,0 +1,331 @@
+schema: 1
+id: renegade-x
+name: "Renegade X"
+version: 1.0.0
+homepage: https://totemarts.games/
+description: >-
+  Renegade X has no Steam app: the server tree is built by Totem Arts' own
+  command-line patcher, which fetches and hash-verifies the game's files. The
+  install pins that patcher and an LZMA-capable xdelta3 by SHA-256 and runs
+  `tapatcher update renegade_x ./server`, so every executable is pinned while
+  the content version follows Totem Arts' release feed and is verified end to
+  end by the pinned tool. The server is the Unreal Engine 3 program
+  `Binaries/Win64/UDK.exe`: it runs under Wine with an Xvfb display on Linux
+  and natively on Windows. Its settings are UE3 ini keys under
+  `server/UDKGame/Config/`, and the map and player limit travel on the launch
+  line as the engine's own URL token.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The vendor's patcher and xdelta3 ship x86-64 builds only, and the server is
+    an x86-64 Windows UDK executable. An arm64 Linux host would need both an
+    x86-64 emulation layer and Wine for the server; an arm64 Windows host would
+    emulate the UDK build. No arm64 platform is claimed.
+
+# No Steam app: the content comes from Totem Arts' feed through the pinned
+# patcher (decision on t_24bdb9c4). Every executable the install runs is pinned
+# by a measured SHA-256; the content version follows the vendor's feed and is
+# authenticated by release.json's instructions_hash plus a NewHash per file,
+# which the pinned patcher enforces.
+install:
+  # The patcher is a native program on each platform: on Linux it ran on a host
+  # with no Wine present.
+  - type: download
+    url: https://downloads.totemarts.services/ta-patcher-cli/tapatcher
+    path: tapatcher
+    sha256: adef95f2811bc537a323df374a7710df9d365568a26416198ae1b05a1f32da85
+    mode: "0755"
+    platforms: [linux-amd64]
+  - type: download
+    url: https://ta-downloads.totemarts.games/ta-patcher-cli/tapatcher.exe
+    path: tapatcher.exe
+    sha256: 8d9cfa06d97d541d07c75c783bd818dcaf8832e9f1ef6951dff87e64f9d21644
+    platforms: [windows-amd64]
+  # The patcher's payload is LZMA-compressed VCDIFF, so the decoder must be
+  # LZMA-capable: jmacd's 3.2.2 (whose digests are GitHub's own published ones)
+  # and not the distribution's 3.0.11, which fails with "unavailable secondary
+  # compressor: LZMA". The tarball and the zip each hold one top directory.
+  - type: download
+    url: https://github.com/jmacd/xdelta/releases/download/v3.2.2/xdelta3-3.2.2-linux-x86_64.tar.gz
+    path: .dist/xdelta3.tar.gz
+    sha256: a8ce7d2c943ae2b3d308942643cb36d4805a1f16775abe1be64fee292d7c2506
+    platforms: [linux-amd64]
+  - type: download
+    url: https://github.com/jmacd/xdelta/releases/download/v3.2.2/xdelta3-3.2.2-windows-x86_64.zip
+    path: .dist/xdelta3.zip
+    sha256: d48f7651d86b78fdca397057b46601f89131f37219675df736db70af44ec3379
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/xdelta3.tar.gz
+    path: .dist/xdelta
+    strip_components: 1
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/xdelta3.zip
+    path: .dist/xdelta
+    strip_components: 1
+    executable: [xdelta3.exe]
+    platforms: [windows-amd64]
+  # `update` follows the vendor's current release and writes the whole tree; the
+  # patch directory of a previous release is deleted by the vendor, so no
+  # snapshot URL is pinned here. 8.94 GB compressed needs a few MB/s to finish
+  # inside the schema's 30-minute run-step ceiling; the patcher keeps partial
+  # downloads in patch/ and resumes them, so a timeout is retried rather than
+  # restarted.
+  - type: run
+    path: tapatcher
+    args: [update, renegade_x, ./server, -X, ./.dist/xdelta/xdelta3, --progress-mode=plain, --progress-interval=10]
+    timeout: 30m
+    platforms: [linux-amd64]
+  - type: run
+    path: tapatcher.exe
+    args: [update, renegade_x, ./server, -X, ./.dist/xdelta/xdelta3.exe, --progress-mode=plain, --progress-interval=10]
+    timeout: 30m
+    platforms: [windows-amd64]
+update:
+  # The patcher is both installer and updater; the pinned tools stay as the
+  # install left them, and the run verifies what it fetches against the feed.
+  - type: run
+    path: tapatcher
+    args: [update, renegade_x, ./server, -X, ./.dist/xdelta/xdelta3, --progress-mode=plain, --progress-interval=10]
+    timeout: 30m
+    platforms: [linux-amd64]
+  - type: run
+    path: tapatcher.exe
+    args: [update, renegade_x, ./server, -X, ./.dist/xdelta/xdelta3.exe, --progress-mode=plain, --progress-interval=10]
+    timeout: 30m
+    platforms: [windows-amd64]
+
+# The server is a Windows program: Wine on Linux with the display the vendor
+# recipe seats through xvfb-run, and the program itself on Windows. The vendor's
+# winescript installs these components in this order on a win7 prefix.
+runtimes:
+  - kind: wine
+    display: xvfb
+    platforms: [linux-amd64]
+    prefix:
+      components: [corefonts, vcrun2008, vcrun2010, xact, xact_x64, msxml3, d3dcompiler_43, d3dx9, d3dx9_43, dotnet452]
+      windows_version: win7
+
+runtime:
+  executable: server/Binaries/Win64/UDK.exe
+  windows_executable: server/Binaries/Win64/UDK.exe
+  working_dir: server/Binaries/Win64
+  env:
+    WINEDEBUG: "-all"
+  args:
+    # The engine's own command line: the `server` token, then the map with the
+    # player limit in the URL, then the sockets, then the log switches.
+    - "server"
+    - "{{ .map }}?maxplayers={{ .max_players }}"
+    - "-Port={{ .game_port }}"
+    - "-MultiHome={{ .bind_address }}"
+    - "-log"
+    - "-forcelogflush"
+  stop:
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The vendor template declares one 7777 socket for game and RCON traffic; the
+  # panel's rule is UDP, and an operator who uses RCON opens TCP on the same
+  # number in the host firewall. The launch line carries the allocation.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+
+health:
+  # The vendor template's ready expression: the engine logs the world it brought
+  # up once the session is joinable. Not measured on a live server in this batch.
+  type: none
+  log_pattern: '^\[[\d.]+\] Log: Bringing World .+ up for play .*$'
+  ready_timeout: 10m
+
+console:
+  # The engine reads no console commands from standard input in this recipe; the
+  # vendor's admin method is the log file, and the panel follows the log.
+  mode: none
+
+backup:
+  # The server's own ini files, which the engine rewrites on exit.
+  include:
+    - server/UDKGame/Config
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Gameplay
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: map
+    label: Map
+    description: >-
+      The map the server starts on. Every entry is a map configuration the
+      release ships; the engine switches maps at the end of a round from its own
+      map list.
+    type: select
+    default: CNC-Field
+    options: [CNC-Arctic_Stronghold, CNC-Canyon, CNC-City, CNC-CliffSide, CNC-Complex, CNC-Crash_Site, CNC-DarkSide, CNC-Daybreak, CNC-Desolation, CNC-Eyes, CNC-Field, CNC-Field_Winter, CNC-Field_X, CNC-Forest, CNC-Forest_Winter, CNC-Goldrush, CNC-HeXmountain, CNC-Hourglass, CNC-Islands, CNC-LakeSide_Winter, CNC-Lakeside, CNC-Mesa, CNC-Mines, CNC-Oasis, CNC-Outposts, CNC-Reservoir, CNC-Reservoir_Winter, CNC-Snow, CNC-Steppe, CNC-Tomb, CNC-Toxicity, CNC-Tunnels, CNC-Under, CNC-Uphill, CNC-Volcano, CNC-Walls, CNC-Walls_Winter, CNC-Whiteout, CNC-Xmountain]
+    group: Server
+
+  - key: max_players
+    label: Player limit
+    description: >-
+      The player limit the launch line puts in the map's URL token; the engine
+      reads it there rather than from the ini file.
+    type: int
+    default: 40
+    group: Server
+    validation:
+      min: 1
+      max: 64
+
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The address the engine binds, passed as the engine's `-MultiHome`. 0.0.0.0
+      listens on every interface.
+    type: string
+    default: "0.0.0.0"
+    group: Server
+    validation:
+      pattern: '^(\d{1,3}\.){3}\d{1,3}$'
+
+  - key: server_name
+    label: Server name
+    description: The name the server lists itself under.
+    type: string
+    default: "Renegade X Server"
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: server/UDKGame/Config/UDKGame.ini, format: ini, section: Engine.GameReplicationInfo, key: ServerName }
+
+  - key: message_of_the_day
+    label: Message of the day
+    description: The line the server shows players when they join.
+    type: string
+    default: "Play Nice, Play Hard!"
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: server/UDKGame/Config/UDKGame.ini, format: ini, section: Engine.GameReplicationInfo, key: MessageOfTheDay }
+
+  - key: listed
+    label: List the server in the master list
+    description: >-
+      Whether the server registers with the game's own server list. Off leaves
+      it reachable only by direct connect.
+    type: bool
+    default: true
+    group: Server
+    file: { path: server/UDKGame/Config/UDKRenegadeX.ini, format: ini, section: RenX_Game.Rx_Game, key: bListed }
+
+  - key: players_balance_teams
+    label: Balance teams automatically
+    description: >-
+      Lets the game move a joining player to the smaller team.
+    type: bool
+    default: true
+    group: Server
+    file: { path: server/UDKGame/Config/UDKGame.ini, format: ini, section: UTGame.UTTeamGame, key: bPlayersBalanceTeams }
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: game_password
+    label: Game password
+    description: >-
+      The password players need to join. Empty leaves the server open; the
+      engine writes it into the access-control block.
+    type: password
+    group: Access
+    file: { path: server/UDKGame/Config/UDKGame.ini, format: ini, section: Engine.AccessControl, key: GamePassword, write_only: true }
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password the admin logs in with. The vendor template generates a
+      random one; here the operator sets it, and empty means no admin login.
+    type: password
+    group: Access
+    file: { path: server/UDKGame/Config/UDKGame.ini, format: ini, section: Engine.AccessControl, key: AdminPassword, write_only: true }
+
+  - key: mod_password
+    label: Moderator password
+    description: >-
+      The separate password Renegade X's own access control gives moderators.
+    type: password
+    group: Access
+    file: { path: server/UDKGame/Config/UDKRenegadeX.ini, format: ini, section: RenX_Game.Rx_AccessControl, key: ModPassword, write_only: true }
+
+  - key: steam_auth_admins
+    label: Authenticate admins through Steam
+    description: >-
+      Checks an admin's identity against Steam instead of the password alone.
+    type: bool
+    default: false
+    group: Access
+    file: { path: server/UDKGame/Config/UDKRenegadeX.ini, format: ini, section: RenX_Game.Rx_AccessControl, key: bSteamAuthAdmins }
+
+  - key: rcon_enabled
+    label: Enable RCON
+    description: >-
+      Lets the server accept remote console connections. The port follows the
+      game port in the vendor template and is not exposed as a second setting.
+    type: bool
+    default: true
+    group: Access
+    file: { path: server/UDKGame/Config/UDKRenegadeX.ini, format: ini, section: RenX_Game.Rx_Rcon, key: bEnableRcon }
+
+  - key: log_rcon
+    label: Log RCON traffic
+    description: Writes remote console input to the server log.
+    type: bool
+    default: true
+    group: Access
+    file: { path: server/UDKGame/Config/UDKRenegadeX.ini, format: ini, section: RenX_Game.Rx_Game, key: bLogRcon }
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  # ---------------------------------------------------------------------------
+  - key: bots_disabled
+    label: Disable bots
+    description: >-
+      Turns the AI bots off, which the vendor template leaves enabled by
+      default.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/UDKGame/Config/UDKRenegadeX.ini, format: ini, section: RenX_Game.Rx_Game, key: bBotsDisabled }
+
+  - key: allow_powerup_drop
+    label: Allow power-up drops
+    description: >-
+      Lets a killed player drop the power-up they carry, so it can be picked up
+      by someone else.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/UDKGame/Config/UDKRenegadeX.ini, format: ini, section: RenX_Game.Rx_Game, key: bAllowPowerUpDrop }
+
+  - key: allow_private_messaging
+    label: Allow private messages
+    description: Lets players send each other direct messages.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/UDKGame/Config/UDKRenegadeX.ini, format: ini, section: RenX_Game.Rx_Game, key: bAllowPrivateMessaging }
+
+  - key: private_message_team_only
+    label: Private messages within the team only
+    description: >-
+      Restricts direct messages to players on the sender's own team.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/UDKGame/Config/UDKRenegadeX.ini, format: ini, section: RenX_Game.Rx_Game, key: bPrivateMessageTeamOnly }

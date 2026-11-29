@@ -1,0 +1,287 @@
+schema: 1
+id: unreal-tournament-2004
+name: "Unreal Tournament 2004"
+version: 1.0.0
+homepage: https://www.oldunreal.com/
+description: >-
+  Unreal Tournament 2004's dedicated server, `UCC`, running the community's
+  OldUnreal 3374 patch. The retail game is not downloadable — Steam app 13230 is
+  the paid Editor's Choice edition — so the module installs the one thing the
+  publisher serves over HTTPS, the versioned OldUnreal patch, and creates the
+  server directory the operator copies their licensed Unreal Tournament 2004
+  tree into. The patch is an overlay on that tree, not a server on its own: the
+  operator copies the game in, then runs the panel's Update action once to
+  apply the pinned patch over it. The launch line starts a game on the chosen
+  map and mode, and the settings live in a small Gamekeeper.ini the panel
+  renders and edits beside the engine, so the operator's own UT2004.ini is
+  never rewritten.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The pinned 3374 patch publishes one Linux x86_64 archive and one Windows
+    zip; there is no arm64 asset. Retail Unreal Tournament 2004 content is
+    32-bit x86 data and running it under emulation was not attempted, so no
+    arm64 platform is claimed.
+
+# Unreal Tournament 2004 is a retail game, not a Steam server: app 13230 is the
+# paid Editor's Choice edition, whose four public depots measured
+# 1,308,372,447 + 1,770,723,591 + 1,674,872,381 + 1,464,760,835 =
+# 6,217,730,254 bytes on 2026-11-21. What the module fetches is the OldUnreal
+# patch, which overlays patched System binaries and packages on that tree.
+# Facts cross-checked against the MIT-licensed community AMP ut2004 template
+# at commit 93c2d1da (2026-11-17): the Linux executable is System/UCC,
+# the Windows one System/UCC.exe, the working directory System, the -nohomedir
+# Linux flag, the `server <map>?<options> ini=… log=… port=…` launch shape,
+# GamePort UDP 7777 and WebserverPort TCP 8888.
+#
+# Both archives were fetched from the publisher's GitHub release and measured
+# on 2026-11-21:
+#   Linux tar.bz2 59,191,321 bytes, sha256 d79eb45f…1572, members at the root
+#                 (System/, Sounds/, Help/, LICENSE.md), with ucc-bin and
+#                 ucc-bin-amd64 as symlinks to the 64-bit UCC binary;
+#   Windows zip   47,460,147 bytes, sha256 16bd65fc…6dd2.
+# The patch carries no Maps, Textures, Sounds or StaticMeshes of the retail
+# game beyond its own package updates, which is why the operator's copy is
+# still required.
+install:
+  - { type: mkdir, path: server }
+  - type: download
+    platforms: [linux-amd64]
+    url: "https://github.com/OldUnreal/UT2004Patches/releases/download/3374-rc3/OldUnreal-UT2004Patch3374-Linux-fc0484d6.tar.bz2"
+    path: .packages/oldunreal-ut2004patch3374-linux.tar.bz2
+    sha256: "d79eb45fda3ace2b7a68e6a0b9730b7d6602004b111e0b16f3f7cc28f3111572"
+  - type: extract
+    platforms: [linux-amd64]
+    archive: .packages/oldunreal-ut2004patch3374-linux.tar.bz2
+    path: server
+  - type: download
+    platforms: [windows-amd64]
+    url: "https://github.com/OldUnreal/UT2004Patches/releases/download/3374-rc3/OldUnreal-UT2004Patch3374-Windows-d906d39a.zip"
+    path: .packages/oldunreal-ut2004patch3374-windows.zip
+    sha256: "16bd65fcf736163e1f00fbb9404a492489bea6869d87496dcd15c2fed4d96dd2"
+  - type: extract
+    platforms: [windows-amd64]
+    archive: .packages/oldunreal-ut2004patch3374-windows.zip
+    path: server
+
+update:
+  # The retail tree is copied into server/ after the install, which puts the
+  # game's original System binaries back. An update re-applies the pinned patch
+  # over that tree without touching Gamekeeper.ini or any map, texture or sound
+  # the patch does not carry. This is the documented second step of the
+  # operator's copy-in, not an optional version bump.
+  - type: download
+    platforms: [linux-amd64]
+    url: "https://github.com/OldUnreal/UT2004Patches/releases/download/3374-rc3/OldUnreal-UT2004Patch3374-Linux-fc0484d6.tar.bz2"
+    path: .packages/oldunreal-ut2004patch3374-linux.tar.bz2
+    sha256: "d79eb45fda3ace2b7a68e6a0b9730b7d6602004b111e0b16f3f7cc28f3111572"
+  - type: extract
+    platforms: [linux-amd64]
+    archive: .packages/oldunreal-ut2004patch3374-linux.tar.bz2
+    path: server
+  - type: download
+    platforms: [windows-amd64]
+    url: "https://github.com/OldUnreal/UT2004Patches/releases/download/3374-rc3/OldUnreal-UT2004Patch3374-Windows-d906d39a.zip"
+    path: .packages/oldunreal-ut2004patch3374-windows.zip
+    sha256: "16bd65fcf736163e1f00fbb9404a492489bea6869d87496dcd15c2fed4d96dd2"
+  - type: extract
+    platforms: [windows-amd64]
+    archive: .packages/oldunreal-ut2004patch3374-windows.zip
+    path: server
+
+runtime:
+  # The patch's own engine binaries. ucc-bin and ucc-bin-amd64 are symlinks to
+  # UCC in the same directory, which is why one executable name serves both
+  # architectures on Linux; Windows keeps UCC.exe.
+  executable: server/System/UCC
+  windows_executable: server/System/UCC.exe
+  working_dir: server/System
+  # -nohomedir keeps the engine from writing its cache and logs into the run
+  # account's home; the Windows engine has no such switch and takes the same
+  # line without it.
+  args:
+    - "-nohomedir"
+    - "server"
+    - "{{ .start_map }}?game={{ .game_mode }}?maxplayers={{ .max_players }}"
+    - "ini=Gamekeeper.ini"
+    - "log=server.log"
+    - "port={{ .game_port }}"
+  windows_args:
+    - "server"
+    - "{{ .start_map }}?game={{ .game_mode }}?maxplayers={{ .max_players }}"
+    - "ini=Gamekeeper.ini"
+    - "log=server.log"
+    - "port={{ .game_port }}"
+  stop:
+    # On Linux the engine shuts down on SIGTERM. A Windows console program has
+    # no SIGTERM: the supervisor delivers a stop as CTRL_BREAK (or a console
+    # close) and the panel's configured exit string is available on the console.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The game and the engine's own query share the UDP game port the launch line
+  # passes. The webadmin listener is a separate TCP socket the module leaves at
+  # the engine's default and does not claim.
+  - { key: game, label: Game and query, default: 7777, protocol: udp }
+
+health:
+  # No probe: the engine's query is Unreal's own UDP protocol on the game port,
+  # not A2S, and its ready line has not been watched on a real install here.
+  type: none
+
+console:
+  # UCC attaches its console to standard input on both platforms, which is the
+  # panel's console.
+  mode: stdin
+
+backup:
+  # The engine and its packages come back with the install and update steps.
+  # What an operator cannot recover is the rendered configuration and the files
+  # the server writes while it runs: the game log, the ban list and the
+  # per-instance cache. The retail game tree is licensed content the operator
+  # copied in and is not state this panel owns.
+  include:
+    - server/System/Gamekeeper.ini
+    - server/System/UT2004.log
+    - server/System/server.log
+    - server/System/XAdmin.ini
+    - server/System/xVoting.ini
+  exclude:
+    - server/Maps
+    - server/Textures
+    - server/Sounds
+    - server/StaticMeshes
+    - server/Animations
+
+# Unreal Tournament 2004 has no Workshop and no ordered activation list: a mod
+# is a .u/.ut2/.int file the operator drops into System/ or a mutator named on
+# the launch line. There is nothing for the panel to reorder, so the manual
+# store is the whole declaration.
+mods:
+  loader: none
+  sources:
+    - provider: manual
+
+# The engine reads its main ini from the working directory and applies it over
+# Default.ini. Rendering a small Gamekeeper.ini keeps the operator's own
+# UT2004.ini untouched; a save rewrites this file from the form.
+config:
+  - path: server/System/Gamekeeper.ini
+    mode: "0644"
+    template: |
+      [Engine.GameReplicationInfo]
+      ServerName={{ .server_name }}
+      MessageOfTheDay={{ .motd }}
+      [Engine.AccessControl]
+      AdminPassword={{ .admin_password }}
+      GamePassword={{ .join_password }}
+      [IpDrv.MasterServerUplink]
+      DoUplink={{ if .advertise }}True{{ else }}False{{ end }}
+
+variable_groups:
+  - name: Server
+  - name: Game
+  - name: Master server
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server browser shows, written to ServerName in
+      [Engine.GameReplicationInfo]. The engine's own default is "UT2004 Server".
+    type: string
+    required: true
+    default: "Unreal Tournament 2004 server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\r\n]+$'
+  - key: motd
+    label: Message of the day
+    description: >-
+      Text a player sees after joining, written to MessageOfTheDay in
+      [Engine.GameReplicationInfo]. Empty leaves no message, which is the
+      engine's default.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\r\n]*$'
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must enter to join, written to GamePassword in
+      [Engine.AccessControl]. Empty leaves the server open. The value is in the
+      file in clear text and the panel does not read it back.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\r\n]*$'
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password for the game's admin login and the webadmin interface, written
+      to AdminPassword in [Engine.AccessControl]. Empty disables admin login,
+      which is the engine's default; set it before exposing the server.
+    type: password
+    secret: true
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\r\n]*$'
+  - key: max_players
+    label: Player limit
+    description: >-
+      Players the server admits, passed in the map URL as maxplayers. The
+      engine's own default is 16 and its practical ceiling is 32; a map's
+      player starts can hold fewer.
+    type: int
+    default: 16
+    group: Game
+    validation:
+      min: 1
+      max: 32
+  - key: start_map
+    label: Starting map
+    description: >-
+      The map the server loads first, passed to `server` as the URL's map name.
+      Retail maps are named like DM-Rankin, CTF-FaceClassic and
+      ONS-Torlan; a custom map's file name works once it is in Maps/.
+    type: string
+    required: true
+    default: "DM-Rankin"
+    group: Game
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\[\]-]+$'
+  - key: game_mode
+    label: Game mode
+    description: >-
+      The game class the server runs, passed as game in the map URL. The stock
+      classes are DeathMatch, Capture the Flag, Onslaught, Bombing Run and
+      Double Domination; the map must exist for the mode, so a CTF map with
+      DeathMatch will not load.
+    type: select
+    default: "xDeathMatch"
+    group: Game
+    options:
+      - "xDeathMatch"
+      - "xCTFGame"
+      - "Onslaught.ONSOnslaughtGame"
+      - "xBombingRun"
+      - "xDoubleDom"
+  - key: advertise
+    label: List on the master server
+    description: >-
+      Whether the server announces itself to the master server, written to
+      DoUplink in [IpDrv.MasterServerUplink]. Off keeps a private or LAN server
+      out of the browser; players can still connect by address.
+    type: bool
+    default: true
+    group: Master server

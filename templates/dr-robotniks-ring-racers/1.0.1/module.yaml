@@ -1,0 +1,419 @@
+schema: 1
+id: dr-robotniks-ring-racers
+name: "Dr. Robotnik's Ring Racers"
+version: 1.0.1
+homepage: https://www.kartkrew.org/
+description: >-
+  Dr. Robotnik's Ring Racers is a free kart racer from Kart Krew, built on a
+  fork of the SRB2 engine, and its dedicated server is the game program itself
+  started with -dedicated: no window, no renderer, no input. The dedicated
+  server is a 32/64-bit Windows program. On Windows the panel runs it natively;
+  on Linux the same program runs under Wine, the wrapper the panel supplies.
+  The vendor's Windows release is a self-extracting RAR5 installer — the shape
+  7-Zip opens — and the panel's extract step reads it directly, so the module
+  installs the game from the vendor's own asset and removes the installer
+  afterwards. Its whole operator surface is one console script, ringconfig.cfg,
+  which the engine reads at boot and rewrites on a clean quit; the module pins
+  the file inside the instance with -config and binds the hosting keys in it,
+  and the values that are deliberately not saved by the engine (public listing,
+  addon downloads) travel on the launch line as the engine's own "+command"
+  arguments.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The v2.4 release carries a 64-bit and a last-time 32-bit Windows build in
+    one installer, a macOS disk image and a Flatpak built from source for Linux;
+    the vendor publishes no arm64 server build under any name. An arm64 Windows
+    host cannot run an x86_64 PE, and an arm64 Linux host would need Wine plus
+    an x86_64 emulation layer under it, which no runtime in this tree
+    provisions.
+
+# Where the facts come from.
+#
+# There is no AMP template for this title: AMP's supported list places it under
+# the generic module, which is the shape an operator points at a program they
+# installed themselves. tools/amp-seed therefore finds no set named
+# dr-robotniks-ring-racers, and the module was authored from the vendor's own
+# release and the game's own shipped code (tag v2.4 of KartKrewDev/RingRacers,
+# read 2026-11-18), which is also where the config keys and their defaults come
+# from. docs/games/dr-robotniks-ring-racers.md records each fact with its file.
+
+# The vendor's Windows release is a RAR5 self-extracting installer, and the
+# panel reads it: measured on v2.4, the 748,775,930-byte
+# Dr.Robotnik.s-Ring-Racers-v2.4-Installer.exe is a PE stub followed by a RAR5
+# container at offset 559,104 holding 1,044 files and 15 directories — 882,310,223
+# bytes unpacked, with ringracers.exe at the archive root. The asset reached by
+# the release URL below hashes to the digest pinned here. That is the whole
+# install: no wrapper directory, no strip, and the installer is removed after a
+# successful extraction because the tree it produced does not need a 748 MB copy
+# of itself beside it.
+#
+# The other two v2.4 assets stay unused: the .dmg is a macOS disk image and the
+# 752,021,749-byte Assets.zip was inventoried from its central directory (1,004
+# entries, no executable at any path), so neither carries the server program.
+install:
+  - type: download
+    url: "https://github.com/KartKrewDev/RingRacers/releases/download/v2.4/Dr.Robotnik.s-Ring-Racers-v2.4-Installer.exe"
+    path: .dist/ringracers-installer.exe
+    sha256: "d8ea271245ae348adc76020407c03c46c2082cb646fab84fdfddefbf16f4ae77"
+  - type: extract
+    archive: .dist/ringracers-installer.exe
+    path: .
+    remove_archive: true
+update:
+  # An update runs the same two steps. Every file the release carries is
+  # replaced; a file a newer release no longer ships stays, because no step in
+  # the vocabulary removes one.
+  - type: download
+    url: "https://github.com/KartKrewDev/RingRacers/releases/download/v2.4/Dr.Robotnik.s-Ring-Racers-v2.4-Installer.exe"
+    path: .dist/ringracers-installer.exe
+    sha256: "d8ea271245ae348adc76020407c03c46c2082cb646fab84fdfddefbf16f4ae77"
+  - type: extract
+    archive: .dist/ringracers-installer.exe
+    path: .
+    remove_archive: true
+
+# Wine on Linux only. The Windows build runs natively on Windows, so the panel
+# prepends the wrapper on Linux and nothing on Windows. Wine is the host's own
+# package: the panel probes `wine --version` after an install and before every
+# start and refuses a host that lacks it.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # One program on both platforms. `ringracers.exe` is the game the installer
+  # places at the install root; the dedicated server is not a second binary.
+  executable: ringracers.exe
+  windows_executable: ringracers.exe
+  # The engine resolves its data files against the executable's own directory,
+  # not the current directory, so the working directory only decides where a
+  # relative path lands. Both relative paths below land in the instance root,
+  # which is what the settings binding and the backup expect.
+  working_dir: .
+  args:
+    # -dedicated is the whole headless mode: the build sets render_none and
+    # skips graphics, sound and input initialisation. It also implies
+    # `-server` (d_main.cpp sets netgame and server when either flag is
+    # present), so the launch line does not carry both.
+    - -dedicated
+    # The config file the engine reads at boot and writes on a clean quit. On a
+    # dedicated start the engine's own default is `<home>/dringconfig.cfg`
+    # ("d" + ringconfig.cfg, d_main.cpp), where <home> is $HOME/.ringracers on
+    # Linux and %APPDATA%\ringracers on Windows — outside the instance, per
+    # account and shared by every instance the account runs. -config replaces
+    # the path outright and takes a relative one, so the same argument is
+    # correct on both platforms and the file the panel binds is the file the
+    # engine reads and rewrites.
+    - -config
+    - ringconfig.cfg
+    # -home keeps everything else the engine writes (addons/, demos, the ban
+    # list, luafiles/) beside the instance instead of in the service account's
+    # profile. The engine appends its own directory name to this value, so the
+    # directory is `.ringracers` on Linux and `ringracers` on Windows; the page
+    # names both and the backup covers both.
+    - -home
+    - .
+    # The listen port. The engine's default is 5029 (i_tcp.c DEFAULTPORT) and
+    # the socket is UDP; -port (also accepted as -serverport) replaces it. The
+    # bind is wildcard, so the panel's allocation is the only address a player
+    # needs.
+    - -port
+    - "{{ .game_port }}"
+    # The game mode the server starts in. -gametype takes the name from the
+    # engine's own table (Race, Battle, Special, Versus, Tutorial); a start
+    # with no map named begins on the first map of this mode, so no -warp is
+    # needed to reach gameplay.
+    - -gametype
+    - "{{ .gametype }}"
+    # Remote administration password. The engine's -password flag sets the
+    # password the `login` console command checks (D_SetPassword hashes it into
+    # adminpassmd5); it is not a join password, because the game has none —
+    # admission is gated by allowjoin and by bans. With no password the pair
+    # renders as two empty arguments, which the engine's argument scan does not
+    # match, so no admin password is set. The pair sits before the +commands
+    # because a +command consumes every following argument that does not start
+    # with + or -, and an empty argument would otherwise become a parameter of
+    # the last one.
+    - '{{ if .admin_password }}-password{{ end }}'
+    - "{{ .admin_password }}"
+    # Public listing. advertise is a network variable the engine deliberately
+    # does not save (cvars.cpp marks it UnsavedNetVar), so it cannot go in the
+    # config file; a "+command" argument is pushed onto the console buffer
+    # before the first map starts (M_PushSpecialParameters) and sets it. The
+    # value is the engine's own yes/no pair, Yes or No.
+    - "+advertise"
+    - "{{ .advertise }}"
+    # Whether clients may download the addon files the server is running. Same
+    # shape and same reason: downloading is saved nowhere (dont_save), so it is
+    # a "+command" argument carrying the engine's on/off pair.
+    - "+downloading"
+    - "{{ .downloading }}"
+  # The engine registers SIGINT, SIGBREAK and SIGTERM against one quit handler
+  # on its SDL platform layer, and the handler ends the game through its normal
+  # shutdown, which is what rewrites ringconfig.cfg. SIGTERM is therefore a
+  # clean stop on Linux and, on Windows, the console control event the panel
+  # sends maps onto the same handler.
+  stop:
+    signal: SIGTERM
+    timeout: 30s
+  # Nothing on the launch line was measured: no host in this estate carries Wine
+  # or a display, and the game's own files are not installed anywhere (the tier
+  # is rendered). The budget is generous because the engine loads its own
+  # ~800 MB of data before the network opens.
+  ready_delay: 30s
+
+ports:
+  # One UDP socket. The engine binds the listen port for both gameplay and
+  # server browsing; the master server is contacted over outbound HTTPS and
+  # opens nothing inbound. Measured from the source only: nothing was run.
+  - { key: game, label: Game, default: 5029, protocol: udp }
+
+console:
+  # The dedicated build allocates a console on Windows and prints to stdout,
+  # but it reads no commands from standard input: the console buffer is fed by
+  # the launch line's "+commands", the config script and the in-game menus.
+  # Declaring stdin would offer an operator a prompt nothing answers.
+  mode: none
+
+health:
+  # No probe: the server speaks the engine's own netcode over UDP, answers no
+  # A2S and has no status endpoint, so there is nothing for the panel to ask.
+  # No readiness line is claimed either — the boot lines are known from the
+  # source ("D_CheckNetGame(): Checking network game status." among them) but
+  # none was measured on a running server, and a pattern that never matches
+  # fails a start. A process that survives ready_delay counts as running.
+  type: none
+
+backup:
+  # What an operator cannot re-create: the config the panel edits (the engine
+  # rewrites it on a clean quit, so an un-backed-up edit is lost on the next
+  # stop), the engine's home directory with the ban list and the installed
+  # addons, and the demo recordings. The home directory is spelled both ways
+  # because the engine's name for it differs per platform; the archiver skips
+  # an include path that does not exist.
+  include:
+    - ringconfig.cfg
+    - ringracers
+    - .ringracers
+  exclude:
+    - .ringracers/logs
+    - ringracers/logs
+
+# Addons are plain .pk3 files the game loads from `<home>/addons` with the
+# `addfile` console command or the in-game Addons menu. Nothing records which
+# of them are enabled: the config the engine writes holds console variables
+# only, and the addon choice is per session, so there is no ordered activation
+# list for the panel to read or write. The module therefore declares the manual
+# store and no activation block, which is the shape that says "installed items,
+# no order" rather than inventing a file the game does not read.
+mods:
+  loader: none
+  sources:
+    - provider: manual
+
+variable_groups:
+  - name: Server
+  - name: Listing
+  - name: Game
+  - name: Administration
+  - name: Network
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server — keys in ringconfig.cfg
+  # ---------------------------------------------------------------------------
+  - key: servername
+    label: Server name
+    description: >-
+      The name the server is listed under, in the server browser and in the
+      master server's list. The engine caps it at 32 characters (MAXSERVERNAME,
+      d_clisrv.h) and truncates a longer value silently, so the panel refuses
+      one rather than storing a name the game will not show in full.
+    type: string
+    required: true
+    default: Ring Racers server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 32
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: ringconfig.cfg, format: source, key: servername }
+
+  - key: server_contact
+    label: Contact
+    description: >-
+      How players and the master server's operators reach whoever runs the
+      server — an address, a forum handle, a Discord tag. Empty is the engine's
+      default and lists the server with no contact. It is sent to the master
+      server with the listing and shown to a client that asks for the server's
+      details, and the engine's buffer for it is 1024 characters.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 1024
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: ringconfig.cfg, format: source, key: server_contact }
+
+  - key: maxconnections
+    label: Connection slots
+    description: >-
+      How many clients may hold a connection at once, spectators included. The
+      engine allows 2 to 16 (MAXPLAYERS) and ships 16; it clamps a value
+      outside that range to the nearest end. A dedicated server keeps one slot
+      for itself, so the advertised player count is this minus one.
+    type: int
+    default: 16
+    group: Server
+    validation:
+      min: 2
+      max: 16
+    file: { path: ringconfig.cfg, format: source, key: maxconnections }
+
+  - key: maxplayers
+    label: Players per race
+    description: >-
+      How many players take part in a round. The engine allows 1 to 16 and
+      ships 8, and its own warning appears above 8: the game is tuned for
+      eight-player races and says racing gets more frustrating beyond that. A
+      value above the connection slots has no effect, because a player who
+      cannot connect cannot be counted.
+    type: int
+    default: 8
+    group: Server
+    validation:
+      min: 1
+      max: 16
+    file: { path: ringconfig.cfg, format: source, key: maxplayers }
+
+  - key: allowjoin
+    label: Accept new players
+    description: >-
+      Whether the server admits a player who joins while a round is running.
+      On is the engine's default; Off lets an operator close a lobby after the
+      first race without stopping the server. Stored as the engine's own on/off
+      pair rather than as true/false, because that is what its parser reads.
+    type: select
+    default: "On"
+    options: ["On", "Off"]
+    group: Server
+    file: { path: ringconfig.cfg, format: source, key: allowjoin }
+
+  # ---------------------------------------------------------------------------
+  # Listing — one file key and one launch argument
+  # ---------------------------------------------------------------------------
+  - key: advertise
+    label: List publicly
+    description: >-
+      Whether the server is registered with the master server at
+      ms.kartkrew.org, where the game's own server browser finds it. No keeps it
+      off the list and reachable only by address, which is the engine's
+      default. The engine does not save this variable, so it travels on the
+      launch line as an engine argument rather than living in the config file.
+    type: select
+    default: "No"
+    options: ["No", "Yes"]
+    group: Listing
+    flag: +advertise
+
+  - key: masterserver_token
+    label: Listing token
+    description: >-
+      The token the master server attaches to a listing, sent with every
+      register and update request. Empty sends none, which is the engine's
+      default and what a server that has no token from the master server's
+      operators should use. It is stored in the config file the game rewrites,
+      so it survives restarts, and the panel masks it in the form; it still
+      reaches the server as a variable the engine holds, not as a process
+      argument.
+    type: password
+    group: Listing
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: ringconfig.cfg, format: source, key: masterserver_token, write_only: true }
+
+  # ---------------------------------------------------------------------------
+  # Game
+  # ---------------------------------------------------------------------------
+  - key: gametype
+    label: Game mode
+    description: >-
+      The mode the server starts in, as the engine's own name for it. Race is
+      its default and the mode a kart server normally runs; Battle is the
+      arena mode; Special is the challenge course; Versus is the score attack;
+      Tutorial is the single-player walkthrough and is listed only because the
+      engine knows it. A start with no map named begins on the first map of
+      this mode.
+    type: select
+    default: Race
+    options: [Race, Battle, Special, Versus, Tutorial]
+    group: Game
+    flag: -gametype
+
+  # ---------------------------------------------------------------------------
+  # Administration
+  # ---------------------------------------------------------------------------
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password remote administrators log in with, for the engine's
+      in-band admin commands. Empty sets none, which is the default: a server
+      without it cannot be administered remotely at all. It reaches the server
+      as the -password argument, so it is visible in the host's own process
+      list; the panel masks the field but cannot hide the argument. The game
+      has no join password — a public lobby is admitted by allowjoin and
+      moderated by bans.
+    type: password
+    group: Administration
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: downloading
+    label: Send addons to clients
+    description: >-
+      Whether a client that joins without the addons the server is running may
+      download them from the server. On is the engine's default and is what
+      lets a player join a modded lobby at all; Off refuses the request and the
+      player has to install the files first. The engine does not save this
+      variable, so it travels on the launch line.
+    type: select
+    default: "On"
+    options: ["On", "Off"]
+    group: Network
+    flag: +downloading
+
+  - key: maxdelay
+    label: Highest accepted delay
+    description: >-
+      The ping a client may have before the server drops it, in the engine's
+      own unit: tics of 1/35 second, so the default 20 is about 570 ms and 30 is
+      about 860 ms. 0 turns the check off and admits any connection. The
+      engine's own menu calls this "Max Delay"; the config key is maxdelay.
+    type: int
+    default: 20
+    group: Network
+    validation:
+      min: 0
+      max: 30
+    file: { path: ringconfig.cfg, format: source, key: maxdelay }
+
+  - key: kicktime
+    label: Ban length (minutes)
+    description: >-
+      How long a ban lasts when an administrator bans a player: the engine
+      reads this key as the ban's length in minutes and ships 20. 0 is a ban
+      with no expiry, which is permanent until the operator lifts it.
+    type: int
+    default: 20
+    group: Network
+    validation:
+      min: 0
+      max: 10080
+    file: { path: ringconfig.cfg, format: source, key: kicktime }

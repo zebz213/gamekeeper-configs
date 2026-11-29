@@ -1,0 +1,619 @@
+schema: 1
+id: team-fortress-2
+name: Team Fortress 2
+version: 1.0.1
+homepage: https://store.steampowered.com/app/440/Team_Fortress_2/
+description: >-
+  Team Fortress 2 dedicated server, installed from the free Steam Tool app
+  232250 (parent game 440). SteamCMD writes the Source 2013 engine
+  (srcds_linux and srcds.exe) and the bin/ shim tree into 232250/ beside the tf
+  game folder, and one 15 GB content depot of the Tool carries the maps, models
+  and the shared Source content the game mounts, so the Tool is the whole
+  download and a host needs about 23 GB free. The Linux engine is a 32-bit x86
+  program: an amd64 host runs it through the i386 loader and needs the i386 C
+  and C++ libraries, and no arm64 build exists. The server takes a UDP game
+  port that also answers Steam queries, the same number over TCP for the RCON
+  listener -usercon opens, a UDP client port and a UDP SourceTV port. Operator
+  settings live in tf/cfg/server.cfg, the console script the engine executes at
+  start and again at every map load; the module binds the commands it exposes
+  there, so a value set on the page is the value the game runs with and every
+  command it does not declare survives.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The depots carry 32-bit x86 builds — srcds_linux is an i386 ELF and the
+    Windows side is a 32-bit srcds.exe — and Valve publishes no arm64 Source
+    2013 server. An arm64 host would need an x86 emulation layer this module
+    does not declare, and none was tried.
+
+# Read from api.steamcmd.net/v1/info/232250 on 2026-11-18: type Tool ("Team
+# Fortress 2 Dedicated Server"), parent game 440, public build 26334371 (also on
+# the prerelease and valve_ds branches). Depots:
+#   232250  shared content (no oslist)  15,089,400,440
+#   232255  windows                        268,076,621
+#   232256  linux                          156,352,847
+#   232257  linux (the 9,989-byte shim)          9,989
+# The app borrows no Steam library depot, so a Linux install measures 232250 +
+# 232256 + 232257 = 15,245,763,276 bytes — the catalogue figure — and a Windows
+# install 15,357,477,061. The Tool is freetodownload, so an anonymous SteamCMD
+# login is enough to install; a public listing additionally needs a game server
+# login token, which this module binds in tf/cfg/server.cfg rather than passing
+# on the command line. Nothing was installed here (rendered tier).
+steam:
+  app_id: 232250
+  install_dir: "232250"
+
+install:
+  - { type: steamcmd, app_id: 232250 }
+update:
+  - { type: steamcmd, app_id: 232250, validate: true }
+
+runtime:
+  # srcds_linux, not the depot's srcds_run wrapper: srcds_run re-execs the
+  # engine after a crash, and a panel that already restarts a dead process would
+  # end up with two restart loops racing for the same port. The wrapper's other
+  # job, exporting the library path, is one environment variable below.
+  executable: 232250/srcds_linux
+  windows_executable: 232250/srcds.exe
+  # -game tf, tf/cfg/server.cfg and tf/maps all resolve against 232250/, which
+  # is where SteamCMD wrote the install.
+  working_dir: "232250"
+  env:
+    # The engine opens libtier0_srv.so, libsteam_api.so and the rest from the
+    # install root and bin/, and a Linux loader searches neither. Windows finds
+    # the same DLLs beside srcds.exe without help. .install_dir is the instance
+    # root, so the Tool's own tree is its /232250.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/232250:{{ .install_dir }}/232250/bin"
+    # The Tool is not a game: the process joins Steam's session as the game it
+    # serves, app 440.
+    SteamAppId: "440"
+  args:
+    # The game folder, never a setting: -game names the directory the engine
+    # loads and runs from.
+    - "-game"
+    - "tf"
+    # The panel's console is this process's standard input.
+    - "-console"
+    # Opens the Source RCON listener on the game port, for an operator's own
+    # client; the panel's console does not need it.
+    - "-usercon"
+    # No breakpad crash handler; the panel collects the exit status and console.
+    - "-nobreakpad"
+    # The game port: game protocol and Steam queries on UDP, RCON on TCP.
+    - "-port"
+    - "{{ .game_port }}"
+    # Bind every interface; the host's firewall decides who may reach it.
+    - "-ip"
+    - "0.0.0.0"
+    # The player cap, read once at start.
+    - "-maxplayers"
+    - "{{ .max_players }}"
+    # Server simulation rate. TF2 is built around 66; 100 is the other value
+    # the engine accepts and it costs CPU on every connected player.
+    - "-tickrate"
+    - "{{ .tickrate }}"
+    # SourceTV's socket, held whether or not the broadcast is switched on.
+    - "+tv_port"
+    - "{{ .source_tv_port }}"
+    # The client port a listening server would use; on a dedicated server it is
+    # still reserved, so it is declared and passed together with the game port.
+    - "+clientport"
+    - "{{ .client_port }}"
+    - "+sv_logfile"
+    - "1"
+    # server.cfg is the script the game executes at start and at every map load.
+    - "+exec"
+    - "server.cfg"
+    # The map to load first. Without one the server starts with nothing loaded
+    # and accepts no connection, so it is required.
+    - "+map"
+    - "{{ .start_map }}"
+    - "+log"
+    - "on"
+  stop:
+    # The engine has no handler for either signal and saves nothing on the way
+    # out; the timeout only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+# The shipped Linux server is a 32-bit x86 program: an amd64 host runs it
+# through the i386 ELF interpreter, and the panel checks that interpreter, the
+# i386 libstdc++ and libatomic after an install and before every start, refusing
+# with the exact package command. The runtime adds no launch wrapper; the native
+# Windows build is unaffected, so the declaration is Linux-only.
+runtimes:
+  - kind: linux32
+    platforms: [linux-amd64]
+
+ports:
+  # One number, two protocols: game traffic and Steam's A2S queries arrive on
+  # UDP, and the Source RCON listener opened by -usercon is TCP on the same one.
+  - { key: game, label: Game and Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON on the game port, protocol: tcp, default: 27015 }
+  - { key: client, label: Client port, protocol: udp, default: 27005 }
+  - { key: source_tv, label: SourceTV, protocol: udp, default: 27020 }
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Logging
+  - name: Launch
+
+variables:
+  # Every key in Server, Gameplay, Network and Logging is one command in
+  # tf/cfg/server.cfg, the console script the engine executes at start and at
+  # every map load. The panel writes the file from these declarations and edits
+  # one command's value in place on a save; a command this module does not
+  # declare, a comment and the file's own order survive.
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the game's own browser and in Steam's server
+      list. Written to tf/cfg/server.cfg as hostname.
+    type: string
+    required: true
+    default: Team Fortress 2 server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: tf/cfg/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect; an empty value leaves the server
+      open. Written to tf/cfg/server.cfg as sv_password, which the engine keeps
+      in clear text and the panel masks. It is not the RCON password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_password, write_only: true }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the panel's console and any external RCON client send. The
+      engine serves RCON over TCP on the game port once -usercon is passed, and
+      refuses a remote console while this is empty, so the field is required.
+      Written to tf/cfg/server.cfg rather than passed on the command line, so
+      the process table does not show it.
+    type: password
+    required: true
+    group: Server
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: tf/cfg/server.cfg, format: source, key: rcon_password, write_only: true }
+
+  - key: steam_login_token
+    label: Game server login token
+    description: >-
+      The GSLT Steam issues for this server on its game server account page.
+      Empty is legal and the server still runs, but Steam's public server list
+      will not carry it. Written to tf/cfg/server.cfg as sv_setsteamaccount, so
+      it stays out of the process table; a token pasted on the command line
+      would not.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[0-9A-Fa-f]*$'
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_setsteamaccount, write_only: true }
+
+  - key: server_tags
+    label: Server tags
+    description: >-
+      Comma-separated tags Steam's server browser filters on. Empty is the
+      vendor template's value. Written to tf/cfg/server.cfg as sv_tags.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_tags }
+
+  - key: lan_only
+    label: LAN only
+    description: >-
+      Keeps the server off Steam's master list: no heartbeat and no
+      authentication. Off is the vendor template's value and the right one for
+      a public server. Written to tf/cfg/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server reports itself in. Source's codes are -1 for none,
+      0 East Coast US, 1 West Coast US, 2 South America, 3 Europe, 4 Asia,
+      5 Australia, 6 Middle East, 7 Africa and 255 the whole world. -1 is the
+      vendor template's value and leaves the entry out of every regional filter.
+    type: int
+    default: -1
+    group: Server
+    validation: { min: -1, max: 255 }
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_region }
+
+  - key: time_limit
+    label: Map time limit
+    description: >-
+      Game time on one map before it changes, in MINUTES. 0 is the vendor
+      template's value and means the map ends on its own win condition rather
+      than on the clock. Written to tf/cfg/server.cfg as mp_timelimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 120 }
+    file: { path: tf/cfg/server.cfg, format: source, key: mp_timelimit }
+
+  - key: max_rounds
+    label: Rounds per map
+    description: >-
+      Rounds that finish a map, after which the server moves to the next entry
+      in tf/cfg/mapcycle.txt. 0 is the vendor template's value and leaves the
+      map to its time limit. Written to tf/cfg/server.cfg as mp_maxrounds.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 100 }
+    file: { path: tf/cfg/server.cfg, format: source, key: mp_maxrounds }
+
+  - key: win_limit
+    label: Wins per map
+    description: >-
+      Wins one team needs to finish a map. 0 is the vendor template's value and
+      leaves the map to its time limit. Written to tf/cfg/server.cfg as
+      mp_winlimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 100 }
+    file: { path: tf/cfg/server.cfg, format: source, key: mp_winlimit }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Let players damage their own team. Off is the vendor template's value and
+      the game's own; a server that turns it on should say so in its name.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: tf/cfg/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: auto_team_balance
+    label: Auto team balance
+    description: >-
+      Move players to the other team when the sides are uneven. On is the
+      vendor template's value. Written to tf/cfg/server.cfg as
+      mp_autoteambalance.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: tf/cfg/server.cfg, format: source, key: mp_autoteambalance }
+
+  - key: team_unbalance_limit
+    label: Team imbalance allowed
+    description: >-
+      How many more players one team may hold before the balance rules act.
+      1 is the vendor template's value. Written to tf/cfg/server.cfg as
+      mp_teams_unbalance_limit.
+    type: int
+    default: 1
+    group: Gameplay
+    validation: { min: 0, max: 16 }
+    file: { path: tf/cfg/server.cfg, format: source, key: mp_teams_unbalance_limit }
+
+  - key: stalemate
+    label: End stalemates
+    description: >-
+      Finish a round that has stopped making progress instead of letting it run
+      out. On is the vendor template's value. Written to tf/cfg/server.cfg as
+      mp_stalemate_enable.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: tf/cfg/server.cfg, format: source, key: mp_stalemate_enable }
+
+  - key: stalemate_time
+    label: Stalemate ceiling
+    description: >-
+      Seconds a stopped round may run before the stalemate rules end it; 240 is
+      the vendor template's value. It matters only while "End stalemates" is
+      on. Written to tf/cfg/server.cfg as mp_stalemate_timelimit.
+    type: int
+    default: 240
+    group: Gameplay
+    unit: seconds
+    validation: { min: 0, max: 3600 }
+    file: { path: tf/cfg/server.cfg, format: source, key: mp_stalemate_timelimit }
+
+  - key: force_camera
+    label: Force the death camera
+    description: >-
+      0 lets a dead player watch from anywhere, 1 keeps them on their own team,
+      2 through the killer's eyes. 0 is the vendor template's value. Written to
+      tf/cfg/server.cfg as mp_forcecamera.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 2 }
+    file: { path: tf/cfg/server.cfg, format: source, key: mp_forcecamera }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Let a player watch without joining a side. On is the vendor template's
+      value, and it is what makes a full server tolerable for someone waiting
+      for a slot.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: tf/cfg/server.cfg, format: source, key: mp_allowspectators }
+
+  - key: fade_to_black
+    label: Fade to black on death
+    description: >-
+      Cut a dead player's view to black instead of letting them watch the room
+      they died in. Off is the vendor template's value; competitive servers
+      turn it on.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: tf/cfg/server.cfg, format: source, key: mp_fadetoblack }
+
+  - key: damage_spread
+    label: Disable damage spread
+    description: >-
+      On, a weapon deals its exact damage instead of rolling within a spread;
+      on is the vendor template's value and the setting competitive leagues
+      require. Written to tf/cfg/server.cfg as tf_damage_disablespread.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: tf/cfg/server.cfg, format: source, key: tf_damage_disablespread }
+
+  - key: pure_mode
+    label: sv_pure mode
+    description: >-
+      How strictly the engine checks a client's content: -1 no restriction,
+      0 and 1 allow files from the whitelist and refuse the rest, 2 allows only
+      whitelisted content. -1 is the vendor template's value. Written to
+      tf/cfg/server.cfg as sv_pure.
+    type: int
+    default: -1
+    group: Network
+    validation: { min: -1, max: 2 }
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_pure }
+
+  - key: pure_kick_clients
+    label: Kick clients that fail sv_pure
+    description: >-
+      Disconnect a client whose content the sv_pure check refuses instead of
+      only refusing the file. Off is the vendor template's value. Written to
+      tf/cfg/server.cfg as sv_pure_kick_clients.
+    type: bool
+    default: false
+    group: Network
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_pure_kick_clients }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Let a client fetch maps, sounds and models from the server itself when it
+      joins without them. On is the vendor template's value.
+    type: bool
+    default: true
+    group: Network
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: allow_upload
+    label: Allow clients to upload files
+    description: >-
+      Accept the customisation files a client offers, sprays among them. On is
+      the vendor template's value; off keeps an unknown client from adding a
+      file to the server.
+    type: bool
+    default: true
+    group: Network
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_allowupload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address a client downloads custom content from instead of the game
+      server, the usual FastDL web host. Empty keeps the server itself as the
+      source and is the vendor template's value.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 400
+      pattern: '^(|https?://[^\s"]+)$'
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_downloadurl }
+
+  - key: max_file_size
+    label: Largest custom file
+    description: >-
+      Ceiling in MEGABYTES on one file a client may download from the server;
+      16 is the vendor template's value. It has no effect while custom
+      downloads are off.
+    type: int
+    default: 16
+    group: Network
+    validation: { min: 1, max: 1023 }
+    file: { path: tf/cfg/server.cfg, format: source, key: net_maxfilesize }
+
+  - key: min_rate
+    label: Minimum client rate
+    description: >-
+      Floor on the bandwidth one client may ask for, in bytes per second; 0
+      means no floor. 3500 is the vendor template's value.
+    type: int
+    default: 3500
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_rate
+    label: Maximum client rate
+    description: >-
+      Highest bandwidth in bytes per second the server grants one client; 0 is
+      unlimited and is the vendor template's value.
+    type: int
+    default: 0
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_maxrate }
+
+  - key: min_update_rate
+    label: Minimum client update rate
+    description: >-
+      Floor on how many snapshots per second a client may ask for; 40 is the
+      vendor template's value. Written to tf/cfg/server.cfg as
+      sv_minupdaterate.
+    type: int
+    default: 40
+    group: Network
+    validation: { min: 1, max: 200 }
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_minupdaterate }
+
+  - key: max_update_rate
+    label: Maximum client update rate
+    description: >-
+      Ceiling on how many snapshots per second a client may ask for; 66 is the
+      vendor template's value and matches the tick rate. Written to
+      tf/cfg/server.cfg as sv_maxupdaterate.
+    type: int
+    default: 66
+    group: Network
+    validation: { min: 1, max: 200 }
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_maxupdaterate }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice from every player to every player instead of to a team only.
+      Off is the vendor template's value. Written to tf/cfg/server.cfg as
+      sv_alltalk.
+    type: bool
+    default: false
+    group: Network
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_alltalk }
+
+  - key: statistics
+    label: Report statistics
+    description: >-
+      Send Valve statistics about the server. On is the vendor template's
+      value. Written to tf/cfg/server.cfg as sv_stats.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_stats }
+
+  - key: cheats
+    label: Allow cheats
+    description: >-
+      Enables the game's cheat commands for everyone and stops the server being
+      marked secure, so a public server leaves it off. Written to
+      tf/cfg/server.cfg as sv_cheats.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: tf/cfg/server.cfg, format: source, key: sv_cheats }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as -maxplayers. The engine reads it once
+      at start; 8 is the vendor template's value and TF2's own ceiling is 32.
+    type: int
+    default: 8
+    group: Launch
+    validation: { min: 1, max: 32 }
+
+  - key: tickrate
+    label: Tick rate
+    description: >-
+      Server simulation rate, passed as -tickrate. TF2 is built around 66; 100
+      is the other rate the engine accepts and it costs CPU on every connected
+      player.
+    type: select
+    default: "66"
+    group: Launch
+    options: ["66", "100"]
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map. arena_badlands is the vendor
+      template's value. The rotation from there is one map per line in
+      tf/cfg/mapcycle.txt, which this module hands to the file manager.
+    type: string
+    required: true
+    default: arena_badlands
+    group: Launch
+    flag: +map
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+# tf/cfg/server.cfg is the game's own console script: nothing renders it, every
+# setting above is bound to the command it sets and the panel edits that one
+# value in place. The depot ships a server.cfg only as a commented example, so
+# the panel creates the file from these declarations on create, install or
+# start. tf/cfg/mapcycle.txt is one map per line with no key/value shape this
+# schema binds, so the rotation stays with the file manager.
+
+health:
+  # Source answers A2S on the game port; that is how Steam's server browser
+  # lists a server, so a server that answers nothing fails its start here
+  # instead of sitting "running" and unjoinable.
+  type: a2s
+  port_key: game
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 4m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # The engine reads commands from standard input and answers on standard
+  # output; the runtime attaches a stdin console's streams to a pseudo-terminal.
+  # The rcon listener exists for an operator's own client, not for the panel.
+  mode: stdin
+
+backup:
+  # The engine and the game's own content come back with app_update 232250, so
+  # neither is in this set — the content depot is 15 GB of it. What an operator
+  # cannot get back is the configuration the panel wrote, the rotation, the ban
+  # lists the engine writes, a SourceMod tree installed by hand, and any custom
+  # map.
+  include:
+    - tf/cfg
+    - tf/maps
+    - tf/addons
+    - tf/logs
+
+mods:
+  # Team Fortress 2 has no server-side Workshop: its items are cosmetics a
+  # client owns, and a server-side plugin arrives as SourceMod under tf/addons,
+  # which keeps its own list (addons/sourcemod/configs/plugins.ini, one plugin
+  # per line) with no key/value shape this schema binds. The module declares the
+  # manual source only and the Mods view shows what is installed without an
+  # order.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a SourceMod or map archive

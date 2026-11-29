@@ -1,0 +1,336 @@
+schema: 1
+id: eco
+name: Eco
+version: 0.1.1
+homepage: https://play.eco/
+description: >-
+  Eco, Strange Loop Games' economy simulation, whose dedicated server is its own
+  free Steam tool (739590; the game is 382310). It is a self-contained .NET
+  console program on both platforms, not a Unity or Unreal game, and it needs no
+  runtime installed on the host. The whole world is configured from one flat
+  JSON file, Configs/Network.eco, which the server writes itself from the
+  .eco.template files the depot ships, so the panel edits keys in a file the
+  game owns rather than rendering it. The web interface on TCP 3001 is the
+  server's own admin surface and the panel binds its port alongside the game
+  port and the RCON port. On Linux the host needs the libgdiplus package, a
+  root-owned prerequisite the panel reports rather than installs.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 739590 declares osarch 64 with x86_64 depots only: 739593 for Windows
+    and 739595 for Linux, plus a 32-bit Windows depot 739592 and a macOS depot
+    739594, and no arm64 launch option or depot exists. The server is a
+    self-contained .NET build, so there is nothing to run under emulation that
+    would behave like the real thing, and the module claims no arm64 lane.
+
+# App 739590 is a free Tool, "Eco Server", whose parent game is 382310, with a
+# Windows (739592 32-bit, 739593 64-bit), macOS (739594) and Linux (739595)
+# depot; read from api.steamcmd.net/v1/info/739590 on 2026-11-18. The Linux
+# content depot 739595 is 457,447,968 bytes and the shared Steam client depot
+# 1006 adds 111,284,048; the Windows pair is 490,512,160 + 67,863,136. The game
+# is app 382310 and carries no server, so the module never installs it.
+steam:
+  app_id: 739590
+  install_dir: .
+
+runtime:
+  # The depot root carries EcoServer beside Configs/, Storage/, Mods/ and
+  # WebClient/, the same tree the vendor's own container image runs from /app.
+  executable: EcoServer
+  windows_executable: EcoServer.exe
+  # The server resolves Configs/, Storage/ and Mods/ against the current
+  # directory and the game's Linux page warns that starting it from another
+  # directory does not work, so the working directory is stated rather than
+  # left to the supervisor's default.
+  working_dir: .
+  args:
+    # The vendor's own container command is "./EcoServer --nogui" (image
+    # config, read 2026-10-18 build); the switch suppresses the local GUI
+    # window the server would otherwise open, which has no display to open on a
+    # headless host. Nothing else belongs on the launch line: every setting is
+    # in Configs/Network.eco.
+    - --nogui
+  env:
+    # The Steam client library the game registers its session with comes from
+    # the shared depot 1006, which installs into linux64/. The Steam depot ships
+    # steamclient.so there and the shipped install.sh otherwise symlinks it into
+    # /usr/lib, a root write the panel will not make on the operator's behalf.
+    # The variable is meaningless on Windows, where the loader finds the DLLs
+    # beside the executable.
+    LD_LIBRARY_PATH: ./linux64
+    # The server is a single-file .NET bundle and extracts its native payload
+    # before the first line runs. Left unset the extraction target is the
+    # service account's home, outside the instance and outside every backup;
+    # the game's own Linux page sets this variable in both of its systemd units.
+    DOTNET_BUNDLE_EXTRACT_BASE_DIR: "{{ .install_dir }}/dotnet"
+  stop:
+    # The game's Linux page repairs its older units with "ExecStop=kill -TERM"
+    # and says the earlier versions of them did not stop the server correctly,
+    # so a terminate is the documented graceful stop. The timeout leaves room
+    # for the save the shutdown writes on a large world.
+    signal: SIGTERM
+    timeout: 120s
+  ready_delay: 5s
+
+ports:
+  # 3000 for game traffic is UDP only; the web interface on 3001 and RCON on
+  # 3002 are TCP only. All three numbers live in Network.eco and the panel
+  # writes its allocation into them.
+  - { key: game, label: Game, default: 3000, protocol: udp }
+  - { key: web, label: Web interface, default: 3001, protocol: tcp }
+  - { key: rcon, label: RCON, default: 3002, protocol: tcp }
+
+install:
+  - { type: steamcmd }
+
+update:
+  # A validate re-checks the depot against its manifest. It does not touch
+  # Configs/: the .eco files are the game's own, created from the .template
+  # copies on first start.
+  - { type: steamcmd, validate: true }
+
+console:
+  # Eco's remote console is a TCP protocol "loosely based on" Source RCON and
+  # speaks the same packet layout, so the panel's Source client reaches it. It
+  # refuses every authentication until RconPassword is set in Network.eco, and
+  # it accepts one connected client at a time.
+  mode: rcon
+  rcon:
+    port_key: rcon
+    password_variable: rcon_password
+    protocol: source
+
+health:
+  # The web interface answering on its port is the readiness signal the game's
+  # own hosting guides point at ("the console says it is ready when it logs
+  # 'Web Server now listening on:'"), and unlike a log line it does not depend
+  # on the server's language. A first start also generates the world, which
+  # takes minutes, so the window is wide.
+  type: http
+  port_key: web
+  path: /
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 30m
+
+backup:
+  # Storage/ is the world and its own rotating backups, Configs/ the settings,
+  # Mods/ the installed mods. Logs/, Dump/ and WebClient/ are regenerated by the
+  # server or restored by a validate, and the depot itself is 0.5 GB the backup
+  # does not need to carry.
+  include:
+    - Configs
+    - Storage
+    - Mods
+
+variable_groups:
+  - name: Server identity
+  - name: Access
+  - name: Capacity
+  - name: Network
+
+variables:
+  # ---- server identity ----
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server browser and the web interface show. The game's own
+      default is empty, which lists the server unnamed; 250 characters is the
+      file's own limit.
+    type: string
+    default: ""
+    group: Server identity
+    file: { path: Configs/Network.eco, format: json, key: Name }
+    validation:
+      max_length: 250
+      pattern: "^[^\\x00\\r\\n]*$"
+  - key: server_description
+    label: Description
+    description: >-
+      The longer text a player reads after selecting the server. The game
+      stores it as one line, so a line break is written as \n rather than as a
+      real newline; 500 characters is the file's own limit.
+    type: string
+    default: ""
+    group: Server identity
+    file: { path: Configs/Network.eco, format: json, key: DetailedDescription }
+    validation:
+      max_length: 500
+      pattern: "^[^\\x00\\r\\n]*$"
+  - key: public_server
+    label: List publicly
+    description: >-
+      Post the server to Strange Loop Games' public server listing. Off keeps it
+      out of the browser while a player who knows the address can still join.
+    type: bool
+    default: false
+    group: Server identity
+    file: { path: Configs/Network.eco, format: json, key: PublicServer }
+  - key: server_category
+    label: Category
+    description: >-
+      The shelf the server sits on in the New Game screen. None leaves it
+      uncategorised, which is the file's default.
+    type: select
+    default: None
+    options: [None, Beginner, Established, "Beginner Hard", Strange]
+    group: Server identity
+    file: { path: Configs/Network.eco, format: json, key: ServerCategory }
+  - key: list_mods
+    label: Show installed mods
+    description: >-
+      Show the server's mod list in the server browser. The key is in the file
+      the depot ships (ListModsInServerBrowser) but not in the game's own
+      documentation of Network.eco, so it is exposed with the file as the
+      authority and defaults to the file's true.
+    type: bool
+    default: true
+    group: Server identity
+    file: { path: Configs/Network.eco, format: json, key: ListModsInServerBrowser }
+
+  # ---- access ----
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player gives to connect. Empty leaves the server open; a
+      player on the whitelist in Users.eco connects without it, and the game
+      stores the value in plain text in the file.
+    type: password
+    group: Access
+    file: { path: Configs/Network.eco, format: json, key: Password, write_only: true }
+    validation:
+      max_length: 64
+      pattern: "^[^\\x00\\r\\n]*$"
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      The password the panel's console authenticates with. RCON is switched off
+      until one is set, and the protocol carries it as plain ASCII over TCP, so
+      the panel's port should not be exposed to the internet.
+    type: password
+    group: Access
+    file: { path: Configs/Network.eco, format: json, key: RconPassword, write_only: true }
+    validation:
+      max_length: 64
+      pattern: "^[^\\x00\\r\\n]*$"
+
+  # ---- capacity ----
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may be connected at once. The file's default is -1,
+      which the game reads as no limit; a server with a fixed figure refuses the
+      next player rather than queueing them.
+    type: int
+    default: -1
+    group: Capacity
+    file: { path: Configs/Network.eco, format: json, key: DefaultSlots }
+    validation:
+      min: -1
+      max: 200
+  - key: reserved_slots
+    label: Reserved slots
+    description: >-
+      Extra places beyond the player cap for players holding a queue priority in
+      Users.eco, so a full server still lets them in. -1 means no limit and 0
+      switches the reservation off.
+    type: int
+    default: 5
+    group: Capacity
+    file: { path: Configs/Network.eco, format: json, key: ReservedSlots }
+    validation:
+      min: -1
+      max: 100
+  - key: max_loading_users
+    label: Simultaneous load-ins
+    description: >-
+      How many players may be loading into the world at the same time. A low
+      figure keeps a busy server's load from arriving all at once; -1 lifts the
+      limit.
+    type: int
+    default: 20
+    group: Capacity
+    file: { path: Configs/Network.eco, format: json, key: MaxUsersLoadingAtSameTime }
+    validation:
+      min: -1
+      max: 200
+  - key: update_rate
+    label: World update rate
+    description: >-
+      How often in seconds the server sends world updates to clients. The game
+      allows 1 to 60 and warns that a low value makes the world feel slow while
+      a high one loses packets, because the transport does not retransmit.
+    type: int
+    default: 20
+    unit: seconds
+    group: Capacity
+    file: { path: Configs/Network.eco, format: json, key: Rate }
+    validation:
+      min: 1
+      max: 60
+
+  # ---- network ----
+  # The three ports are the panel's allocation carried into the file, not free
+  # numbers: the allocator refuses the same number twice and the file is the
+  # only place the game reads them.
+  - key: game_server_port
+    label: Game port
+    description: >-
+      The port game traffic binds, UDP only. It is the port a player joins by
+      address and the one the panel allocated for this instance.
+    type: int
+    group: Network
+    port: game
+    file: { path: Configs/Network.eco, format: json, key: GameServerPort }
+  - key: web_server_port
+    label: Web interface port
+    description: >-
+      The port the laws, economy and administration web pages listen on, TCP
+      only. The panel also probes it for readiness.
+    type: int
+    group: Network
+    port: web
+    file: { path: Configs/Network.eco, format: json, key: WebServerPort }
+  - key: rcon_server_port
+    label: RCON port
+    description: >-
+      The port the remote console listens on, TCP only. The panel's console
+      connects to the number it allocated here.
+    type: int
+    group: Network
+    port: rcon
+    file: { path: Configs/Network.eco, format: json, key: RconServerPort }
+  - key: upnp
+    label: UPnP port mapping
+    description: >-
+      Let the server ask a home router to forward its own ports. On a host
+      behind a panel's own address translation the attempt is noise, and the
+      game's own guides switch it off when a mapping does not appear by itself.
+    type: bool
+    default: true
+    group: Network
+    file: { path: Configs/Network.eco, format: json, key: UPnPEnabled }
+  - key: web_server_url
+    label: Public web address
+    description: >-
+      The address players are sent to for the web interface, when it is reached
+      through a domain or a proxy rather than the server's own IP and port.
+      Empty lets the server publish its detected address.
+    type: string
+    default: ""
+    group: Network
+    file: { path: Configs/Network.eco, format: json, key: WebServerUrl }
+    validation:
+      max_length: 200
+      pattern: "^[^\\x00\\r\\n]*$"
+
+mods:
+  # Eco loads its own mods: Mods/ beside the executable holds the code the
+  # server compiles at start, and ModKit.eco decides which of them load. There
+  # is no ordered list to edit and no loader the panel provides, so the module
+  # declares no activation block and offers the manual store an operator can
+  # upload a mod into.
+  loader: none
+  sources:
+    - provider: manual

@@ -1,0 +1,232 @@
+schema: 1
+id: quake-live
+name: Quake Live
+version: 1.0.1
+homepage: https://store.steampowered.com/app/282440/Quake_Live/
+description: >-
+  Quake Live dedicated server, the free Steam Tool app 349090 for game app
+  282440. SteamCMD writes the Linux server into 349090/ under the install root
+  and the only executable in it is qzeroded.x64; the vendor publishes no Windows
+  dedicated server, so the module claims Linux only. The server has no settings
+  file of its own: every operator value is a cvar set on the command line with
+  "+set key value", which is why the variables below carry no file binding. The
+  value of a cvar is one command-line token, so a string the module passes may
+  not contain a space - the validations say so.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam app 349090 lists one content depot, 349091, whose manifest carries a
+    single x86-64 Linux build, and no arm64 depot. No arm64 host is claimed.
+
+# Read from api.steamcmd.net/v1/info/349090 on 2026-11-18: type Tool, name
+# "Quake Live Dedicated Server", freetodownload 1, public build 14252435.
+# Depot 349091 is the server (967,397,373 bytes) and 1006 the borrowed Linux
+# Steam library depot (111,284,048 bytes) from app 1007; 1004 is the Windows
+# library depot and 1005 the macOS one, neither of which a Linux install uses.
+# A Linux install therefore measures 1,078,681,421 bytes - the figure the
+# catalogue row carries. The game itself is app 282440: the server initialises
+# its Steam session as it and the client asks for it.
+steam:
+  app_id: 349090
+  install_dir: 349090
+
+install:
+  - { type: steamcmd, app_id: 349090 }
+update:
+  - { type: steamcmd, app_id: 349090, validate: true }
+
+runtime:
+  # The depot ships exactly this one binary; there is no wrapper script.
+  executable: 349090/qzeroded.x64
+  # The engine resolves baseq3/, the game log and the downloaded maps against
+  # the directory it starts in, which is the depot's own app directory.
+  working_dir: 349090
+  env:
+    # The build loads its bundled .so files from linux64/ beside the binary; a
+    # Linux loader does not search that directory on its own.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/349090/linux64:{{ .install_dir }}/349090"
+    # The server authenticates as the game, not as the Tool it was installed
+    # from. That id is also what a client matches on.
+    SteamAppId: "282440"
+  args:
+    # The engine parses the command line as commands rather than as options:
+    # each "+set key value" triple is three argv entries and the engine joins
+    # them back into one command line before it parses it.
+    - "+set"
+    - "net_strict"
+    - "{{ .net_strict }}"
+    # The engine's home path: the base directory the depot wrote, so baseq3/
+    # and the game's own writes stay inside the instance.
+    - "+set"
+    - "fs_homepath"
+    - "{{ .install_dir }}/349090"
+    # The game socket. Quake Live is UDP only; the number the master server and
+    # the client see is this one.
+    - "+set"
+    - "net_port"
+    - "{{ .game_port }}"
+    # The stats listener speaks ZeroMQ over TCP on its own socket.
+    - "+set"
+    - "zmq_stats_port"
+    - "{{ .stats_port }}"
+    - "+set"
+    - "zmq_stats_enable"
+    - "1"
+    # The remote console listener, also ZeroMQ over TCP.
+    - "+set"
+    - "zmq_rcon_port"
+    - "{{ .rcon_port }}"
+    - "+set"
+    - "zmq_rcon_enable"
+    - "1"
+    - "+set"
+    - "zmq_rcon_password"
+    - "{{ .rcon_password }}"
+    # The name the server browser shows. One token: a space would end it and
+    # the engine would read the rest as another command.
+    - "+set"
+    - "sv_hostname"
+    - "{{ .server_name }}"
+    - "+set"
+    - "sv_maxclients"
+    - "{{ .max_players }}"
+    # An empty password leaves the server open, so the two entries are dropped
+    # together rather than passing an empty value.
+    - '{{ if .join_password }}+set{{ end }}'
+    - '{{ if .join_password }}g_password{{ end }}'
+    - '{{ if .join_password }}{{ .join_password }}{{ end }}'
+  stop:
+    # The engine has no console shutdown command that a signal replaces; the
+    # signal is the stop and the timeout covers a process that stopped reading.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, one protocol. The game socket is UDP; the ZeroMQ stats push
+  # listens on TCP and the vendor's own template reuses the game number for it,
+  # but the two are separate sockets and this module allocates them separately.
+  - { key: game, label: Game traffic, protocol: udp, default: 27960 }
+  # The stats listener's TCP socket. The vendor's template binds it to the game
+  # port; here it is its own allocation so a host can move it.
+  - { key: stats, label: Stats listener, protocol: tcp, default: 27960 }
+  # The ZeroMQ remote console.
+  - { key: rcon, label: Remote console, protocol: tcp, default: 28960 }
+
+variable_groups:
+  - name: Server
+  - name: Remote
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key here is a cvar the launch line sets. There is no settings file:
+  # the server reads its whole configuration from the command line, so a value
+  # is one argv token and may not contain a space.
+  #
+  # Each cvar whose value reaches the line as a literal `+set <key> <value>`
+  # declares that pair as its `flag`, so the form labels the field with it and
+  # the launch editor refuses an operator's second copy of the same setting.
+  # Three pairs stay unclaimed because no variable owns them: `net_port`,
+  # `zmq_stats_port` and `zmq_rcon_port` are the panel's own allocations
+  # (`{{ .game_port }}` and the two siblings), and a port can only be carried by
+  # a variable bound to a file — this title has none, so the numbers reach the
+  # engine as arguments and nothing declares them.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the browser shows, set as sv_hostname. It is one command-line token,
+      so a space would end the value and the engine would read the rest as
+      another command; a name with spaces belongs in a cfg file the operator
+      writes by hand.
+    type: string
+    required: true
+    default: "Quake-Live-Server"
+    group: Server
+    flag: "+set sv_hostname"
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_.|!-]+$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, set as sv_maxclients. The free build caps it at
+      16.
+    type: int
+    default: 16
+    group: Server
+    flag: "+set sv_maxclients"
+    validation: { min: 2, max: 16 }
+
+  # ---------------------------------------------------------------------------
+  # Remote
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must present, set as g_password. Empty leaves the server
+      open and the launch line carries no g_password entry at all. One token: a
+      space cannot appear in it.
+    type: password
+    group: Remote
+    # No `flag`: the g_password triple is rendered only when this field has a
+    # value, so the pair is not an argument the panel always writes. Claiming it
+    # would refuse an operator's own `+set g_password` even on the renders where
+    # the panel passes none. The field is where the password belongs.
+    validation:
+      max_length: 32
+      pattern: '^[^ ]*$'
+
+  - key: rcon_password
+    label: Remote console password
+    description: >-
+      Password for the ZeroMQ remote console, set as zmq_rcon_password. The
+      process table shows it: the engine reads it only from the command line and
+      has no file to keep it in.
+    type: password
+    required: true
+    group: Remote
+    flag: "+set zmq_rcon_password"
+    validation:
+      max_length: 64
+      pattern: '^[^ ]+$'
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: net_strict
+    label: Strict network mode
+    description: >-
+      The engine's net_strict cvar, set to 1 by the vendor's template. 0 accepts
+      clients whose packets the strict check would drop.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Launch
+    flag: "+set net_strict"
+
+health:
+  # The remote console is a TCP listener the server opens once it is up, so a
+  # connect is a real readiness signal rather than a guessed log line.
+  type: tcp
+  port_key: rcon
+  interval: 5s
+  ready_timeout: 2m
+
+console:
+  # The engine reads stdin as console input; the panel's console is that pipe.
+  mode: stdin
+
+backup:
+  # The depot's own baseq3/ tree holds the operator's cfg files and the maps
+  # SteamCMD downloads; the game writes nothing else.
+  include:
+    - 349090
+  exclude:
+    - 349090/steamapps

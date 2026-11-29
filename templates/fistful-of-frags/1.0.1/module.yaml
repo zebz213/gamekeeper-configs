@@ -1,0 +1,556 @@
+schema: 1
+id: fistful-of-frags
+name: Fistful of Frags
+version: 1.0.1
+homepage: https://fistful-of-frags.com/
+description: >-
+  Fistful of Frags dedicated server, the free Steam Tool app 295230 beside the
+  game app 265630. The Tool's depot is the Source engine's srcds with the fof/
+  game tree beside it: srcds_linux and srcds.exe at the install root, the shared
+  hl2/ and platform/ content, and fof/cfg/ where the game executes server.cfg as
+  a console script. The server is started with -game fof and the ports on the
+  command line, so the only file the panel owns is fof/cfg/server.cfg; the depot
+  ships none, and the panel writes it from the declarations below, changing only
+  the commands it declares on a save. Readiness is the engine's own line once it
+  has registered with Steam, and the panel's console is the engine's standard
+  input.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 295230 lists a Linux depot (295233) and a Windows depot (295232), both
+    32-bit x86 builds of the Source engine, plus the shared content depot 295231.
+    The application lists no arm64 depot and no card has attempted a 32-bit x86
+    server under an emulator, so the module claims no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/295230 on 2026-11-18: type Tool,
+# freetodownload 1, public build 26566102. Depot 295231 is the shared content
+# (3,179,120,878 bytes), 295232 the Windows binaries (209,536,590) and 295233
+# the Linux ones (71,331,466). A Linux install is the shared depot plus the
+# Linux one, 3,250,452,344 bytes, which is the figure the catalogue row carries.
+# The game itself is app 265630, the id the server initialises Steam as.
+steam:
+  app_id: 295230
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 295230 }
+  # The depot ships fof/cfg/ with the engine's defaults; server.cfg itself does
+  # not exist until this module's bindings create it on the first save.
+update:
+  - { type: steamcmd, app_id: 295230, validate: true }
+
+runtime:
+  # srcds_linux rather than the depot's srcds_run wrapper: the wrapper restarts
+  # a crashed engine itself, which would race the panel's own restart, and its
+  # only other job is exporting the library path, which is one variable below.
+  executable: srcds_linux
+  windows_executable: srcds.exe
+  working_dir: .
+  env:
+    # The engine opens libtier0_srv.so, libsteam_api.so and the rest from the
+    # install root and bin/, which a Linux loader does not search on its own.
+    LD_LIBRARY_PATH: "{{ .install_dir }}:{{ .install_dir }}/bin"
+    # The server authenticates as the game, 265630, not as the Tool it was
+    # installed from.
+    SteamAppId: "265630"
+  args:
+    # The panel's console is this process's standard input.
+    - "-console"
+    # The game folder: it names both the directory the engine loads and whose
+    # cfg/ the game executes, so it cannot live inside that directory's config.
+    - "-game"
+    - "fof"
+    - "-port"
+    - "{{ .game_port }}"
+    # The server's own client port, bound at start. Measured on CT201
+    # 2026-11-20 (app 295230): `-clientport 28705` was ignored — the engine
+    # printed "ports 28715 SV / 27005 CL" and held UDP 27005 — while
+    # `+clientport 28716` moved both that line and the socket to 28716.
+    # clientport is a cvar, so it is set with a + on the launch line.
+    - "+clientport"
+    - "{{ .client_port }}"
+    # SourceTV's socket, bound at start whether or not a broadcast is enabled.
+    - "+tv_port"
+    - "{{ .source_tv_port }}"
+    - "-maxplayers"
+    - "{{ .max_players }}"
+    # Opens the Source RCON listener on the game port for an operator's client;
+    # the panel's own console is the engine's standard input.
+    - "-usercon"
+    # The game's console script, executed at start and at every map load.
+    - "+exec"
+    - "server.cfg"
+    # Without a map the server starts with nothing loaded and accepts no player.
+    - "+map"
+    - "{{ .start_map }}"
+    # Writes fof/logs/ as well as the console.
+    - "+sv_logfile"
+    - "1"
+    - "+log"
+    - "on"
+  stop:
+    # The engine installs no handler for either signal: SIGTERM ends it at once
+    # and nothing in this game is saved on the way out, so the terminate signal
+    # is the whole story and the timeout only covers a process that stopped
+    # answering.
+    signal: SIGTERM
+    timeout: 30s
+
+# The shipped Linux server is a 32-bit x86 program: an amd64 host runs it
+# through the i386 ELF interpreter, and the panel checks that interpreter, the
+# i386 libstdc++ and libatomic after an install and before every start, refusing
+# with the exact package command. The runtime adds no launch wrapper; the native
+# Windows build is unaffected, so the declaration is Linux-only.
+runtimes:
+  - kind: linux32
+    platforms: [linux-amd64]
+
+ports:
+  # One number, two protocols: the game and Steam's A2S queries arrive on UDP,
+  # and the Source RCON listener opened by -usercon is TCP on the same number.
+  - { key: game, label: Game and Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON on the game port, protocol: tcp, default: 27015 }
+  - { key: client, label: Client port, protocol: udp, default: 27005 }
+  - { key: source_tv, label: SourceTV, protocol: udp, default: 27020 }
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: SourceTV
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group and the next is one command in fof/cfg/server.cfg,
+  # the console script the game executes at start and at every map load. The
+  # depot ships no server.cfg, so the panel writes the file from these
+  # declarations and edits one command's value in place on a save; a command this
+  # module does not declare, a comment and the file's own order survive.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the in-game browser and in Steam's server list.
+      Written to fof/cfg/server.cfg as hostname.
+    type: string
+    required: true
+    default: "Fistful of Frags Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: fof/cfg/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect; empty leaves the server open.
+      Written to fof/cfg/server.cfg as sv_password, which the engine keeps in
+      clear text; the panel masks the field. It is not the RCON password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: fof/cfg/server.cfg, format: source, key: sv_password, write_only: true }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an external RCON client sends to the server's TCP port. The
+      panel's own console does not use it, because that is the engine's standard
+      input; this is for an operator's RCON tool. Empty turns remote console
+      access off. Written to fof/cfg/server.cfg as rcon_password.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: fof/cfg/server.cfg, format: source, key: rcon_password, write_only: true }
+
+  - key: lan_only
+    label: LAN server
+    description: >-
+      Runs the server as a LAN server: no heartbeat to Steam, no Steam
+      authentication and clients from outside the local network cannot connect.
+      Written to fof/cfg/server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: fof/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server advertises in Steam's queries; -1 claims nothing,
+      0 is US East, 1 US West, 2 South America, 3 Europe, 4 Asia, 5 Australia,
+      6 the Middle East and 7 Africa. Written to fof/cfg/server.cfg as sv_region.
+    type: int
+    default: -1
+    group: Server
+    validation: { min: -1, max: 7 }
+    file: { path: fof/cfg/server.cfg, format: source, key: sv_region }
+
+  - key: tags
+    label: Browser tags
+    description: >-
+      Space-separated tags the game shows in the server browser's filter list.
+      Empty is the game's own value. Written to fof/cfg/server.cfg as sv_tags.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: fof/cfg/server.cfg, format: source, key: sv_tags }
+
+  - key: steam_group
+    label: Steam group ID
+    description: >-
+      Numeric Steam group the server belongs to, which the game offers to
+      players who join. Empty is the game's own value. Written to
+      fof/cfg/server.cfg as sv_steamgroup.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[0-9]*$'
+    file: { path: fof/cfg/server.cfg, format: source, key: sv_steamgroup }
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  # ---------------------------------------------------------------------------
+  - key: game_mode
+    label: Game mode
+    description: >-
+      The mode the server plays, written to fof/cfg/server.cfg as
+      fof_sv_currentmode. The game numbers them 1 (its shootout mode, the
+      default), 2 (teamplay), 3 (Break Bad), 4 (elimination), 5 (versus) and
+      6 (co-op); a map of the wrong mode is not played, so the starting map
+      below belongs to the mode chosen here. The game fixes the mode as a map
+      loads and cannot run two of them without a restart, so a change here takes
+      effect at the next start.
+    type: select
+    options: ["1", "2", "3", "4", "5", "6"]
+    default: "1"
+    group: Gameplay
+    file: { path: fof/cfg/server.cfg, format: source, key: fof_sv_currentmode }
+
+  - key: time_limit
+    label: Time limit per map
+    description: >-
+      Minutes a map is played before the server moves on; in a round-based mode
+      the move waits for the current round to end, and 0 removes the time limit
+      so that the round and win limits below decide the map. Written to
+      fof/cfg/server.cfg as mp_timelimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 1440 }
+    file: { path: fof/cfg/server.cfg, format: source, key: mp_timelimit }
+
+  - key: frag_limit
+    label: Kill limit
+    description: >-
+      Kills at which the map ends; 0, the game's own value, turns the check off.
+      Written to fof/cfg/server.cfg as mp_fraglimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 9999 }
+    file: { path: fof/cfg/server.cfg, format: source, key: mp_fraglimit }
+
+  - key: round_limit
+    label: Round limit
+    description: >-
+      Rounds played on a map before the next one starts; 0 leaves the map to the
+      limits above. Written to fof/cfg/server.cfg as fof_sv_maxrounds, the
+      game's own round counter: it acts only while the time limit and the win
+      limit are 0, and the game ignores the engine's mp_maxrounds.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 9999 }
+    file: { path: fof/cfg/server.cfg, format: source, key: fof_sv_maxrounds }
+
+  - key: win_limit
+    label: Win limit
+    description: >-
+      Points a team must score to win the map; 0 turns the check off. Written to
+      fof/cfg/server.cfg as fof_sv_winlimit, the game's own score target: it
+      acts only while the time limit and the round limit are 0, and the game
+      ignores the engine's mp_winlimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 9999 }
+    file: { path: fof/cfg/server.cfg, format: source, key: fof_sv_winlimit }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether players can damage their own team. Off is the game's own value.
+      Written to fof/cfg/server.cfg as mp_friendlyfire.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: fof/cfg/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: team_play
+    label: Team play
+    description: >-
+      Splits the players into teams instead of a free-for-all; off keeps the
+      shootout a free-for-all. Written to fof/cfg/server.cfg as mp_teamplay,
+      which the game does read, and the browser labels the server Team Shootout
+      while it is on. Like the mode, the game reads it as a map loads, so a
+      change here takes effect at the next start.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: fof/cfg/server.cfg, format: source, key: mp_teamplay }
+
+  - key: max_teams
+    label: Teams
+    description: >-
+      How many teams the game splits players into: 2 is the Vigilantes and
+      Desperados, 3 adds the Bandidos and 4, the game's own value, adds the
+      Rangers. It only matters while team play is on. Written to
+      fof/cfg/server.cfg as fof_sv_maxteams.
+    type: select
+    options: ["2", "3", "4"]
+    default: "4"
+    group: Gameplay
+    file: { path: fof/cfg/server.cfg, format: source, key: fof_sv_maxteams }
+
+  - key: scramble_teams
+    label: Scramble teams automatically
+    description: >-
+      Lets the game shuffle players between the teams when it judges them
+      lopsided; on is the game's own value, and a server above twelve slots
+      cannot turn it off. Written to fof/cfg/server.cfg as fof_sv_scrambleteams,
+      the game's own control in place of the engine's mp_autoteambalance.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: fof/cfg/server.cfg, format: source, key: fof_sv_scrambleteams }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Whether the server accepts spectators rather than only players on a team;
+      on is the game's own value. Written to fof/cfg/server.cfg as
+      mp_allowspectators.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: fof/cfg/server.cfg, format: source, key: mp_allowspectators }
+
+  - key: force_respawn
+    label: Force respawn
+    description: >-
+      Puts a dead player into the respawn queue instead of leaving them to wait
+      out the round; off is the value the game registers for it. Written to
+      fof/cfg/server.cfg as mp_forcerespawn.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: fof/cfg/server.cfg, format: source, key: mp_forcerespawn }
+
+  - key: fade_to_black
+    label: Fade to black when dead
+    description: >-
+      Replaces the death camera with a black screen. Off is the game's own
+      value. Written to fof/cfg/server.cfg as mp_fadetoblack.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: fof/cfg/server.cfg, format: source, key: mp_fadetoblack }
+
+  - key: cheats
+    label: Allow cheats
+    description: >-
+      Enables the engine's cheat commands for everyone. Leave it off on a public
+      server: it also keeps the server out of secure mode. Written to
+      fof/cfg/server.cfg as sv_cheats.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: fof/cfg/server.cfg, format: source, key: sv_cheats }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: min_rate
+    label: Minimum rate
+    description: >-
+      Smallest bandwidth in bytes per second a client may ask for; 0 means no
+      floor. Written to fof/cfg/server.cfg as sv_minrate.
+    type: int
+    default: 3500
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: fof/cfg/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_rate
+    label: Maximum rate
+    description: >-
+      Largest bandwidth in bytes per second a client may ask for; 0 applies no
+      ceiling. Written to fof/cfg/server.cfg as sv_maxrate.
+    type: int
+    default: 0
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: fof/cfg/server.cfg, format: source, key: sv_maxrate }
+
+  - key: allow_download
+    label: Allow custom file downloads
+    description: >-
+      Lets clients fetch custom maps, sounds and models from the server itself;
+      on is the game's own value. Written to fof/cfg/server.cfg as
+      sv_allowdownload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: fof/cfg/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address clients download custom content from instead of the game
+      server, the usual FastDL web host. Empty, the game's own value, serves the
+      fof/ tree from the server itself. Written to fof/cfg/server.cfg as
+      sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 400
+      pattern: '^(|https?://[^\s"]+)$'
+    file: { path: fof/cfg/server.cfg, format: source, key: sv_downloadurl }
+
+  - key: allow_upload
+    label: Allow custom file uploads
+    description: >-
+      Lets clients send their own files (sprays and the like) to the server; on
+      is the game's own value. Written to fof/cfg/server.cfg as sv_allowupload.
+    type: bool
+    default: true
+    group: Network
+    file: { path: fof/cfg/server.cfg, format: source, key: sv_allowupload }
+
+  - key: pure
+    label: Pure server
+    description: >-
+      How strictly the engine enforces the server's copy of the game files: 0
+      serves clients the server's files, 1 checks the client's files against the
+      server's whitelist and 2 also requires the client to hold the exact file
+      content. Written to fof/cfg/server.cfg as sv_pure.
+    type: select
+    options: ["0", "1", "2"]
+    default: "0"
+    group: Network
+    file: { path: fof/cfg/server.cfg, format: source, key: sv_pure }
+
+  # ---------------------------------------------------------------------------
+  # SourceTV
+  # ---------------------------------------------------------------------------
+  - key: source_tv_enable
+    label: SourceTV broadcast
+    description: >-
+      Starts the server's spectator broadcast on the SourceTV port. Off is the
+      game's own value; the port itself is held either way. Written to
+      fof/cfg/server.cfg as tv_enable.
+    type: bool
+    default: false
+    group: SourceTV
+    file: { path: fof/cfg/server.cfg, format: source, key: tv_enable }
+
+  - key: source_tv_max_clients
+    label: SourceTV spectator slots
+    description: >-
+      How many spectators the broadcast admits at once, written to
+      fof/cfg/server.cfg as tv_maxclients.
+    type: int
+    default: 128
+    group: SourceTV
+    validation: { min: 0, max: 255 }
+    file: { path: fof/cfg/server.cfg, format: source, key: tv_maxclients }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as -maxplayers. The engine reads it once
+      at start and offers no way to raise it at runtime. Sixty-four is the
+      Source engine's ceiling; the game's own maps are built for eight.
+    type: int
+    default: 8
+    group: Launch
+    validation: { min: 1, max: 64 }
+    flag: -maxplayers
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map; the rotation takes over from
+      there. fof_fistful is the depot's own starting map and the one the game's
+      shootout mode is played on; a custom map is named the same way, by its
+      file name without the extension, once its .bsp is in fof/maps.
+    type: string
+    required: true
+    default: fof_fistful
+    group: Launch
+    flag: +map
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+health:
+  # Readiness is the console line the engine prints once it has registered with
+  # Steam; the sockets are bound before it, so the line is the gate. On Windows
+  # the runtime now gives a stdin-console module a ConPTY for its console and
+  # reads its stdout and stderr as pipes (card t_b37450d5), which is where this
+  # engine writes its log, so this gate works there as it does on Linux; no
+  # Windows run of this title has been made.
+  type: none
+  log_pattern: '^Connection to Steam servers successful\.$'
+  interval: 1s
+  ready_timeout: 3m
+
+console:
+  # The engine reads console commands from standard input and answers on
+  # standard output when that standard input is a terminal; the runtime attaches
+  # the standard streams of a stdin-console module to a pseudo-terminal.
+  mode: stdin
+
+backup:
+  # The engine and the shipped content come back with app_update 295230, so they
+  # are not in this set. What an operator cannot get back is the configuration
+  # in fof/cfg, the bans the game appends to, and custom maps and addons.
+  include:
+    - fof/cfg
+    - fof/maps
+    - fof/addons
+    - fof/materials
+    - fof/models
+    - fof/sound
+
+mods:
+  # This game has no ordered mod list the panel can own. Its server-side mods are
+  # SourceMod and MetaMod:Source under fof/addons, which the game itself loads
+  # through its own VDF, so the module declares the manual source only and the
+  # Mods view shows what is installed without an order.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a plugin archive

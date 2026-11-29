@@ -1,0 +1,798 @@
+schema: 1
+id: call-of-duty-world-at-war-plutonium-mod
+name: "Call of Duty: World at War (Plutonium Mod)"
+version: 1.0.1
+homepage: https://plutonium.pw/docs/server/t4/setting-up-a-server/
+description: >-
+  Call of Duty: World at War dedicated server through Plutonium, the community
+  client and server project for the Call of Duty games. T4 is the engine's own
+  name for World at War and the token the project's files are stored under. The
+  retail PC release ships no server program of its own, so what runs one is
+  Plutonium's Windows bootstrapper over the game's own content — Steam app
+  10090, the paid game, whose depots are one base directory and one per
+  language — and it is handed that directory as an argument. The project serves
+  three modes from the same files: multiplayer, Zombies and the campaign in
+  co-op, each with its own console script under main/, a flat list of
+  `set <dvar> "<value>"` lines the engine executes at start. The panel edits the
+  dvars this module declares in place and leaves every other command the file
+  carries exactly where it was.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Every program in this deployment is a 32-bit Windows binary: Plutonium's
+    bootstrapper and the game content it loads. Nothing was attempted under
+    box64 or Windows-on-arm64, so the module claims no arm64 host.
+
+# App 10090 is the paid game, and the only content source for it: there is no
+# separate no-cost dedicated-server app for this title, which is why Plutonium's
+# own install guide has the operator point a Steam install at the game they own.
+# Its depots are 10091 (base content, 5,611,397,150 bytes) plus one per
+# language — 10092 English 4,193,416,049, 10093 French 4,151,952,776, 10094
+# German 4,457,264,550, 10095 Spanish 4,190,800,083, 10096 Italian
+# 4,173,068,585 — and 10097, an optional 4,457,264,550-byte depot that a normal
+# install does not fetch. SteamCMD installs the base and one language, so an
+# English install is 9,804,813,199 bytes; the seven-depot total of
+# 31,235,163,743 bytes is what a Steam client set to download every language
+# would hold. Read with `steamcmd +login anonymous +app_info_print 10090` on
+# CT201 on 2026-11-17 (public build 252004, app change 41019281). Every depot is
+# a Windows depot, so the steamcmd step forces the platform.
+steam:
+  app_id: 10090
+  install_dir: T4
+
+# The install has five parts: the game content, the three console scripts
+# Plutonium's setup guide has the operator download, the junction that puts
+# Plutonium's per-user tree inside the instance, the launcher itself, and the
+# one run of that launcher that writes its tree.
+#
+# The scripts come from the config pack the vendor's own setup page links
+# (xerxes-at/T4ServerConfigs), pinned by commit rather than by branch: those
+# files are the dvar list this module binds, and a branch would move under the
+# module. Only main/ is fetched — the pack also ships batch files for each mode,
+# which the panel replaces with its own launch line and does not need.
+#
+# The junction is what makes the launch line addressable. Plutonium's launcher
+# installs its tree under %LOCALAPPDATA%\Plutonium whatever directory the
+# launcher file sits in — that is where the vendor's own start scripts change
+# into before running bin\plutonium-bootstrapper-win32.exe — and a Windows known
+# folder is resolved through the shell API, which an environment variable cannot
+# redirect. The redirect step links that folder to <instance>/Plutonium, so the
+# bootstrapper the launcher writes and the bootstrapper this module launches are
+# the same file, and a backup reaches the server's storage. It runs before the
+# launcher is downloaded into that directory, because the step refuses a
+# non-empty directory it did not create.
+#
+# The launcher has to run once because nothing else creates the bootstrapper:
+# `-update-only` is the pack's own update script, and it needs no GUI and no
+# forum login. The `run` step below does it. It starts in Plutonium/, the
+# instance side of the junction, so the directory the step starts in and the
+# %LOCALAPPDATA%\Plutonium tree the launcher writes are the same directory. The
+# program is inside the instance, the arguments are an argv with no shell, and
+# the step's success is the tree's own manifest (`info.json`), because the
+# launcher never returns: a fresh tree takes minutes, and the 15m bound is what
+# catches a stall. On Linux those two Windows operations run through the
+# instance's own Wine prefix: `wine: true` on the redirect resolves the known
+# folder inside it, and the launcher runs as `wine <path>`.
+install:
+  - { type: steamcmd, force_platform: windows }
+  - type: download
+    url: "https://raw.githubusercontent.com/xerxes-at/T4ServerConfigs/8eaebce994c1dcc724af61f6aaadcc7d81e4f7d9/main/server.cfg"
+    path: T4/main/server.cfg
+  - type: download
+    url: "https://raw.githubusercontent.com/xerxes-at/T4ServerConfigs/8eaebce994c1dcc724af61f6aaadcc7d81e4f7d9/main/server_zm.cfg"
+    path: T4/main/server_zm.cfg
+  - type: download
+    url: "https://raw.githubusercontent.com/xerxes-at/T4ServerConfigs/8eaebce994c1dcc724af61f6aaadcc7d81e4f7d9/main/server_coop.cfg"
+    path: T4/main/server_coop.cfg
+  - { type: mkdir, path: Plutonium }
+  - type: redirect
+    path: Plutonium
+    known_folder: local_app_data
+    subpath: Plutonium
+    wine: true
+  - type: download
+    url: "https://cdn.plutonium.pw/updater/plutonium.exe"
+    path: Plutonium/plutonium.exe
+  # The launcher's one run. Plutonium writes its tree to the known folder the
+  # redirect above points into the instance, so this step starts in that same
+  # tree and `bin/plutonium-bootstrapper-win32.exe`, `games/` and `storage/t4`
+  # land where the launch line asks for them. `-update-only` skips the GUI and
+  # installs without a login. `info.json` is the last file the launcher writes
+  # (a fresh 191-file tree was complete at 30 s, info.json last; a run with
+  # nothing to update rewrites only that file, at 6.0 s), and the launcher itself
+  # never exits, so the step's success is that file settling. On Linux the
+  # launcher is a Windows program and runs as `wine <path>`.
+  - type: run
+    path: Plutonium/plutonium.exe
+    args: [-update-only]
+    working_dir: Plutonium
+    wine: true
+    until_file: Plutonium/info.json
+    timeout: 15m
+
+update:
+  # The Steam content is the game's own files. The launcher updates its own tree,
+  # so the update plan re-runs it with the same argument: skipping that would
+  # leave the bootstrapper and storage/t4 at whatever version the install
+  # fetched. The launcher file itself is not re-downloaded; it updates in place,
+  # and the three scripts are not re-downloaded because they are the files an
+  # operator edits. The junction is re-run because an install whose link an
+  # operator deleted is repaired by the same plan that updates the game, and on
+  # Linux the launcher is again `wine <path>` under the instance's prefix.
+  - { type: steamcmd, validate: true, force_platform: windows }
+  - type: redirect
+    path: Plutonium
+    known_folder: local_app_data
+    subpath: Plutonium
+    wine: true
+  - type: run
+    path: Plutonium/plutonium.exe
+    args: [-update-only]
+    working_dir: Plutonium
+    wine: true
+    until_file: Plutonium/info.json
+    timeout: 15m
+
+# Wine on Linux only. The module names the Windows program once: the panel runs
+# `wine Plutonium/bin/plutonium-bootstrapper-win32.exe …` with WINEPREFIX inside
+# the instance, and runs the program itself on Windows. The bootstrapper is a
+# 32-bit program, so a Linux host also needs the 32-bit Wine loader
+# (`wine32:i386`): `wine --version` answers on a host that does not carry it, and
+# the launch then fails. Like the other Call of Duty Wine lanes it declares no
+# display: the launch is the dedicated server, which renders nothing. The
+# launcher's own update window under Wine is not measured (see the module page).
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # The bootstrapper is what the vendor's start scripts run, not the launcher: it
+  # is the process that boots the game in dedicated mode, and it re-checks its
+  # own version on every start. The same program runs on both platforms: Wine on
+  # Linux, the binary itself on Windows.
+  executable: Plutonium/bin/plutonium-bootstrapper-win32.exe
+  windows_executable: Plutonium/bin/plutonium-bootstrapper-win32.exe
+  working_dir: Plutonium
+  args:
+    # The mode token: t4mp is the multiplayer executable, t4sp the
+    # single-player one that both Zombies and the campaign run in. The vendor
+    # ships a start script per mode, and the two t4sp scripts differ only by the
+    # zombie switch below and the script they execute.
+    - >-
+      {{ if eq .game_mode "t4mp" }}t4mp{{ else }}t4sp{{ end }}
+    # The game directory: the folder that holds main/ and the IWD archives.
+    # Plutonium takes it as one argument, so it is passed absolute rather than
+    # relative to the working directory.
+    - "{{ .install_dir }}/T4"
+    - -dedicated
+    # Zombies is the single-player executable with `zombiemode` set to 1; the
+    # campaign runs the same executable without it. The pair is always on the
+    # line and carries the value the engine would have had anyway, because the
+    # schema has no conditional argument and an empty argument is not one the
+    # engine can read.
+    - +set
+    - zombiemode
+    - '{{ if eq .game_mode "t4zm" }}1{{ else }}0{{ end }}'
+    # The server key from platform.plutonium.pw/serverkeys. One key per server:
+    # the backend uses it to register the server, and it is also where the name
+    # players see is stored, so no hostname setting exists in the config.
+    - +set
+    - key
+    - "{{ .server_key }}"
+    # The mod folder the server loads, relative to Plutonium's T4 storage tree;
+    # empty is the unmodified game. The multiplayer and Zombies scripts pass the
+    # pair and their default is an empty value, so an unmodded server runs in the
+    # state the vendor ships; the co-op script omits the pair, which is the same
+    # state.
+    - +set
+    - fs_game
+    - "{{ .mod_path }}"
+    # The console script the engine executes, resolved under main/. The mode
+    # decides which one: multiplayer, Zombies and the campaign read different
+    # files and have different player ceilings.
+    - +exec
+    - >-
+      {{ if eq .game_mode "t4mp" }}server.cfg{{ else if eq .game_mode "t4zm" }}server_zm.cfg{{ else }}server_coop.cfg{{ end }}
+    # The port is a command-line dvar, set after the script so the panel's
+    # allocation wins over anything an operator left in the file.
+    - +set
+    - net_port
+    - "{{ .game_port }}"
+    # Load the first map of the rotation once the script is in force; without it
+    # the server registers and then waits for a map.
+    - +map_rotate
+  stop:
+    # The vendor's start scripts keep the server in a console window and say to
+    # close that window first, which is this signal. Not measured: the module is
+    # rendered, not run, and the bootstrapper starts the game as a child process,
+    # so the signal may reach the launcher and leave the game running. The module
+    # doc records that.
+    signal: SIGTERM
+    timeout: 45s
+
+ports:
+  # One UDP port carries the game and the remote console. The vendor's scripts
+  # say so themselves ("will load ... and listen on port %port% UDP!") and rcon
+  # is the Quake world rcon over that same socket, which is why the module
+  # declares no separate rcon port. The community template declares the number
+  # as both TCP and UDP; only the UDP half is the engine's.
+  - { key: game, label: Game and RCON, default: 28960, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Administration
+  - name: Rotation
+  - name: Zombies
+  - name: Co-op
+
+variables:
+  # ---- Launch-line settings: each declares the +set pair its value becomes ----
+
+  # The server key and the mod path travel as `+set <key> <value>`, so each
+  # declares that pair as its `flag` and the launch editor refuses an operator's
+  # duplicate of either. `game_mode` carries no pair: its value is the mode token
+  # the bootstrapper takes first (`t4mp`/`t4sp`), and the `+set zombiemode 1|0`
+  # beside it is a second value derived from the mode rather than the field's own,
+  # so declaring that pair here would claim the mode becomes `1`. The game port
+  # likewise has no field: it reaches the line from the allocation
+  # (`{{ .game_port }}`), which no variable carries.
+
+  - key: server_key
+    label: Plutonium server key
+    description: >-
+      Key from Plutonium's server-key page, one per server. It registers the
+      server with the project's backend and authorises it; without a valid key
+      the server does not come up in the server list. The name players see is
+      entered on that page and stored with the key, so it is not a setting in
+      the game's config. The value is a secret: the panel redacts it and never
+      shows it back.
+    type: password
+    required: true
+    group: Server
+    flag: "+set key"
+    validation:
+      min_length: 8
+      max_length: 128
+      pattern: '^[A-Za-z0-9_.:\-]+$'
+
+  - key: game_mode
+    label: Game mode
+    description: >-
+      Which of the three servers the game ships this runs. Multiplayer launches
+      the multiplayer executable and executes `server.cfg`; Zombies and Co-op
+      both launch the single-player executable, where Zombies also sets the
+      zombie mode switch and executes `server_zm.cfg` while Co-op executes
+      `server_coop.cfg`. The three read different scripts and have different
+      player ceilings, so this is a create-time choice rather than a setting to
+      flip on a running server. Plutonium's own documentation still calls
+      campaign co-op experimental.
+    type: select
+    options: [t4mp, t4zm, t4coop]
+    default: t4mp
+    group: Server
+
+  - key: mod_path
+    label: Mod folder
+    description: >-
+      Folder under Plutonium's T4 storage tree that the server loads, passed as
+      `fs_game`; empty starts the unmodified game. Plutonium's own mods guide
+      names a mod as `mods/<folder>`, where the folder sits under
+      storage/t4/mods and the mod ships no manifest — the engine reads whatever
+      the folder holds. There is no ordered list and no activation step.
+      Changing it restarts the server.
+    type: string
+    default: ""
+    group: Server
+    flag: "+set fs_game"
+    validation:
+      max_length: 128
+      pattern: '^[A-Za-z0-9_./\-]*$'
+
+  # ---- Server identity and slots (server.cfg) ----
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must enter to join, as g_password; empty leaves the
+      server open, which is how the game reads an empty value. The game stores
+      it in plain text in the config script, so it is an ordinary field and not
+      a masked secret. It is not the RCON password.
+    type: string
+    default: ""
+    group: Server
+    file: { path: T4/main/server.cfg, format: cod, key: g_password }
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n;]*$'
+
+  - key: max_clients
+    label: Player slots
+    description: >-
+      Slots the server admits, as sv_maxclients. The engine's range for
+      multiplayer is 1 to 64, and the shipped script sets 32. The Zombies and
+      Co-op scripts carry their own ceiling of 4, which is a separate setting
+      because it is a separate file.
+    type: int
+    default: 32
+    group: Server
+    file: { path: T4/main/server.cfg, format: cod, key: sv_maxclients }
+    validation:
+      min: 1
+      max: 64
+
+  - key: private_clients
+    label: Reserved slots
+    description: >-
+      Slots kept for players who know the reserved-slot password, as
+      sv_privateclients. They count against the player limit rather than adding
+      to it, so a value above the slot count leaves the server with no public
+      slot at all.
+    type: int
+    default: 0
+    group: Server
+    file: { path: T4/main/server.cfg, format: cod, key: sv_privateclients }
+    validation:
+      min: 0
+      max: 64
+
+  - key: private_password
+    label: Reserved-slot password
+    description: >-
+      Password that unlocks the reserved slots, as sv_privatePassword. A player
+      without it still joins into the public slots, so an empty value simply
+      makes the reserved count meaningless.
+    type: string
+    default: ""
+    group: Server
+    file: { path: T4/main/server.cfg, format: cod, key: sv_privatePassword }
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n;]*$'
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an external admin tool sends with each rcon command, as
+      rcon_password. The engine's rcon is the Quake world rcon on the game
+      port, so the panel's own console cannot use it (its client speaks the
+      Source dialect) and this field is for a tool such as IW4MAdmin. Empty
+      disables remote commands, which is why the form accepts it; a value is at
+      least 8 characters. The game stores it in plain text in the config script,
+      and the panel writes it on every save without reading it back.
+    type: password
+    secret: true
+    group: Server
+    file: { path: T4/main/server.cfg, format: cod, key: rcon_password, write_only: true }
+    validation:
+      max_length: 64
+      # Empty (rcon off) or 8 to 64 characters with no space, quote,
+      # semicolon or line break.
+      pattern: '^(|[^"\x00\r\n; ]{8,64})$'
+
+  - key: rcon_rate_limit
+    label: RCON rate limit
+    description: >-
+      Milliseconds an address must wait between rcon commands, as
+      rcon_rate_limit; 0 disables the limit and the engine's maximum is 10000.
+      The shipped script sets 500; lower it when an admin tool's commands are
+      being dropped.
+    type: int
+    default: 500
+    group: Server
+    unit: milliseconds
+    file: { path: T4/main/server.cfg, format: cod, key: rcon_rate_limit }
+    validation:
+      min: 0
+      max: 10000
+
+  # ---- Gameplay (server.cfg) ----
+
+  - key: hardcore
+    label: Hardcore mode
+    description: >-
+      The game's own hardcore rules, as scr_hardcore: a lower health pool, no
+      crosshair or hit marker and reduced HUD. The shipped script leaves it off.
+      It is the game's preset rather than a set of the switches below, so a
+      server that wants one hardcore rule usually sets that rule directly.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: T4/main/server.cfg, format: cod, key: scr_hardcore }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      What a player's shots do to their own team, as scr_team_fftype: 0
+      disabled, 1 enabled, 2 reflected onto the shooter, 3 shared by the whole
+      team. The shipped script disables it.
+    type: select
+    options: ["0", "1", "2", "3"]
+    default: "0"
+    group: Gameplay
+    file: { path: T4/main/server.cfg, format: cod, key: scr_team_fftype }
+
+  - key: team_balance
+    label: Balance teams
+    description: >-
+      Move players to keep the two teams even, as scr_teambalance. It is on in
+      the shipped script; a server that runs organised matches turns it off so
+      the teams stay as they were picked.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: T4/main/server.cfg, format: cod, key: scr_teambalance }
+
+  - key: killcam
+    label: Killcam
+    description: >-
+      Show the killer's view after a death, as scr_game_allowkillcam. The
+      shipped script leaves it on; turning it off is what a server does when the
+      killcam would give away a sniper's position.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: T4/main/server.cfg, format: cod, key: scr_game_allowkillcam }
+
+  - key: spectate_type
+    label: Spectating
+    description: >-
+      How a player who is not spawning watches, as scr_game_spectatetype: 0 no
+      spectating, 1 the players on the server, 2 free camera. The shipped script
+      allows watching players; free camera shows the whole map.
+    type: select
+    options: ["0", "1", "2"]
+    default: "1"
+    group: Gameplay
+    file: { path: T4/main/server.cfg, format: cod, key: scr_game_spectatetype }
+
+  - key: allow_vote
+    label: Allow voting
+    description: >-
+      Let players vote to kick a player, restart a map or pick the next one, as
+      g_allowVote. It is off in the shipped script, which is what a server with
+      a written rotation wants so a vote cannot leave the rotation.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: T4/main/server.cfg, format: cod, key: g_allowVote }
+
+  - key: player_health
+    label: Player health
+    description: >-
+      Starting and maximum health, as scr_player_maxhealth. The shipped script
+      sets 100; the panel's bound is wide enough for a custom game and the
+      engine applies its own ceiling.
+    type: int
+    default: 100
+    group: Gameplay
+    file: { path: T4/main/server.cfg, format: cod, key: scr_player_maxhealth }
+    validation:
+      min: 1
+      max: 1000
+
+  - key: player_lives
+    label: Lives per round
+    description: >-
+      Respawns a player gets before sitting out the round, as
+      scr_player_numlives; 0 is unlimited and is the shipped value. It applies
+      to the gametypes that count lives, so a team-deathmatch rotation is not
+      affected by it.
+    type: int
+    default: 0
+    group: Gameplay
+    file: { path: T4/main/server.cfg, format: cod, key: scr_player_numlives }
+    validation:
+      min: 0
+      max: 100
+
+  - key: gravity
+    label: Gravity
+    description: >-
+      World gravity, as g_gravity. The shipped script sets 800, the value the
+      stock game plays at; a lower number makes jumps longer and higher.
+    type: int
+    default: 800
+    group: Gameplay
+    file: { path: T4/main/server.cfg, format: cod, key: g_gravity }
+    validation:
+      min: 0
+      max: 2000
+
+  - key: speed
+    label: Movement speed
+    description: >-
+      Player movement speed, as g_speed. The shipped script sets 190, the stock
+      value; the game's own sprint multiplier is applied on top of it.
+    type: int
+    default: 190
+    group: Gameplay
+    file: { path: T4/main/server.cfg, format: cod, key: g_speed }
+    validation:
+      min: 0
+      max: 2000
+
+  - key: rocket_jumps
+    label: Rocket jumps
+    description: >-
+      Whether a rocket fired at the ground pushes the player, as
+      g_patchRocketJumps. It is one of the two switches Plutonium adds to the
+      stock script and it is on there; rocket jumping is a movement technique
+      World at War players expect, so turning it off is the deliberate choice.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: T4/main/server.cfg, format: cod, key: g_patchRocketJumps }
+
+  # ---- Network behaviour (server.cfg) ----
+
+  - key: pure
+    label: Verify client files
+    description: >-
+      Refuse a client whose game files differ from the server's, as sv_pure.
+      The shipped script leaves it off, because Plutonium itself modifies client
+      files; turning it on is for a server that wants a stock client.
+    type: bool
+    default: false
+    group: Network
+    file: { path: T4/main/server.cfg, format: cod, key: sv_pure }
+
+  - key: voice
+    label: Voice chat
+    description: >-
+      Whether the server carries in-game voice, as sv_voice. It is on in the
+      shipped script; the channel's bandwidth comes out of the same game port,
+      so a public server that does not use voice turns it off.
+    type: bool
+    default: true
+    group: Network
+    file: { path: T4/main/server.cfg, format: cod, key: sv_voice }
+
+  - key: voice_quality
+    label: Voice quality
+    description: >-
+      Voice codec quality from 0 to 9, as sv_voiceQuality. Higher is clearer and
+      costs more bandwidth per talking player; the shipped value is 3 and 9 is
+      the maximum.
+    type: int
+    default: 3
+    group: Network
+    file: { path: T4/main/server.cfg, format: cod, key: sv_voiceQuality }
+    validation:
+      min: 0
+      max: 9
+
+  - key: allow_download
+    label: Allow client downloads
+    description: >-
+      Let a client download files it is missing from the server over the game
+      port, as sv_allowDownload. It is on in the shipped script and is what
+      makes a custom map or mod reachable without a separate download site; a
+      server that serves its content over HTTP instead turns it off and sets
+      sv_wwwDownload in the script by hand.
+    type: bool
+    default: true
+    group: Network
+    file: { path: T4/main/server.cfg, format: cod, key: sv_allowDownload }
+
+  # ---- Administration (server.cfg) ----
+
+  - key: log_file
+    label: Game log file
+    description: >-
+      File the game writes its own match log to, as g_log, relative to the game
+      directory. An external admin tool reads it, so the name must be unique per
+      server when several instances share a machine. The panel keeps its own
+      console log separately.
+    type: string
+    default: games_mp.log
+    group: Administration
+    file: { path: T4/main/server.cfg, format: cod, key: g_log }
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[A-Za-z0-9 ._/-]+$'
+
+  - key: log_sync
+    label: Log flush mode
+    description: >-
+      How often the game flushes its match log, as g_logSync. The shipped script
+      sets 1, and Plutonium's own setup page tells an operator running IW4MAdmin
+      to set 2 so the tool reads each line as it is written rather than when the
+      buffer fills.
+    type: int
+    default: 1
+    group: Administration
+    file: { path: T4/main/server.cfg, format: cod, key: g_logSync }
+    validation:
+      min: 0
+      max: 2
+
+  - key: kick_ban_time
+    label: Kick-ban duration
+    description: >-
+      Seconds a kicked player stays banned, as sv_kickBanTime. It applies to a
+      kick issued with a ban, not to an ordinary kick. The shipped script sets
+      300.
+    type: int
+    default: 300
+    group: Administration
+    unit: seconds
+    file: { path: T4/main/server.cfg, format: cod, key: sv_kickBanTime }
+    validation:
+      min: 0
+      max: 86400
+
+  # ---- Rotation (server.cfg) ----
+
+  - key: map_rotation
+    label: Map rotation
+    description: >-
+      The rotation the server walks, as sv_mapRotation, started by the launch
+      line's map_rotate. The value is a list of tokens the engine reads in
+      order: `gametype <type>` selects the gametype for the maps that follow it
+      and `map <mapname>` loads a map, so `gametype tdm map mp_castle map
+      mp_makin` is a two-map team-deathmatch rotation. The gametype tokens are
+      dm, tdm, dom, sab, sd, ctf, koth and twar. A second `gametype` token
+      mid-rotation switches mode, and a map the server does not have ends the
+      rotation at that point. The default is the rotation the shipped script
+      carries: team deathmatch over thirteen maps.
+    type: string
+    default: "gametype tdm map mp_castle map mp_makin map mp_roundhouse map mp_asylum map mp_airfield map mp_seelow map mp_dome map mp_downfall map mp_suburban map mp_shrine map mp_outskirts map mp_hangar map mp_courtyard"
+    group: Rotation
+    file: { path: T4/main/server.cfg, format: cod, key: sv_mapRotation }
+    validation:
+      min_length: 1
+      max_length: 2048
+      pattern: '^[^"\x00\r\n;]+$'
+
+  # ---- Zombies (server_zm.cfg) ----
+
+  - key: zm_min_players
+    label: Minimum players to start (Zombies)
+    description: >-
+      How many players must be present before a Zombies game begins, as
+      sp_minplayers. Plutonium's own file explains the value as the counterpart
+      of its later games' minimum-player dvar: players who join later start at
+      the round the game is already on. It is read from `server_zm.cfg`, so it
+      only affects a server started in Zombies mode.
+    type: int
+    default: 1
+    group: Zombies
+    file: { path: T4/main/server_zm.cfg, format: cod, key: sp_minplayers }
+    validation:
+      min: 1
+      max: 4
+
+  - key: zm_max_clients
+    label: Player slots (Zombies)
+    description: >-
+      Slots a Zombies server admits, as sv_maxclients in `server_zm.cfg`. Four
+      is the game's ceiling for the mode and the shipped value; the four-player
+      co-op limit is the engines', not the panel's, so the form refuses more.
+    type: int
+    default: 4
+    group: Zombies
+    file: { path: T4/main/server_zm.cfg, format: cod, key: sv_maxclients }
+    validation:
+      min: 1
+      max: 4
+
+  - key: zm_dead_chat
+    label: Dead players can chat (Zombies)
+    description: >-
+      Let a player who is down talk to the living, as g_deadChat in
+      `server_zm.cfg`. It is on in the shipped script, which is what a
+      cooperative mode wants.
+    type: bool
+    default: true
+    group: Zombies
+    file: { path: T4/main/server_zm.cfg, format: cod, key: g_deadChat }
+
+  - key: zm_map_rotation
+    label: Map rotation (Zombies)
+    description: >-
+      The Zombies rotation, as sv_mapRotation in `server_zm.cfg`. The tokens are
+      `map <mapname>` with no gametype in front of them, because the mode is
+      decided by the launch line rather than by the rotation. The default is the
+      shipped rotation of the four zombie maps.
+    type: string
+    default: "map nazi_zombie_prototype map nazi_zombie_asylum map nazi_zombie_sumpf map nazi_zombie_factory"
+    group: Zombies
+    file: { path: T4/main/server_zm.cfg, format: cod, key: sv_mapRotation }
+    validation:
+      min_length: 1
+      max_length: 2048
+      pattern: '^[^"\x00\r\n;]+$'
+
+  # ---- Campaign co-op (server_coop.cfg) ----
+
+  - key: coop_min_players
+    label: Minimum players to start (Co-op)
+    description: >-
+      How many players must be present before a campaign mission begins, as
+      sp_minplayers in `server_coop.cfg`. Plutonium's file says it is required
+      for co-op to work at all: without it a player who joins a mission already
+      under way falls through the map.
+    type: int
+    default: 1
+    group: Co-op
+    file: { path: T4/main/server_coop.cfg, format: cod, key: sp_minplayers }
+    validation:
+      min: 1
+      max: 4
+
+  - key: coop_max_clients
+    label: Player slots (Co-op)
+    description: >-
+      Slots a co-op server admits, as sv_maxclients in `server_coop.cfg`. Four
+      is the campaign's own co-op limit and the shipped value.
+    type: int
+    default: 4
+    group: Co-op
+    file: { path: T4/main/server_coop.cfg, format: cod, key: sv_maxclients }
+    validation:
+      min: 1
+      max: 4
+
+  - key: coop_map_rotation
+    label: Mission rotation (Co-op)
+    description: >-
+      The missions a co-op server walks, as sv_mapRotation in `server_coop.cfg`,
+      written as `map <mission>` tokens. The default is the shipped list, in
+      campaign order and ending on the last mission. Plutonium's file marks
+      campaign co-op experimental and names some missions as unfinished, so a
+      rotation that includes one of those can end early or crash.
+    type: string
+    default: "map pel1 map pel2 map sniper map see1 map pel1a map pel1b map see2 map ber1 map ber2 map pby_fly map oki2 map ber3 map oki3 map ber3b"
+    group: Co-op
+    file: { path: T4/main/server_coop.cfg, format: cod, key: sv_mapRotation }
+    validation:
+      min_length: 1
+      max_length: 2048
+      pattern: '^[^"\x00\r\n;]+$'
+
+# main/ is executed as console commands, so nothing renders those files: every
+# dvar above is bound to its `set` line and the panel edits that one value in
+# place. Comment banners, the operator's own rconWhitelistAdd lines, a
+# commented-out setting, the gametype and perk blocks the module does not expose
+# and the file's order all survive a save by construction.
+
+# No health probe and no query. This build answers no A2S query — its browser is
+# Plutonium's own master server and the engine's status protocol is the Quake 3
+# getstatus this tree has no type for — and no readiness line was captured from a
+# real run, so a declared pattern would either never pass or pass on a socket
+# that is open before a player can join. The doc records the same gap.
+
+console:
+  # The bootstrapper is a console program and the engine's own exit path is the
+  # `quit` command — the community template's exit method for this title is that
+  # string — so the panel writes commands to its standard input. The server's
+  # remote console is a separate thing (Quake RCON on the game port, with
+  # rcon_password in the script) and no transport for it is implemented here.
+  mode: stdin
+
+backup:
+  # The Steam content is re-downloadable. What an operator cannot get back is the
+  # three scripts the panel and the operator wrote, and the mods, custom maps and
+  # statistics Plutonium keeps under its own storage tree. Only those files are
+  # listed, because main/ also holds the game's own IWD archives and a backup
+  # that swept the directory would copy the game.
+  include:
+    - T4/main/server.cfg
+    - T4/main/server_zm.cfg
+    - T4/main/server_coop.cfg
+    - Plutonium/storage
+
+# Plutonium loads one mod folder per server, chosen by fs_game — there is no
+# ordered list to edit, so there is no activation block to declare. The source is
+# manual: the Mods view is where the files go (Plutonium's own guide puts them
+# under storage/t4/mods), and the page says that choosing one is the mod_path
+# launch argument. Declaring an order here would invent a mechanism the game does
+# not have, and this title has no Workshop presence to name.
+mods:
+  loader: none
+  sources:
+    - provider: manual

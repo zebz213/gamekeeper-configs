@@ -1,0 +1,674 @@
+schema: 1
+id: v-rising
+name: "V Rising"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/1604030/V_Rising/
+description: >-
+  V Rising's dedicated server (free Steam Tool 1829350 beside game 1604030) on
+  the panel's Proton lane on Linux. The Tool's content depot is a 64-bit Windows
+  Unity player, VRisingServer.exe, so the install forces the Windows depot and
+  the runtime declaration names the pinned Proton build it runs on. The vendor
+  recipe wraps `proton runinprefix` in xvfb-run because the player still calls
+  into X, so the runtime declaration carries the display and the supervisor
+  seats it. The server writes its whole world below -persistentDataPath
+  save-data: the save, and the two JSON settings objects the panel binds
+  (ServerHostSettings.json and ServerGameSettings.json). The console is the
+  server's own RCON listener on the admin port.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 1829350's content depot 1829351 carries a 64-bit Windows PE player only
+    and the app borrows the Steamworks depots 1004/1005/1006 rather than a game
+    build. There is no arm64 server, no arm64 Windows host in the estate, and an
+    arm64 Linux host would need Proton plus an x86_64 emulation layer such as
+    box64 under a build that was never tested that way. No arm64 platform is
+    claimed.
+
+# App 1829350 is "V Rising Dedicated Server", type Tool, freetodownload 1, so an
+# anonymous SteamCMD login installs it beside game 1604030.
+# api.steamcmd.net/v1/info/1829350 read 2026-11-21: content depot 1829351 at
+# its public build is 1,956,640,933 bytes, and the app borrows the Windows
+# Steamworks depot 1004 (67,863,136 bytes), so a Windows install measures
+# 2,024,504,069 bytes - a host needs about 3 GB free by the 1.5x rule. The
+# content depot also carries ce-1 and the legacy-0.5.x/0.6.x lines; this module
+# installs the public branch and does not pin a legacy one.
+steam:
+  app_id: 1829350
+  install_dir: .
+install:
+  - { type: steamcmd, force_platform: windows }
+  # The panel creates a bound file and its directory, but the two settings
+  # objects live under a path the depot does not ship, so the directory is made
+  # explicitly before the first start rather than assumed.
+  - { type: mkdir, path: save-data/Settings }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# A Windows Unity player on Linux, run through the panel's pinned Proton build.
+# The vendor recipe starts it with `proton runinprefix` under xvfb-run; the panel
+# owns the display and sets DISPLAY, so the module carries no wrapper and only
+# names the build.
+runtimes:
+  - kind: proton
+    builds: [GE-Proton11-12]
+    display: xvfb
+    platforms: [linux-amd64]
+
+runtime:
+  executable: VRisingServer.exe
+  windows_executable: VRisingServer.exe
+  working_dir: .
+  env:
+    # Steamworks registers the server as the game, not as the Tool that carries
+    # the depot. The vendor template sets the same id.
+    SteamAppId: "1604030"
+  args:
+    # The whole server state - the save and both settings files - lives below
+    # this directory, so it is one backup path and one restore.
+    - -persistentDataPath
+    - save-data
+    # The vendor passes the switch with a value; false is the internet-facing
+    # server and true is the LAN-only one.
+    - -lanMode
+    - "{{ .lan_mode }}"
+  # The vendor's readiness mode is an RCON connection, and this panel's health
+  # gate has no such probe; a fixed delay is the honest statement that the
+  # process stays up while the world loads.
+  ready_delay: 90s
+  stop:
+    # The player exits on the panel's SIGTERM; the vendor's own exit is an OS
+    # close. The world saves on its own interval.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # The vendor declares four sockets: game and Steam query on UDP, the RCON
+  # console and the (disabled by default) HTTP API on TCP.
+  - { key: game, label: Game, default: 9876, protocol: udp }
+  - { key: query, label: Steam query, default: 9877, protocol: udp }
+  - { key: rcon, label: RCON, default: 25575, protocol: tcp }
+  - { key: api, label: API (optional), default: 9090, protocol: tcp }
+
+health:
+  # No probe: the vendor's readiness is an RCON login, which this panel has no
+  # health type for, and no console line was measured for a world load.
+  type: none
+
+console:
+  # The vendor's admin method is Source RCON on the admin port, with the password
+  # it keeps in ServerHostSettings.json under Rcon.Password.
+  mode: rcon
+  rcon:
+    port_key: rcon
+    password_variable: rcon_password
+
+backup:
+  # The save, both settings objects and the server's own logs all live below
+  # this one directory.
+  include: [save-data]
+
+variable_groups:
+  - name: Host
+  - name: Access
+  - name: Administration
+  - name: Gameplay
+  - name: World rules
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Host
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server advertises, written to Name in
+      save-data/Settings/ServerHostSettings.json.
+    type: string
+    required: true
+    default: "V Rising Server"
+    group: Host
+    validation:
+      min_length: 1
+      max_length: 100
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      key: Name
+  - key: description
+    label: Description
+    description: >-
+      The short description players see in the server list, written to
+      Description. The game's field is a free-text message of the day.
+    type: string
+    group: Host
+    validation:
+      max_length: 512
+      pattern: '^[^\x00]*$'
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      key: Description
+  - key: game_socket
+    label: Game port
+    description: >-
+      The UDP socket the game listens on, written to Port.
+    type: int
+    group: Host
+    port: game
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      key: Port
+  - key: query_socket
+    label: Steam query port
+    description: >-
+      The UDP socket Steam's server list asks, written to QueryPort.
+    type: int
+    group: Host
+    port: query
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      key: QueryPort
+  - key: save_name
+    label: Save name
+    description: >-
+      The directory the world is stored under below save-data/Saves, written to
+      SaveName. Changing it starts the server on an empty world, so a rename is
+      a deliberate act.
+    type: string
+    required: true
+    default: "world1"
+    group: Host
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9._-]+$'
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      key: SaveName
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once, written to MaxConnectedUsers.
+      The vendor's default is 40.
+    type: int
+    default: 40
+    group: Host
+    validation: { min: 1, max: 200 }
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      key: MaxConnectedUsers
+  - key: max_admins
+    label: Admin slots
+    description: >-
+      How many administrators may join a full server, written to
+      MaxConnectedAdmins. The vendor's default is 4.
+    type: int
+    default: 4
+    group: Host
+    validation: { min: 0, max: 50 }
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      key: MaxConnectedAdmins
+  - key: server_fps
+    label: Server frame rate
+    description: >-
+      The frame rate the server aims for, written to ServerFps. The vendor's
+      default is 30.
+    type: int
+    default: 30
+    group: Host
+    validation: { min: 1, max: 240 }
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      key: ServerFps
+  - key: auto_save_interval
+    label: Auto-save interval (seconds)
+    description: >-
+      Seconds between automatic saves, written to AutoSaveInterval. The vendor's
+      default is 120.
+    type: int
+    default: 120
+    group: Host
+    validation: { min: 30, max: 3600 }
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      key: AutoSaveInterval
+  - key: auto_save_count
+    label: Auto-saves kept
+    description: >-
+      How many autosaves the server keeps, written to AutoSaveCount. The
+      vendor's default is 25.
+    type: int
+    default: 25
+    group: Host
+    validation: { min: 1, max: 100 }
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      key: AutoSaveCount
+  - key: lan_mode
+    label: LAN mode
+    description: >-
+      Starts a server with no internet connectivity, sent as -lanMode. The
+      client's LAN Mode checkbox must match it. This is a launch switch, not a
+      member of the settings file.
+    type: bool
+    default: false
+    group: Host
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must type to join, written to Password. Empty leaves
+      the server open. The panel masks the field and never echoes the stored
+      value.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      key: Password
+      write_only: true
+  - key: secure
+    label: VAC secure
+    description: >-
+      Whether the server runs VAC, written to Secure. The vendor's default is on.
+    type: bool
+    default: true
+    group: Access
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      key: Secure
+  - key: list_on_steam
+    label: List on Steam
+    description: >-
+      Whether the server is published in Steam's server list, written to
+      ListOnSteam.
+    type: bool
+    default: true
+    group: Access
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      key: ListOnSteam
+  - key: list_on_eos
+    label: List in the in-game browser
+    description: >-
+      Whether the server is published in the in-game (EOS) server list, written
+      to ListOnEOS.
+    type: bool
+    default: true
+    group: Access
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      key: ListOnEOS
+
+  # ---------------------------------------------------------------------------
+  # Administration
+  # ---------------------------------------------------------------------------
+  - key: rcon_enabled
+    label: Enable RCON
+    description: >-
+      Whether the server's RCON listener is on, written to Rcon.Enabled. The
+      panel's console uses the same listener, so turning it off leaves a server
+      with no remote console.
+    type: bool
+    default: true
+    group: Administration
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      section: Rcon
+      key: Enabled
+  - key: rcon_socket
+    label: RCON port
+    description: >-
+      The TCP socket RCON listens on, written to Rcon.Port.
+    type: int
+    group: Administration
+    port: rcon
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      section: Rcon
+      key: Port
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      The password the panel's console logs in with, written to Rcon.Password.
+      It is required because the console is RCON, stored as a password and never
+      echoed.
+    type: password
+    required: true
+    group: Administration
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      section: Rcon
+      key: Password
+      write_only: true
+  - key: api_enabled
+    label: Enable the HTTP API
+    description: >-
+      Whether the server's undocumented HTTP API is enabled, written to
+      API.Enabled. It is off by default and nothing in the panel needs it.
+    type: bool
+    default: false
+    group: Administration
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      section: API
+      key: Enabled
+  - key: api_socket
+    label: API port
+    description: >-
+      The TCP socket the optional HTTP API listens on, written to API.BindPort.
+      The panel allocates it whether or not the API is enabled.
+    type: int
+    group: Administration
+    port: api
+    file:
+      path: save-data/Settings/ServerHostSettings.json
+      format: json
+      section: API
+      key: BindPort
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  # ---------------------------------------------------------------------------
+  - key: game_mode
+    label: Game mode
+    description: >-
+      PvP or PvE, written to GameModeType in
+      save-data/Settings/ServerGameSettings.json.
+    type: select
+    default: PvP
+    options: [PvP, PvE]
+    group: Gameplay
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: GameModeType
+  - key: castle_damage
+    label: Castle damage
+    description: >-
+      When enemy castles may be damaged, written to CastleDamageMode. Always and
+      Never are the two fixed answers; TimeRestricted uses the siege windows.
+    type: select
+    default: Always
+    options: [Always, Never, TimeRestricted]
+    group: Gameplay
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: CastleDamageMode
+  - key: player_damage
+    label: Player damage
+    description: >-
+      When players may damage each other, written to PlayerDamageMode. Disabled
+      in PvE; TimeRestricted uses the VS-player windows.
+    type: select
+    default: Always
+    options: [Always, TimeRestricted]
+    group: Gameplay
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: PlayerDamageMode
+  - key: castle_heart_damage
+    label: Castle heart damage
+    description: >-
+      How a castle heart may be removed, written to CastleHeartDamageMode.
+    type: select
+    default: CanBeDestroyedOnlyWhenDecaying
+    options:
+      - CanBeDestroyedOnlyWhenDecaying
+      - CanBeDestroyedByPlayers
+      - CanBeSeizedOrDestroyedByPlayers
+    group: Gameplay
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: CastleHeartDamageMode
+  - key: death_container_permission
+    label: Who may loot a death container
+    description: >-
+      Written to DeathContainerPermission. Anyone, ClanMembers or OnlySelf.
+    type: select
+    default: Anyone
+    options: [Anyone, ClanMembers, OnlySelf]
+    group: Gameplay
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: DeathContainerPermission
+  - key: relic_spawn_type
+    label: Relic spawns
+    description: >-
+      Whether soul shards are unique or plentiful, written to RelicSpawnType.
+    type: select
+    default: Unique
+    options: [Unique, Plentiful]
+    group: Gameplay
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: RelicSpawnType
+  - key: clan_size
+    label: Clan size
+    description: >-
+      The maximum number of players in one clan, written to ClanSize. The
+      vendor's default is 4.
+    type: int
+    default: 4
+    group: Gameplay
+    validation: { min: 1, max: 50 }
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: ClanSize
+  - key: inventory_stacks
+    label: Inventory stack multiplier
+    description: >-
+      Multiplies how many items fit in one stack, written to
+      InventoryStacksModifier. The game allows 0.25 to 3.
+    type: decimal
+    default: 1.0
+    group: Gameplay
+    validation: { min: 0.25, max: 3 }
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: InventoryStacksModifier
+  - key: drop_rate
+    label: Drop rate multiplier
+    description: >-
+      Multiplies every drop table, written to DropTableModifier_General. The
+      game allows 0.25 to 3.
+    type: decimal
+    default: 1.0
+    group: Gameplay
+    validation: { min: 0.25, max: 3 }
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: DropTableModifier_General
+  - key: material_yield
+    label: Harvest yield multiplier
+    description: >-
+      Multiplies what a resource node gives, written to
+      MaterialYieldModifier_Global. The game allows 0.25 to 3.
+    type: decimal
+    default: 1.0
+    group: Gameplay
+    validation: { min: 0.25, max: 3 }
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: MaterialYieldModifier_Global
+  - key: blood_essence_yield
+    label: Blood essence multiplier
+    description: >-
+      Multiplies blood essence from defeated enemies, written to
+      BloodEssenceYieldModifier.
+    type: decimal
+    default: 1.0
+    group: Gameplay
+    validation: { min: 0.25, max: 3 }
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: BloodEssenceYieldModifier
+  - key: unit_power
+    label: Enemy power multiplier
+    description: >-
+      Scales the power of every non-V Blood unit, written to
+      UnitStatModifiers_Global.PowerModifier.
+    type: decimal
+    default: 1.0
+    group: Gameplay
+    validation: { min: 0.1, max: 5 }
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      section: UnitStatModifiers_Global
+      key: PowerModifier
+  - key: unit_health
+    label: Enemy health multiplier
+    description: >-
+      Scales the health of every non-V Blood unit, written to
+      UnitStatModifiers_Global.MaxHealthModifier.
+    type: decimal
+    default: 1.0
+    group: Gameplay
+    validation: { min: 0.1, max: 5 }
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      section: UnitStatModifiers_Global
+      key: MaxHealthModifier
+
+  # ---------------------------------------------------------------------------
+  # World rules
+  # ---------------------------------------------------------------------------
+  - key: day_duration
+    label: Day length (seconds)
+    description: >-
+      The length of one in-game day, written to
+      GameTimeModifiers.DayDurationInSeconds. The vendor's default is 1080.
+    type: int
+    default: 1080
+    group: World rules
+    validation: { min: 60, max: 86400 }
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      section: GameTimeModifiers
+      key: DayDurationInSeconds
+  - key: castle_decay_rate
+    label: Castle decay rate
+    description: >-
+      Multiplies how fast a castle decays once its heart runs out of blood
+      essence, written to CastleDecayRateModifier.
+    type: decimal
+    default: 1.0
+    group: World rules
+    validation: { min: 0, max: 5 }
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: CastleDecayRateModifier
+  - key: castle_blood_drain
+    label: Castle blood drain rate
+    description: >-
+      Multiplies how fast a castle heart consumes blood essence, written to
+      CastleBloodEssenceDrainModifier.
+    type: decimal
+    default: 1.0
+    group: World rules
+    validation: { min: 0, max: 5 }
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: CastleBloodEssenceDrainModifier
+  - key: blood_bound_equipment
+    label: Blood-bound equipment
+    description: >-
+      Whether equipped gear stays with a player on death, written to
+      BloodBoundEquipment.
+    type: bool
+    default: true
+    group: World rules
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: BloodBoundEquipment
+  - key: teleport_bound_items
+    label: Bound items block waygates
+    description: >-
+      Whether some items prevent waygate use, written to TeleportBoundItems.
+    type: bool
+    default: true
+    group: World rules
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: TeleportBoundItems
+  - key: loot_enemy_containers
+    label: Loot enemy containers
+    description: >-
+      Whether players may loot enemy stashes, containers and crafting stations,
+      written to CanLootEnemyContainers.
+    type: bool
+    default: true
+    group: World rules
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: CanLootEnemyContainers
+  - key: all_waypoints_unlocked
+    label: All waygates unlocked
+    description: >-
+      Whether every waygate is active in a new world, written to
+      AllWaypointsUnlocked.
+    type: bool
+    default: false
+    group: World rules
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: AllWaypointsUnlocked
+  - key: allow_global_chat
+    label: Allow global chat
+    description: >-
+      Whether players may write to every player on the server, written to
+      AllowGlobalChat.
+    type: bool
+    default: true
+    group: World rules
+    file:
+      path: save-data/Settings/ServerGameSettings.json
+      format: json
+      key: AllowGlobalChat

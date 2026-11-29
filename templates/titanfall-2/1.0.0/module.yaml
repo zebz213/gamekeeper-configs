@@ -1,0 +1,184 @@
+schema: 1
+id: titanfall-2
+name: "Titanfall 2"
+version: 1.0.0
+homepage: https://www.ea.com/games/titanfall/titanfall-2
+description: >-
+  Titanfall 2's dedicated server through the Northstar mod. The game is the
+  paid Steam app 1237970 and every depot is a Windows build, so the install
+  fetches the Windows tree with an account that owns it, unpacks the Northstar
+  release over it, and replaces the client libraries the server never loads
+  with the project's own stubs. The Windows launcher is then the server on both
+  hosts: natively on Windows, and under the panel's Wine runtime with an Xvfb
+  display on Linux. The launch line carries the port and the game mode; the
+  mod's own autoexec_ns_server.cfg stays the operator's file, edited in the
+  file manager. Readiness is Northstar's "loading took" line.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 1237970 publishes Windows x64 depots only, and the Northstar release is
+    a Windows launcher with x64 DLLs. An arm64 host would need Wine plus an
+    x86_64 emulation layer under a display; no arm64 Windows host exists in the
+    estate and nothing of that was attempted, so no arm64 platform is claimed.
+
+# Steam app 1237970 is the game itself (no separate server app, no
+# freetodownload flag), so SteamCMD needs an account that owns it. The depot
+# sizes were read from api.steamcmd.net/v1/info/1237970 on 2026-11-21: depots
+# 1237971-1238108 (the game's map/audio/rpak content, 67,602,196,163 + eleven
+# more) plus 3340991 at 270,091,527 bytes come to 75,900,742,989 bytes. The
+# 228983/228984/228990 depots are Steam's shared redistributables
+# (sharedinstall) and are not counted.
+steam:
+  app_id: 1237970
+  install_dir: .
+install:
+  # Both steps force the Windows depots: the app has no other platform, and a
+  # Linux host running the Windows build under Wine needs the Windows Steam
+  # client libraries the game links (steam_api64.dll beside the executable),
+  # not the Linux redistributables an unforced install would fetch.
+  - { type: steamcmd, force_platform: windows }
+  # Northstar's release is an overlay on the game directory: NorthstarLauncher,
+  # Northstar.dll, the R2Northstar mod tree and bin/x64_retail/wsock32.dll land
+  # on top of the depot's own files, so an existing member is replaced.
+  - type: download
+    url: "https://github.com/R2Northstar/Northstar/releases/download/v1.31.16/Northstar.release.v1.31.16.zip"
+    path: .dist/northstar.zip
+    sha256: "e491ad232b35aae4c5904ec58d900ae9b308a07cc7a9c5016f662ab508fd1de0"
+  - type: extract
+    archive: .dist/northstar.zip
+    path: .
+    existing: replace
+  # NorthstarStubs replaces the client DLLs a dedicated server never calls with
+  # empty ones, so the server does not need a Steam client beside it. The mod's
+  # own recipe extracts them into bin/x64_retail/ on Windows and into the game
+  # root on Linux; the panel's single tree puts them beside the other x64
+  # binaries on both hosts.
+  - type: download
+    url: "https://github.com/R2Northstar/NorthstarStubs/releases/download/v1/NorthstarStubs.zip"
+    path: .dist/northstar-stubs.zip
+    sha256: "7a8dacc570bc00348b30497f4220abb1e5bb31bdcd68f9b386651785cfd37a51"
+  - type: extract
+    archive: .dist/northstar-stubs.zip
+    path: bin/x64_retail
+    existing: replace
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+  - type: download
+    url: "https://github.com/R2Northstar/Northstar/releases/download/v1.31.16/Northstar.release.v1.31.16.zip"
+    path: .dist/northstar.zip
+    sha256: "e491ad232b35aae4c5904ec58d900ae9b308a07cc7a9c5016f662ab508fd1de0"
+  - type: extract
+    archive: .dist/northstar.zip
+    path: .
+    existing: replace
+  - type: download
+    url: "https://github.com/R2Northstar/NorthstarStubs/releases/download/v1/NorthstarStubs.zip"
+    path: .dist/northstar-stubs.zip
+    sha256: "7a8dacc570bc00348b30497f4220abb1e5bb31bdcd68f9b386651785cfd37a51"
+  - type: extract
+    archive: .dist/northstar-stubs.zip
+    path: bin/x64_retail
+    existing: replace
+
+# The Linux lane runs the Windows launcher under Wine with a per-instance X
+# display: the engine creates a window even in dedicated mode. No winetricks
+# step exists and none is invented.
+runtimes:
+  - kind: wine
+    display: xvfb
+    platforms: [linux-amd64]
+
+runtime:
+  # The Northstar launcher is the server: it loads Northstar.dll into the game
+  # and reads the -dedicated switch. The same file is the program on both
+  # hosts; the panel wraps it in wine on Linux.
+  executable: NorthstarLauncher.exe
+  windows_executable: NorthstarLauncher.exe
+  working_dir: .
+  args:
+    - "-dedicated"
+    - "-multiple"
+    # The profile names the directory the launcher keeps its mods and the
+    # server's own config under; R2Northstar is the tree the release ships.
+    - "-profile={{ .profile }}"
+    - "-port"
+    - "{{ .game_port }}"
+    # The game mode and the playlist overrides are engine convars, passed with
+    # + so they run after the mod is loaded.
+    - "+mp_gamemode"
+    - "{{ .gamemode }}"
+    - "+setplaylistvaroverrides"
+    - "max_players {{ .max_players }}"
+  stop:
+    # The launcher exits on SIGTERM under Wine and on the Windows console
+    # close the panel sends; the stop is unmeasured (the tree is 70 GiB and no
+    # host here can install it), so the page says so.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The one UDP socket clients connect to.
+  - { key: game, label: Game, default: 37015, protocol: udp }
+
+health:
+  # Northstar prints "[NORTHSTAR] [info] loading took 12.3s" once the game has
+  # loaded its rpaks and the dedicated server is up.
+  type: none
+  log_pattern: '\[NORTHSTAR\] \[info\] loading took'
+  ready_timeout: 10m
+
+console:
+  mode: stdin
+
+variable_groups:
+  - name: Server
+  - name: Session
+
+variables:
+  - key: profile
+    label: Profile
+    description: >-
+      The profile directory the launcher keeps the mods and the server's own
+      config under, passed as -profile. R2Northstar is the directory the
+      release ships; a second profile gives a second instance its own mods.
+    type: string
+    required: true
+    default: "R2Northstar"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 32
+      pattern: '^[A-Za-z0-9_-]+$'
+  - key: gamemode
+    label: Game mode
+    description: >-
+      The mode the server starts, passed as +mp_gamemode. The values are the
+      game's own modes; a playlist that does not include the chosen mode still
+      starts, and the server falls back to the playlist's first entry.
+    type: select
+    default: "attrition"
+    options:
+      - attrition
+      - amped_hardpoint
+      - bounty_hunt
+      - capture_the_flag
+      - ctf
+      - escape
+      - frontier_defense
+      - last_titan_standing
+      - live_fire
+      - marked_for_death
+      - skirmish
+      - titan_brawl
+      - wingman
+    group: Session
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once, passed in the playlist
+      override as max_players. The dedicated server's own ceiling is 24.
+    type: int
+    default: 24
+    group: Session
+    validation: { min: 1, max: 24 }

@@ -1,0 +1,505 @@
+schema: 1
+id: killing-floor-2
+name: Killing Floor 2
+version: 1.2.0
+homepage: https://store.steampowered.com/app/232090/
+description: >-
+  Killing Floor 2 dedicated server, the free Steam Tool app 232130 for the game
+  app 232090. One content depot carries the whole install and the Linux binary
+  ships beside the Windows one under Binaries/Win64, so both platforms are
+  installed by the same app id. The two builds name their game ini differently —
+  KFGame/Config/LinuxServer-KFGame.ini on Linux, KFGame/Config/PCServer-KFGame.ini
+  on Windows — so every binding names the file the running host reads, while the
+  web admin file (KFWeb.ini) is the same path on both. The map, game mode and
+  player cap are URL options on the launch line, the game
+  and query sockets are switches beside them, and the web admin's port is
+  written into KFWeb.ini because the game's own server page calls the switch
+  beta; the rest of the rules live in the game ini. Readiness is the
+  Steam-game-server line the engine logs once the session exists, and the
+  console is stdin.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 232130 lists depot 232131 for the whole install (no oslist), which holds
+    x86_64 binaries for both platforms, beside the borrowed Steam client depots
+    1004 and 1006. No arm64 build is published and nothing here claims one.
+
+# Read from api.steamcmd.net/v1/info/232130 on 2026-11-18: type Tool,
+# freetodownload 1. Depot 232131 is the whole install (31,977,736,861 bytes) -
+# one depot for both platforms, which is why the app id does not change per
+# platform the way Killing Floor's does - and the borrowed Linux Steam library
+# depot 1006 from app 1007 adds 111,284,048, so a Linux install measures
+# 32,089,020,909 bytes, the figure the catalogue row carries. That is a 32 GB
+# install: a host needs about 48 GB free, which is why the catalogue row is
+# worth reading before a deploy.
+steam:
+  app_id: 232130
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 232130 }
+  # The binding writes LinuxServer-KFGame.ini before the server has ever run, so
+  # the config directory the engine would create on its first start is made here.
+  - { type: mkdir, path: KFGame/Config }
+  # The Linux server never creates its Workshop cache directory, and the engine
+  # will not download a subscribed item without it. The game's own server page
+  # carries this as a known Linux issue with `mkdir -p KFGame/Cache` as the fix,
+  # so the install makes it rather than leaving a first Workshop sync to fail.
+  - { type: mkdir, path: KFGame/Cache }
+update:
+  - { type: steamcmd, app_id: 232130, validate: true }
+
+runtime:
+  # The Linux server really is named .bin.x86_64 and really sits under
+  # Binaries/Win64: the vendor template's Linux executable is that path, and the
+  # batch card asked for the tree to be checked rather than the name assumed.
+  executable: Binaries/Win64/KFGameSteamServer.bin.x86_64
+  # The Windows build ships in the same depot as KFServer.exe; the community
+  # template's App.ExecutableWin names it.
+  windows_executable: Binaries/Win64/KFServer.exe
+  # The engine resolves KFGame/Config from the directory the process starts in.
+  working_dir: .
+  args:
+    # Map and URL options: the map codename without a package path, the game
+    # mode class, and the player cap.
+    - "{{ .map }}?Game={{ .game_mode }}?MaxPlayers={{ .max_players }}"
+    - "-Port={{ .game_port }}"
+    # The socket Steam queries the server on for its player list.
+    - "-QueryPort={{ .query_port }}"
+    # The game's own server page calls this switch beta and says to set the
+    # listen port in KFWeb.ini instead, so the binding writes the file and the
+    # switch repeats the same allocation rather than being its only home.
+    - "-WebAdminPort={{ .webadmin_listen }}"
+    # The bind address for all three sockets. The server page's switch table
+    # gives -Multihome for a machine with more than one address; 0.0.0.0 is
+    # every interface, which is what a single-address host wants.
+    - "-Multihome={{ .bind_address }}"
+  env:
+    # The server initialises the Steam client as the game app, not as the Tool.
+    SteamAppId: "232090"
+    # The depot carries the Steam client library at the install root and in
+    # linux64/; both are named so a path that is not there is ignored.
+    LD_LIBRARY_PATH: "{{ .install_dir }}:{{ .install_dir }}/linux64"
+  stop:
+    # The server flushes its session on SIGTERM; the vendor template's own exit
+    # timeout is thirty seconds.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The game's own numbers, from its server page's port table: 7777/udp for game
+  # traffic, 27015/udp for Steam queries and 8080/tcp for the web admin. The
+  # seed's template runs the web admin on 9080 instead; the game's own value is
+  # what this module declares, and the panel's allocation is what both the ini
+  # and the switch carry. Two more sockets are deliberately absent: the Steam
+  # master-server port is derived (game port + 12783, so 20560 by default) and
+  # the time lookup Weekly Outbreak makes is outbound to 123/udp, so declaring
+  # either would open a number the panel cannot move.
+  - { key: game, label: Game, protocol: udp, default: 7777 }
+  - { key: query, label: Steam query, protocol: udp, default: 27015 }
+  - { key: webadmin, label: Web admin, protocol: tcp, default: 8080 }
+
+queries:
+  # The query socket is the one that talks to Steam, so A2S is what answers on
+  # it: server name, map, player count and slots, which is what the panel's
+  # player list needs. Declared from the game's own port table and the engine
+  # family; nothing was run here, so the answer itself is unproven — see the
+  # page's Verification section.
+  - { type: a2s, port_key: query, timeout: 5s }
+
+variable_groups:
+  - name: Server listing
+  - name: Match
+  - name: Access
+  - name: Network
+  - name: Web admin
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server listing
+  #
+  # Every key here is one entry of KFGame/Config/LinuxServer-KFGame.ini, under
+  # the section the engine's own class name gives. The file spells every boolean
+  # True or False, so the booleans below are selects that write exactly that.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under. Written to LinuxServer-KFGame.ini as
+      ServerName under [Engine.GameReplicationInfo].
+    type: string
+    required: true
+    default: "Killing Floor 2 Server"
+    group: Server listing
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\\\x00\r\n]+$'
+    file:
+      path: KFGame/Config/LinuxServer-KFGame.ini
+      paths: {windows-amd64: KFGame/Config/PCServer-KFGame.ini}
+      format: ini
+      section: Engine.GameReplicationInfo
+      key: ServerName
+
+  - key: admin_contact
+    label: Admin contact
+    description: >-
+      The contact the server browser shows beside the server name — an address
+      or a handle, not a mail client link. Written to LinuxServer-KFGame.ini as
+      AdminContact under [Engine.GameReplicationInfo], beside ServerName.
+    type: string
+    group: Server listing
+    validation:
+      max_length: 128
+      pattern: '^[^"?\\\x00\r\n]*$'
+    file:
+      path: KFGame/Config/LinuxServer-KFGame.ini
+      paths: {windows-amd64: KFGame/Config/PCServer-KFGame.ini}
+      format: ini
+      section: Engine.GameReplicationInfo
+      key: AdminContact
+
+  - key: clan_motto
+    label: Clan motto
+    description: >-
+      The motto the scoreboard shows beside the server name. Written to
+      LinuxServer-KFGame.ini as ClanMotto under [KFGame.KFGameInfo].
+    type: string
+    group: Server listing
+    validation:
+      max_length: 96
+      pattern: '^[^"\\\x00\r\n]*$'
+    file:
+      path: KFGame/Config/LinuxServer-KFGame.ini
+      paths: {windows-amd64: KFGame/Config/PCServer-KFGame.ini}
+      format: ini
+      section: KFGame.KFGameInfo
+      key: ClanMotto
+
+  - key: server_motd
+    label: Message of the day
+    description: >-
+      The message shown to a joining player. The engine reads `\n` as a line
+      break, so a two-line greeting is written with the escape in place. Written
+      to LinuxServer-KFGame.ini as ServerMOTD under [KFGame.KFGameInfo].
+    type: string
+    group: Server listing
+    validation:
+      max_length: 256
+      # A backslash stays allowed: the escape above is how the engine is told
+      # to break the line, and the shipped file carries that escape itself (a
+      # two-sentence greeting joined by the escape, not by a real newline).
+      # Refusing the character refused the spelling this module's own help line
+      # asks the operator to write. A quote, a control character and a real
+      # line break stay refused.
+      pattern: '^[^"\x00\r\n]*$'
+    file:
+      path: KFGame/Config/LinuxServer-KFGame.ini
+      paths: {windows-amd64: KFGame/Config/PCServer-KFGame.ini}
+      format: ini
+      section: KFGame.KFGameInfo
+      key: ServerMOTD
+
+  - key: banner_link
+    label: Banner image URL
+    description: >-
+      The image the MOTD panel loads. Empty leaves the panel without a banner.
+      Written to LinuxServer-KFGame.ini as BannerLink under [KFGame.KFGameInfo].
+    type: string
+    group: Server listing
+    validation:
+      max_length: 256
+      pattern: '^https?://[^"\\\x00\r\n ]*$'
+    file:
+      path: KFGame/Config/LinuxServer-KFGame.ini
+      paths: {windows-amd64: KFGame/Config/PCServer-KFGame.ini}
+      format: ini
+      section: KFGame.KFGameInfo
+      key: BannerLink
+
+  - key: website_link
+    label: Website URL
+    description: >-
+      The link the MOTD panel opens. Written to LinuxServer-KFGame.ini as
+      WebsiteLink under [KFGame.KFGameInfo].
+    type: string
+    group: Server listing
+    validation:
+      max_length: 256
+      pattern: '^https?://[^"\\\x00\r\n ]*$'
+    file:
+      path: KFGame/Config/LinuxServer-KFGame.ini
+      paths: {windows-amd64: KFGame/Config/PCServer-KFGame.ini}
+      format: ini
+      section: KFGame.KFGameInfo
+      key: WebsiteLink
+
+  # ---------------------------------------------------------------------------
+  # Match
+  # ---------------------------------------------------------------------------
+  - key: map
+    label: Starting map
+    description: >-
+      The map the server starts on, by codename without a package path
+      (`KF-Bioticslab`, `KF-BurningParis`, `KF-Farmhouse`, `KF-Prison`,
+      `KF-VolterManor`). Survival-compatible maps are the ones the game's own map
+      list marks; any map on the depot, or a workshop one the operator installs,
+      works.
+    type: string
+    required: true
+    default: KF-Bioticslab
+    group: Match
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[A-Za-z0-9_\-\.]+$'
+
+  - key: game_mode
+    label: Game mode
+    description: >-
+      The game type class the map runs. Survival is the mode the game is known
+      for; the others are the weekly, versus, endless and objective modes the
+      same package carries.
+    type: select
+    options:
+      - KFGameContent.KFGameInfo_Survival
+      - KFGameContent.KFGameInfo_WeeklySurvival
+      - KFGameContent.KFGameInfo_VersusSurvival
+      - KFGameContent.KFGameInfo_Endless
+      - KFGameContent.KFGameInfo_Objective
+    default: KFGameContent.KFGameInfo_Survival
+    group: Match
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players the server admits at once, passed as MaxPlayers in the
+      URL. Survival is a six-player mode and Versus Survival runs up to twelve,
+      which is the ceiling here: the game's own server page gives no higher
+      number, and a larger value is a mutator's business rather than a setting
+      this page can promise.
+    type: int
+    default: 6
+    group: Match
+    validation: { min: 1, max: 12 }
+
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The address the server binds its sockets on, passed as -Multihome. 0.0.0.0
+      is every interface, which is what a host with one address wants; a machine
+      with several can name the one its port forwarding points at.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    flag: "-Multihome"
+    validation:
+      max_length: 15
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+
+  - key: game_difficulty
+    label: Difficulty
+    description: >-
+      The difficulty a fresh map starts on: 0 Normal, 1 Hard, 2 Suicidal,
+      3 Hell on Earth. Zero is the game's own value. Written to
+      LinuxServer-KFGame.ini as GameDifficulty under [Engine.GameInfo].
+    type: int
+    default: 0
+    group: Match
+    validation: { min: 0, max: 3 }
+    file:
+      path: KFGame/Config/LinuxServer-KFGame.ini
+      paths: {windows-amd64: KFGame/Config/PCServer-KFGame.ini}
+      format: ini
+      section: Engine.GameInfo
+      key: GameDifficulty
+
+  - key: max_spectators
+    label: Spectator slots
+    description: >-
+      How many spectators may watch at once, beyond the player cap; two is the
+      game's own value. Written to LinuxServer-KFGame.ini as MaxSpectators under
+      [Engine.GameInfo].
+    type: int
+    default: 2
+    group: Match
+    validation: { min: 0, max: 16 }
+    file:
+      path: KFGame/Config/LinuxServer-KFGame.ini
+      paths: {windows-amd64: KFGame/Config/PCServer-KFGame.ini}
+      format: ini
+      section: Engine.GameInfo
+      key: MaxSpectators
+
+  - key: change_levels
+    label: Advance to the next map
+    description: >-
+      Whether the server rotates to the next map after a match instead of
+      repeating it. True is the game's own value. Written to
+      LinuxServer-KFGame.ini as bChangeLevels under [Engine.GameInfo].
+    type: select
+    options: ["True", "False"]
+    default: "True"
+    group: Match
+    file:
+      path: KFGame/Config/LinuxServer-KFGame.ini
+      paths: {windows-amd64: KFGame/Config/PCServer-KFGame.ini}
+      format: ini
+      section: Engine.GameInfo
+      key: bChangeLevels
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password the in-game admin login and the web admin use. Written to
+      LinuxServer-KFGame.ini as AdminPassword under [Engine.AccessControl] and
+      masked by the panel. The vendor template generates one per install; it is
+      required here so a fresh instance is never left with the engine's empty
+      default. It is not the join password.
+    type: password
+    required: true
+    group: Access
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\\\x00\r\n ]+$'
+    file:
+      path: KFGame/Config/LinuxServer-KFGame.ini
+      paths: {windows-amd64: KFGame/Config/PCServer-KFGame.ini}
+      format: ini
+      section: Engine.AccessControl
+      key: AdminPassword
+      write_only: true
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player types to join; empty leaves the server open. Written to
+      LinuxServer-KFGame.ini as GamePassword under [Engine.AccessControl] and
+      masked by the panel.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^"\\\x00\r\n]*$'
+    file:
+      path: KFGame/Config/LinuxServer-KFGame.ini
+      paths: {windows-amd64: KFGame/Config/PCServer-KFGame.ini}
+      format: ini
+      section: Engine.AccessControl
+      key: GamePassword
+      write_only: true
+
+  - key: admin_can_pause
+    label: Admin can pause
+    description: >-
+      Lets a logged-in admin pause the game. False is the game's own value.
+      Written to LinuxServer-KFGame.ini as bAdminCanPause under [Engine.GameInfo].
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: Access
+    file:
+      path: KFGame/Config/LinuxServer-KFGame.ini
+      paths: {windows-amd64: KFGame/Config/PCServer-KFGame.ini}
+      format: ini
+      section: Engine.GameInfo
+      key: bAdminCanPause
+
+  # ---------------------------------------------------------------------------
+  # Web admin
+  # ---------------------------------------------------------------------------
+  - key: webadmin_enabled
+    label: Web admin
+    description: >-
+      Opens the browser-based admin interface on the port written beside it.
+      True is the game's own value. Written to KFWeb.ini as bEnabled under
+      [IpDrv.WebServer] — the file the web server class reads, not the game ini.
+    type: select
+    options: ["True", "False"]
+    default: "True"
+    group: Web admin
+    file:
+      path: KFGame/Config/KFWeb.ini
+      format: ini
+      section: IpDrv.WebServer
+      key: bEnabled
+
+  - key: webadmin_listen
+    label: Web admin port
+    description: >-
+      The TCP port the web admin listens on, written to KFWeb.ini as ListenPort
+      under [IpDrv.WebServer] and repeated on the launch line as
+      -WebAdminPort. The number is the panel's allocation for the declared
+      webadmin port, which is why it has no default of its own.
+    type: int
+    port: webadmin
+    group: Web admin
+    file:
+      path: KFGame/Config/KFWeb.ini
+      format: ini
+      section: IpDrv.WebServer
+      key: ListenPort
+
+health:
+  # Readiness is the line the engine logs once the Steam game server exists. The
+  # vendor template used an immediate start with this line as its AppReadyRegex;
+  # waiting for it is the stricter choice.
+  type: none
+  log_pattern: 'Log: Steam game server UID: \d+$'
+  interval: 1s
+  ready_timeout: 5m
+
+console:
+  # The server reads admin commands from stdin, which is what the vendor
+  # template's STDIO admin method records; there is no RCON listener in UE3.
+  mode: stdin
+
+mods:
+  # The server has no mod loader and no separate activation file of its own
+  # shape: KF2 turns a Workshop item on by listing its published file id on a
+  # repeated engine-ini line, and the game — not the panel — downloads it. The
+  # line list describes exactly that: every `ServerSubscribedWorkshopItems=<id>`
+  # line is one entry in file order, while the
+  # [OnlineSubsystemSteamworks.KFWorkshopSteamworks] header, a comment and the
+  # file's other sections are lines the template does not describe and keep
+  # their bytes and their place.
+  loader: none
+  sources:
+    # Item ids come from the game's own Workshop, app 232090, not from the
+    # dedicated-server Tool the module installs.
+    - provider: workshop
+      app_id: 232090
+      label: Steam Workshop
+    - provider: manual
+      label: Upload a mutator or a cooked map
+  activation:
+    # The engine ini is named after the platform, so the block names one path
+    # per platform instead of a file the other host never reads. Section stays
+    # empty because a line list is the whole file; the ini header is one of the
+    # lines the template does not own.
+    mode: list
+    paths:
+      linux-amd64: KFGame/Config/LinuxServer-KFEngine.ini
+      windows-amd64: KFGame/Config/PCServer-KFEngine.ini
+    format: lines
+    entry: workshop
+    lines:
+      template: "ServerSubscribedWorkshopItems=<id>"
+
+backup:
+  # The depot is re-downloadable, including the 32 GB of content. What an
+  # operator cannot get back is the config directory (the game ini, the engine
+  # ini that holds the Workshop list, and KFWeb.ini) and whatever cooked maps or
+  # mutators were added under BrewedPC. KFGame/Cache is the game's own Workshop
+  # download, re-fetchable from Steam, so it stays out of the archive.
+  include:
+    - KFGame/Config
+    - KFGame/BrewedPC
+  exclude:
+    - KFGame/Logs

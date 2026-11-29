@@ -1,0 +1,297 @@
+schema: 1
+id: deadpoly
+name: "DeadPoly"
+version: 1.0.1
+homepage: https://store.steampowered.com/app/1621070/DeadPoly/
+description: >-
+  DeadPoly dedicated server (SteamCMD app 2208380, a free Tool whose parent game
+  is 1621070). The content depot is a 64-bit Windows Unreal Engine 5.6 build and
+  no Linux server is published, so the same program runs natively on
+  windows-amd64 and under Wine on linux-amd64, where the panel supplies the
+  wrapper. The launch line is one argument list for both hosts. SteamCMD stages the
+  server as its own DeadPoly/ tree at the instance root, and the launch line runs
+  the shipping binary in DeadPoly/Binaries/Win64 — not the bootstrap stub the
+  depot puts at the root — with the game port and Unreal's console switches. The
+  game keeps its settings in DeadPoly/Saved/Config/WindowsServer/Game.ini, one
+  section named after the game-mode class, and the depot ships its pristine copy
+  under DeadPoly/Saved/1 RENAME Config, which the game never reads until an
+  operator renames the folder; the panel therefore creates the live file from the
+  settings this module declares and the game's own defaults fill the rest. The
+  world lands in DeadPoly/Saved/SaveGames, and the server registers its session
+  through Epic Online Services.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam lists app 2208380 as oslist windows, and its one content depot carries
+    x86_64 Windows files (DeadPolyServer.exe, UE 5.6.1) with no Linux and no
+    arm64 build beside them. An arm64 Windows host cannot run an x86_64 PE, and
+    an arm64 Linux host would need Wine with box64 under it, which no runtime in
+    this tree provisions and nothing was attempted under.
+
+# App 2208380 is "DeadPoly Dedicated Server", type Tool, freetodownload=1, parent
+# 1621070. api.steamcmd.net/v1/info/2208380 read 2026-11-18 (change 40160349,
+# public build 26154648): depot 2208381 is the content, public manifest gid
+# 5170337445413786003, 918,766,671 bytes uncompressed; depot 1004 is the Windows
+# Steam client libraries borrowed from app 1007 (67,863,136); depots 228988 and
+# 228990 are Steamworks shared installs from app 228980. An anonymous install on
+# the Windows GUI rig measured 986,631,208 bytes on disk, which is that set.
+# The app also carries a `legacy` branch for DeadPoly's own Legacy Branch, with a
+# frozen build from 2023; the public branch is the one this module installs, and
+# a Legacy server is a separate module rather than a hidden default.
+steam:
+  app_id: 2208380
+  install_dir: .
+
+# SteamCMD installs the host's own platform by default, and every depot this app
+# owns is the Windows build: on a Linux host the default install fetches the
+# shared Steamworks libraries and no server while still reporting "fully
+# installed" (measured on Astroneer, app 728470). The step names the depot
+# platform, which on Windows is the native one and changes nothing there.
+install:
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# Wine on Linux only. The module names the Windows program once: the panel runs
+# `wine DeadPoly/Binaries/Win64/DeadPolyServer.exe …` with WINEPREFIX inside the
+# instance on Linux, and the program itself on Windows, so no module carries a
+# launcher script. Wine is the host's own package; the panel probes
+# `wine --version` after an install and before every start, and refuses a host
+# that lacks it.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # The depot puts a 195,072-byte DeadPolyServer.exe at the install root: it is
+  # UE's BootstrapPackagedGame stub, which Steam's own launch entry names. The
+  # server is the 330,764,800-byte binary below it, and the vendor's README runs
+  # it through Server.cmd from the root. This module runs the binary itself on
+  # both platforms, so on Windows the pid the panel tracks and the process that
+  # binds the port are the same one, and on Linux the panel's `wine` wrapper is
+  # stopped with the prefix; either way the launch line is one argument list.
+  executable: DeadPoly/Binaries/Win64/DeadPolyServer.exe
+  windows_executable: DeadPoly/Binaries/Win64/DeadPolyServer.exe
+  # The instance root: it is where SteamCMD stages everything, and Unreal
+  # resolves DeadPoly/Saved/ (settings, logs, saves) from the executable's own
+  # location rather than from the working directory — measured by starting the
+  # binary from a different directory and watching it read and write under
+  # C:\gk-deadpoly\DeadPoly\Saved.
+  working_dir: .
+  args:
+    # The Unreal listen port, and the only number the server binds. Two starts
+    # measured it: the log prints `Created socket for bind address: 0.0.0.0:7777`
+    # and `IpNetDriver listening on port 7777`, and the process owns UDP 7777.
+    - "-Port={{ .game_port }}"
+    # Unreal's console switches. -stdout sends the log to the stdout the panel
+    # captures and -FullStdOutLogOutput keeps it unfiltered: measured on this
+    # line, one start put its whole log on a stdout pipe (the session line below
+    # arrived there) and another wrote 74,210 bytes into a redirected file over
+    # 80 s, which is what makes the gate above reachable. The vendor's own
+    # Server.cmd passes -log as well; that switch opens the engine's on-screen
+    # log window, which a service-hosted process does not have, and it is not
+    # part of this launch line.
+    - "-stdout"
+    - "-FullStdOutLogOutput"
+    # The game registers its sessions through Epic Online Services (the
+    # RedpointEOS plugin), and the vendor's own script starts it with -nosteam so
+    # the engine never tries to bring up a Steam game-server login it has no
+    # token for. Measured: EOS initialises, the dedicated server signs in as
+    # `(dedicated server)` and the session is created.
+    - "-nosteam"
+  stop:
+    # Windows has no SIGTERM: a stop arrives as CTRL_BREAK to the process group.
+    # This build did not act on it — sent through the same platform primitives
+    # the agent uses, the process was still running sixty seconds later and had
+    # written nothing to its log, and a `quit` on standard input did nothing
+    # either. The timeout is the vendor's own 30 s exit allowance; past it the
+    # panel kills the process, and the game saves the world on its own schedule
+    # (the vendor's README warns of up to five minutes of rollback when a stop is
+    # not a save), so a stop loses at most the unsaved interval. On Linux the
+    # same declaration is a real SIGTERM to the `wine` wrapper, which this build
+    # was not measured under, and the panel then stops every Windows process the
+    # prefix still runs with `wineserver -k` — the cleanup a wrapper signal
+    # cannot do.
+    signal: SIGTERM
+    timeout: 30s
+  # Assets load before the map opens: 31-36 s to the world-load line on a warm
+  # and a cold install on the rig. The delay is the "survived its start" window,
+  # not the readiness gate, which is the session line below.
+  ready_delay: 15s
+
+ports:
+  # One number, UDP. Measured on a running server: the process owns UDP 7777 and
+  # nothing else game-facing; the only TCP socket it holds is 1985, Unreal's
+  # trace/insights listener, which is not a player port and is not published
+  # here. The vendor's README suggests forwarding 7777-8000 to the host if the
+  # server does not appear in the list, which is a firewall range for the games
+  # it can open, not a second port this module can declare.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+
+# Readiness is the session line. The world-load line (`World loaded`, then the
+# game mode's `I am become mastermind, controller of worlds.`) comes about 15 s
+# earlier, but the server only becomes joinable when EOS has created its session:
+# measured 46.6 s from process start on a warm start (the world already existed)
+# and 51 s on a cold one that generated it. No
+# probe is declared — A2S is not answered on the game port by a build that
+# registers through EOS, and a probe that never answers would hold a healthy
+# server in starting. A host where EOS cannot create a session is a server
+# nobody can join, so the gate refusing to call it ready is the honest result.
+health:
+  type: none
+  log_pattern: 'LogRedpointEOS: Verbose: CreateSession: Successfully created session'
+  ready_timeout: 10m
+
+console:
+  # No console. The build reads no command on standard input: measured twice,
+  # `quit` on the pipe left it running and the log gained no line, so a Console
+  # tab that accepted commands would be a control that does nothing. The vendor's
+  # own admin route is the in-game panel, which the settings below decide the
+  # access list for.
+  mode: none
+
+backup:
+  # The world, the settings it ran under and the player state live under
+  # DeadPoly/Saved. The logs, the crash dumps and the EOS device cache are what a
+  # restore does not need; the game recreates the cache on the next start.
+  include:
+    - DeadPoly/Saved
+  exclude:
+    - DeadPoly/Saved/Logs
+    - DeadPoly/Saved/Crashes
+    - DeadPoly/Saved/PersistentDownloadDir
+
+# No mods block. Steam's store page for the game lists no Workshop (no Steam
+# Workshop category among its app categories), the dedicated-server app has no
+# workshop depot, and the installed depot carries no mod directory and no loader;
+# the game's own settings file has no ordered mod list either. There is therefore
+# no store to offer and no activation step to manage, and files an operator
+# installs by hand stay visible in the Files tab.
+
+variable_groups:
+  - name: Server
+  - name: Rules
+  - name: Access
+
+variables:
+  # Everything below is a key in
+  # DeadPoly/Saved/Config/WindowsServer/Game.ini, section
+  # [/Game/DeadPoly/BP_Game.BP_Game_C] — the section the vendor's own shipped
+  # file uses, named after the game-mode blueprint that reads it. The panel
+  # creates the file from these declarations when the instance is created,
+  # installed or started; the game itself never writes one (measured: a start
+  # with no Saved/ tree created Logs, SaveGames and EmsUser.ini, and no Game.ini),
+  # so a fresh install runs on the blueprint's own defaults until the panel's
+  # file exists.
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under. The vendor's settings file carries the
+      key and its README sends an operator to this file to change it. It is one
+      unquoted line, and the README warns that special characters in a name
+      usually keep the server out of the browser list, so the field refuses
+      quotes and control characters rather than writing a value the game may not
+      read back.
+    type: string
+    required: true
+    default: "DeadPoly Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: DeadPoly/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Game/DeadPoly/BP_Game.BP_Game_C, key: ServerName }
+
+  - key: player_slots
+    label: Player slots
+    description: >-
+      How many players may be connected at once. The vendor's file ships 20 and
+      records 50 as the maximum, which is the bound this field enforces. Every
+      slot is another survivor and another base the server keeps loaded, so a
+      host's memory is the real limit long before 50.
+    type: int
+    default: 20
+    group: Server
+    validation:
+      min: 1
+      max: 50
+    file: { path: DeadPoly/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Game/DeadPoly/BP_Game.BP_Game_C, key: PlayerSlots }
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: mode
+    label: Game mode
+    description: >-
+      The server's rule set, in the game's own numbering: 0 is player against
+      player, 1 is player against environment, 2 is no raiding between players.
+      The vendor's file records the three numbers and this field offers exactly
+      those, so the value written is the value the game reads.
+    type: select
+    default: "0"
+    options: ["0", "1", "2"]
+    group: Rules
+    file: { path: DeadPoly/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Game/DeadPoly/BP_Game.BP_Game_C, key: Mode }
+
+  - key: travel_off
+    label: No travel with gear
+    description: >-
+      On, the server is a standard server where nobody can join or leave with
+      gear. The vendor's README is explicit that the value is locked once the
+      world's save exists: set it before the first start, because changing it
+      later does nothing.
+    type: bool
+    default: false
+    group: Rules
+    file: { path: DeadPoly/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Game/DeadPoly/BP_Game.BP_Game_C, key: TravelOff }
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: private
+    label: Private server
+    description: >-
+      On, the server stays out of the server list and a player joins it through
+      the game's Direct Connect with the host's address and the game port. Off is
+      a listed public server. Either way the player list a private server checks
+      is the Allowed list in the same file, which this module does not write —
+      see the page.
+    type: bool
+    default: false
+    group: Access
+    file: { path: DeadPoly/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Game/DeadPoly/BP_Game.BP_Game_C, key: Private }
+
+# DeadPoly/Saved/Config/WindowsServer/Game.ini is the one settings file, an
+# Unreal ini whose single section is the game-mode blueprint class. A save writes
+# only the five keys declared above; a comment, an unknown key and the repeated
+# lists below survive byte for byte.
+#
+# Not exposed, and why:
+#   Admins, Allowed and Banned are lists of the player's in-game Trust-menu id,
+#   shipped as one repeated key per entry with the id quoted
+#   (`Admins="123456789"`). This schema binds one key per variable and edits the
+#   last declaration of a repeated key, so exposing any of them would rewrite one
+#   line and leave the rest — the repeated-key gap ARK: Survival Evolved records
+#   against G0. They are edited in the Files tab, in the shape the vendor's own
+#   file shows.
+#
+#   The vendor's seed under DeadPoly/Saved/1 RENAME Config is not copied into
+#   place by the install: the schema has no step that copies a directory. Its
+#   lines carry inline notes after several of the values
+#   (`PlayerSlots=20 ; Max is 50`); the panel reads a trailing `;` note as a
+#   comment on the line (docs/modules.md, file-backed settings) and keeps it on a
+#   save, but the panel's own file is the clean shape and the game reads the same
+#   keys from it.
+#
+#   Engine.ini's [Core.System] Paths list and the EasyMultiSave
+#   [/Script/EasyMultiSave.EMSObject] block ship in the seed as well. The first
+#   is the packaged plugin content mount list, which the server resolved without
+#   the file (measured: no Saved/Config/WindowsServer/Engine.ini existed and every
+#   pak mounted), and the second names the save slot the game writes, which the
+#   build defaults to `Server` and this module backs up. Neither is a setting an
+#   operator has a reason to change.

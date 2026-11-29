@@ -1,0 +1,410 @@
+schema: 1
+id: counter-strike-2
+name: Counter-Strike 2
+version: 1.0.1
+homepage: https://store.steampowered.com/app/730/
+description: >-
+  Counter-Strike 2 dedicated server (Steam app 730). Valve merged the game and
+  its dedicated server into one application, so the same app id that installs
+  the client installs this server: SteamCMD writes game/csgo, the content, and
+  game/bin, the per-platform binaries. On Linux the server is started through
+  Valve's own game/cs2.sh wrapper, which is what sets the library path the
+  build now needs; on Windows the executable is game/bin/win64/cs2.exe and a
+  second SteamCMD step installs Valve's Steamworks SDK Redist (app 1007) into
+  that directory, because the build loads steamclient64.dll at startup. The
+  server needs a Game Server Login Token from Valve to accept
+  players from the internet, and its settings live in game/csgo/cfg/server.cfg,
+  a console script. The game's five mode definitions ship as
+  game/csgo/cfg/gamemode_*.cfg and are executed on every map load, so this
+  module binds only the server-wide commands those files never set and leaves
+  the mode rules to the game. One number carries the game and Steam's queries
+  on UDP and RCON on TCP once -usercon is passed, and 73 GiB of content is
+  what the install costs.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Valve publishes no arm64 build. The Linux server and its whole content set
+    are x86-64 depots, and the engine requires an x86-64-v2 CPU with POPCNT and
+    SSE4.2, which is a claim about the instruction set rather than a portable
+    binary. Running the x86-64 server under FEX-Emu is possible in principle and
+    does not work in practice — the emulator project records a segmentation
+    fault on this exact binary — and that lane was not attempted here, so this
+    module claims no arm64 host and no emulation layer.
+
+# App 730 is the game and the dedicated server in one application; the CS:GO
+# server app 740 is retired. The public branch carries the content in depot
+# 2347770 (70,075,190,132 bytes) plus one depot per OS — 2347773 for Linux
+# (7,223,842,278) and 2347771 for Windows (7,901,058,855) — with 2347774
+# (1,142,065,743) and 2347777 (88,888,752) common to both, so a Linux install
+# is 78,529,986,905 bytes and a Windows install 79,207,203,482. Depot 2347779 is
+# an optional DLC depot an anonymous login does not fetch. An anonymous SteamCMD
+# login installs the server; Valve's own page documents that form. The manifest
+# figures were read from api.steamcmd.net/v1/info/730 on 2026-11-17 (change
+# 41202639, build 26738309), and Valve's page adds the plain-language figure:
+# "approximately 60GB" to download.
+steam:
+  app_id: 730
+  install_dir: .
+
+# Two SteamCMD applications on Windows, one everywhere else. App 730 is the game
+# and the server in one application, but on Windows the build loads
+# steamclient64.dll, tier0_s64.dll and vstdlib_s64.dll at startup and app 730's
+# depots do not carry them. Valve's page answers that with a Steam installation
+# on the host; the community AMP template and the two public server recipes
+# instead put those libraries in the directory the program that loads them sits
+# in, game/bin/win64. AMP's stage installs app 1007 there, and both recipes copy
+# the three DLLs there from a Steam client or a 1007 install. That directory is
+# what the second step's `target` names: instance-relative and replacing
+# `steam.install_dir` for that step rather than nesting below it, so the redist's
+# own folder does not land beside game/.
+# The step is declared for windows-amd64 only, and force_platform: windows is
+# redundant beside that list — the step never runs on a Linux host — but it
+# repeats what AMP's stage says and costs nothing. The Linux server takes its
+# client libraries from its own depot through cs2.sh's LD_LIBRARY_PATH, so the
+# Linux plan is the one application it always was.
+install:
+  - { type: steamcmd, app_id: 730 }
+  - { type: steamcmd, app_id: 1007, target: game/bin/win64, force_platform: windows, platforms: [windows-amd64] }
+update:
+  # A validating update re-reads all 73 GiB, which is slow but is the only way
+  # SteamCMD repairs a depot left half-written by an interrupted download. Every
+  # other Steam title in this tree updates the same way.
+  - { type: steamcmd, app_id: 730, validate: true }
+  # The update copy repeats `target`: validation refuses an install/update pair
+  # for one application that names different directories, because SteamCMD
+  # writes where it is told rather than moving the copy already installed.
+  - { type: steamcmd, app_id: 1007, validate: true, target: game/bin/win64, force_platform: windows, platforms: [windows-amd64] }
+
+runtime:
+  # Valve's Linux page says to run game/cs2.sh rather than the binary in
+  # game/bin/linuxsteamrt64: the script prepends its own bin directory to
+  # LD_LIBRARY_PATH, sets the file-descriptor and stack limits, changes into
+  # game/ and then runs the server, which is what the build needs after the
+  # 2025 updates that moved libraries out of the system paths. The script does
+  # not exec, but the panel stops the whole process group, so the signal reaches
+  # the server the script started.
+  executable: game/cs2.sh
+  # The Windows build is the server itself and is launched from the install
+  # root, which is the working directory the community template uses too.
+  windows_executable: game/bin/win64/cs2.exe
+  working_dir: .
+  args:
+    # Without this the binary starts the game rather than the server.
+    - "-dedicated"
+    # Open the remote console listener. RCON is TCP on the game port and the
+    # panel's console uses it; without -usercon nothing listens to authenticate
+    # against.
+    - "-usercon"
+    # The game and query port. Steam's A2S query answers on UDP under this
+    # number and RCON answers on TCP under the same one.
+    - "-port"
+    - "{{ .game_port }}"
+    - "-maxplayers"
+    - "{{ .max_players }}"
+    # The mode is a pair of numbers, and both must be set before the map loads:
+    # a map that loads first takes the previous or default mode. The five pairs
+    # are Valve's own table — competitive 0/1, casual 0/0, wingman 0/2,
+    # deathmatch 1/2, custom 3/0 — and the settings form offers them by name.
+    - "+game_type"
+    - '{{ if eq .game_mode "wingman" }}0{{ else if eq .game_mode "deathmatch" }}1{{ else if eq .game_mode "custom" }}3{{ else }}0{{ end }}'
+    - "+game_mode"
+    - '{{ if eq .game_mode "casual" }}0{{ else if eq .game_mode "wingman" }}2{{ else if eq .game_mode "deathmatch" }}2{{ else if eq .game_mode "custom" }}0{{ else }}1{{ end }}'
+    # The Game Server Login Token. A server without one logs in anonymously and
+    # is not listed, and players outside the host's network cannot join it, so
+    # the form requires a token. It is a credential: the panel redacts it.
+    - "+sv_setsteamaccount"
+    - "{{ .gslt }}"
+    # server.cfg is executed on every map load anyway; running it once here as
+    # well means the first map loads with the operator's values rather than the
+    # defaults it would otherwise read before the first map change.
+    - "+exec"
+    - "server.cfg"
+    # A map has to be named, and it has to be the last of the plus commands:
+    # the mode and the server rules are read while a map loads.
+    - "+map"
+    - "{{ .start_map }}"
+  stop:
+    # Valve's Linux script is stopped with an interrupt, which is what the
+    # server's own console handling expects, and a systemd unit for this title
+    # is normally written with KillSignal=SIGINT for the same reason. Sixty
+    # seconds covers a long round's shutdown and the log flush; nothing is lost
+    # if it is cut short, because a round is not persisted state.
+    signal: SIGINT
+    timeout: 60s
+
+ports:
+  # One number, two protocols. -port sets the number; the game and Steam's A2S
+  # queries arrive on UDP, and RCON arrives on TCP under the same number once
+  # -usercon is passed.
+  - { key: game, label: Game and Steam query, default: 27015, protocol: udp }
+  - { key: rcon, label: RCON (same number as the game port), default: 27015, protocol: tcp }
+
+variable_groups:
+  - name: Server
+  - name: Network
+  - name: Logging
+  - name: Launch
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group and the next two is a command in server.cfg, a
+  # console script the server executes at start and on every map load. None of
+  # them is set by the game's own gamemode_*.cfg files, which is the line this
+  # module holds: the mode files are executed after server.cfg on a map load and
+  # reset every key they cover, so a field bound to one of those keys would be
+  # silently undone on the next map.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in Counter-Strike 2's community browser and in
+      Steam's server list. Written to server.cfg as hostname, which the server
+      reads on every map load.
+    type: string
+    required: true
+    default: Counter-Strike 2 server
+    group: Server
+    file: { path: game/csgo/cfg/server.cfg, format: source, key: hostname }
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must enter to join; empty leaves the server open. The
+      game keeps it in clear text in server.cfg, so this is an ordinary field
+      rather than a masked secret. It is not the RCON password, which controls
+      the console.
+    type: string
+    default: ""
+    group: Server
+    file: { path: game/csgo/cfg/server.cfg, format: source, key: sv_password }
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the panel's console and any external RCON client send. The server
+      refuses remote console access while it is empty, so the field is required.
+      It is stored in server.cfg in clear text and is a secret variable: the
+      panel redacts it wherever it reports a value.
+    type: password
+    required: true
+    group: Server
+    file: { path: game/csgo/cfg/server.cfg, format: source, key: rcon_password, write_only: true }
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: lan_only
+    label: LAN only
+    description: >-
+      Restrict the server to the local network. A LAN server sends no heartbeat,
+      performs no Steam authentication and is not listed; it is also the one
+      configuration that does not need the login token to be useful. Off is the
+      game's own default and the setting a public server wants.
+    type: bool
+    default: false
+    group: Server
+    file: { path: game/csgo/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server advertises in Steam's queries: 0 US East, 1 US West,
+      2 South America, 3 Europe, 4 Asia, 5 Australia, 6 Middle East, 7 Africa,
+      255 worldwide, and -1 to leave the field out. The game's own reference
+      quotes both -1 and 255 as the default; this module starts at -1, which
+      claims nothing, and an operator who wants the server grouped by continent
+      picks its code.
+    type: int
+    default: -1
+    group: Server
+    file: { path: game/csgo/cfg/server.cfg, format: source, key: sv_region }
+    validation:
+      min: -1
+      max: 255
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: voice_enable
+    label: Voice chat
+    description: >-
+      Allow voice communication on the server at all. On is the game's default.
+      Off silences the server without touching who may hear whom, which the mode
+      files decide through their own sv_talk_* commands.
+    type: bool
+    default: true
+    group: Network
+    file: { path: game/csgo/cfg/server.cfg, format: source, key: sv_voiceenable }
+
+  # ---------------------------------------------------------------------------
+  # Logging
+  # ---------------------------------------------------------------------------
+  - key: log_file
+    label: Write the server log
+    description: >-
+      Keep the server's own log of what happens in a round. The panel captures
+      the process's output separately, so this is for the operator who wants the
+      server's copy with its own timestamps, and for a plugin that reads it. On
+      is the value this module starts at.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: game/csgo/cfg/server.cfg, format: source, key: sv_logfile }
+
+  - key: log_echo
+    label: Echo log lines to the console
+    description: >-
+      Repeat everything written to the log in the server's console output too.
+      On is the game's default, and it is what puts the round's events in the
+      panel's console as they happen.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: game/csgo/cfg/server.cfg, format: source, key: sv_logecho }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed to the game as -maxplayers. Valve's own
+      page uses 64 as the ceiling and a competitive match is 10; the default
+      here is 10 because a new server is usually a match server. A map's spawn
+      count can still cap a round below this number.
+    type: int
+    default: 10
+    group: Launch
+    flag: "-maxplayers"
+    validation:
+      min: 1
+      max: 64
+
+  - key: game_mode
+    label: Game mode
+    description: >-
+      Which mode the server runs, sent as the game_type and game_mode pair the
+      mode is defined by: competitive 0/1, casual 0/0, wingman 0/2, deathmatch
+      1/2 and custom 3/0. The pair is passed before the map so the first map
+      loads in the chosen mode. The mode's rules come from the game's own
+      gamemode_<mode>.cfg, which this module never edits.
+    type: select
+    options: [competitive, casual, wingman, deathmatch, custom]
+    default: competitive
+    group: Launch
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map and given last so the mode is
+      already in force when it loads. It must be a map the install carries:
+      the official pool ships with the server (de_dust2, de_mirage, de_inferno,
+      de_nuke, de_ancient, de_anubis, de_vertigo, de_overpass, cs_office,
+      cs_italy and the arms-race and wingman maps), and a Workshop map is loaded
+      by its published id instead, through the launch options.
+    type: string
+    required: true
+    default: de_dust2
+    group: Launch
+    flag: +map
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_/-]+$'
+
+  - key: gslt
+    label: Game Server Login Token
+    description: >-
+      The token Steam issues a game server, passed as +sv_setsteamaccount. Valve
+      requires one for a server other players reach over the internet: without
+      it the server logs in anonymously, is not listed in the browser, and
+      players outside the host's network cannot join. Create it at
+      steamcommunity.com/dev/managegameservers with app id 730; it is a
+      credential, so the panel redacts it and never logs its value.
+    type: password
+    required: true
+    group: Launch
+    flag: +sv_setsteamaccount
+    validation:
+      min_length: 16
+      max_length: 64
+      pattern: '^[A-Za-z0-9]+$'
+
+# server.cfg is the game's own console script and it ships with the install: a
+# comment line and nothing else, with a note pointing at server_default.cfg. The
+# panel binds the commands it exposes in that file, so a value set on the page is
+# the value the server executes and every command the operator wrote by hand —
+# including one the mode files do not cover — survives a save. Binding rather
+# than rendering is also why the mode rules are absent: those live in the
+# gamemode_<mode>.cfg files Valve owns and re-writes on update, and the module
+# writes neither of them.
+#
+# The file the module creates when an instance has none is written from these
+# declarations alone, so a fresh instance's server.cfg holds exactly the eight
+# commands above.
+
+health:
+  # Counter-Strike answers A2S on the game port; that is how the community
+  # browser lists it, so a server that answers nothing fails its start here
+  # instead of sitting "running" and unjoinable. No ready line is claimed: none
+  # was captured from a real run.
+  type: a2s
+  port_key: game
+  interval: 10s
+  timeout: 5s
+  ready_timeout: 5m
+
+queries:
+  - { type: a2s, port_key: game, timeout: 5s }
+
+console:
+  # The Linux process the panel starts is Valve's shell wrapper and the Windows
+  # one is a program that does not read the panel's standard input, so neither
+  # gives a console over stdin. -usercon opens the Source RCON listener on the
+  # game port's TCP side, and the panel's console speaks that.
+  mode: rcon
+  rcon:
+    port_key: rcon
+    password_variable: rcon_password
+
+backup:
+  # The install is 73 GiB of re-downloadable content, so nothing under
+  # game/csgo/maps or game/csgo/pak01_*.vpk is included. What an operator cannot
+  # get back is the configuration the panel wrote, the console scripts written
+  # by hand, and the addons tree — Metamod, CounterStrikeSharp and the plugins
+  # and admin files under it. gameinfo.gi is included on its own because
+  # Metamod's activation is an edit to that file and a game update can replace
+  # it.
+  include:
+    - game/csgo/cfg
+    - game/csgo/addons
+    - game/csgo/gameinfo.gi
+
+mods:
+  # Counter-Strike 2's server-side mods are Metamod:Source and the plugins that
+  # load through it (CounterStrikeSharp and its plugins). They are files placed
+  # in game/csgo/addons by hand and there is no ordered list the game reads:
+  # CounterStrikeSharp loads every plugin directory it finds, which is folder
+  # order and not a load order the panel could reorder. So the module declares
+  # the store it uses — the operator's own upload — and no activation block.
+  #
+  # The Workshop is deliberately not declared as a store. CS2 fetches its
+  # Workshop maps itself, by id, through host_workshop_map or
+  # host_workshop_collection, and keeps them in its own steamapps/workshop tree;
+  # an item the panel downloaded somewhere else would not be the copy the server
+  # loads. See docs/games/counter-strike-2.md.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload an addon

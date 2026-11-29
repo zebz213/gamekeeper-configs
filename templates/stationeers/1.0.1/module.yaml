@@ -1,0 +1,313 @@
+schema: 1
+id: stationeers
+name: Stationeers
+version: 1.0.1
+homepage: https://store.steampowered.com/app/544550/
+description: >-
+  Stationeers dedicated server, the free Steam Tool app 600760 for game app
+  544550. The depot root carries the native Linux build and the Windows one, and
+  the server is started with the save path, the load mode and the world type as
+  positional arguments, then the two sockets in the engine's own -settings
+  key/value group. Server settings are elements of setting.xml beside the
+  executable, so each one is bound in place. The world's own save is created
+  under the save name when it does not exist yet.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 600760 lists a Linux depot (600762) and a Windows depot (600761), both
+    x86-64 Unity builds, and no arm64 depot. No arm64 host is claimed.
+
+# Read from api.steamcmd.net/v1/info/600760 on 2026-11-18: type Tool
+# ("Stationeers Dedicated Server"), freetodownload 1, public build 26146998 with
+# beta, devbranch, previous, preterrain and multiplayersafe branches. Depot
+# 600762 is the Linux build (5,010,271,603 bytes) and 600761 the Windows one
+# (5,051,030,742); the app borrows no library depot, so a Linux install measures
+# 5,010,271,603 bytes - the figure the catalogue row carries. The server
+# authenticates as the game, app 544550.
+steam:
+  app_id: 600760
+  install_dir: 600760
+
+install:
+  - { type: steamcmd, app_id: 600760 }
+update:
+  - { type: steamcmd, app_id: 600760, validate: true }
+
+runtime:
+  executable: 600760/rocketstation_DedicatedServer.x86_64
+  windows_executable: 600760/rocketstation_DedicatedServer.exe
+  # The server writes setting.xml and the save directories under the directory
+  # it was started in.
+  working_dir: 600760
+  env:
+    # The server reports itself to Steam as the game, not as the Tool.
+    SteamAppId: "544550"
+  args:
+    # The save root the server writes under, then the load mode. -file start
+    # creates the world when the name does not exist and opens it when it does;
+    # -load and -loadlatest are the legacy modes and take the same shape.
+    - SavePath
+    - "{{ .install_dir }}/600760"
+    - -file
+    - start
+    - "{{ .save_name }}"
+    - "{{ .world_type }}"
+    # Keeps the engine from clearing the console between lines, so the panel's
+    # log reader sees the whole start.
+    - -noclear
+    # The engine's own settings group: the key/value pairs after it override the
+    # same keys in setting.xml, which is why the two sockets are passed here as
+    # well as written there. A value is one token, so the address is bare.
+    - -settings
+    - StartLocalHost
+    - "true"
+    - GamePort
+    - "{{ .game_server_port }}"
+    - UpdatePort
+    - "{{ .update_server_port }}"
+    - LocalIpAddress
+    - 0.0.0.0
+    - -logFile
+    # The Unix log sink: a bare dash means standard output, which is what the
+    # panel reads. It is quoted because YAML reads an unquoted dash as a list.
+    - "-"
+  windows_args:
+    # The Windows build takes the same line without the Unix log sink: its stdout
+    # is the log the panel reads.
+    - SavePath
+    - "{{ .install_dir }}/600760"
+    - -file
+    - start
+    - "{{ .save_name }}"
+    - "{{ .world_type }}"
+    - -noclear
+    - -settings
+    - StartLocalHost
+    - "true"
+    - GamePort
+    - "{{ .game_server_port }}"
+    - UpdatePort
+    - "{{ .update_server_port }}"
+    - LocalIpAddress
+    - 0.0.0.0
+  stop:
+    # The server saves the world on SIGTERM; the timeout covers a save.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # Two UDP sockets: the game socket and the Steam update/query socket. Both are
+  # passed in the -settings group and written to setting.xml, so the two
+  # surfaces cannot disagree.
+  - { key: game, label: Game traffic, protocol: udp, default: 27016 }
+  - { key: update, label: Steam update and query, protocol: udp, default: 27015 }
+
+variable_groups:
+  - name: World
+  - name: Server
+  - name: Access
+  - name: Automation
+  - name: Network
+
+variables:
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: save_name
+    label: Save name
+    description: >-
+      Directory name of the world to open, or to create when no save of that
+      name exists. It is passed as the argument of -file start and is the name a
+      backup of the world carries.
+    type: string
+    required: true
+    default: world
+    group: World
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9 _.-]+$'
+
+  - key: world_type
+    label: Map
+    description: >-
+      The world (map) to create when the save does not exist, passed as a
+      positional argument after the save name. Lunar is the game's own default.
+      A custom map is the panel's extra-argument field, not this list.
+    type: select
+    default: Lunar
+    options:
+      - Lunar
+      - Mars2
+      - Europa3
+      - MimasHerschel
+      - Vulcan
+      - Venus
+      - LowEarthOrbit
+    group: World
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the in-game server list, bound to ServerName in
+      setting.xml beside the executable.
+    type: string
+    required: true
+    default: "Gamekeeper Stationeers"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: 600760/setting.xml, format: xml, section: SettingData, key: ServerName, target: element }
+
+  - key: server_visible
+    label: List publicly
+    description: >-
+      Post the server to the in-game server list, bound to ServerVisible. The
+      file spells its booleans true and false, so the two options are the file's
+      own words.
+    type: select
+    default: "true"
+    options: ["true", "false"]
+    group: Server
+    file: { path: 600760/setting.xml, format: xml, section: SettingData, key: ServerVisible, target: element }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits at once, bound to ServerMaxPlayers. The vendor
+      template ships ten, and the game's own ceiling is twenty.
+    type: int
+    default: 10
+    group: Server
+    validation: { min: 1, max: 20 }
+    file: { path: 600760/setting.xml, format: xml, section: SettingData, key: ServerMaxPlayers, target: element }
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: server_password
+    label: Join password
+    description: >-
+      Password a player must present to join, bound to ServerPassword. An empty
+      value is an open server, which is the shipped default; the panel masks the
+      field.
+    type: password
+    group: Access
+    validation: { max_length: 64 }
+    file: { path: 600760/setting.xml, format: xml, section: SettingData, key: ServerPassword, target: element, write_only: true }
+
+  - key: server_auth_secret
+    label: Server auth secret
+    description: >-
+      Secret a client must set to be allowed to run server commands from the
+      game itself, bound to ServerAuthSecret. Empty leaves that path closed,
+      which is the shipped default.
+    type: password
+    group: Access
+    validation: { max_length: 64 }
+    file: { path: 600760/setting.xml, format: xml, section: SettingData, key: ServerAuthSecret, target: element, write_only: true }
+
+  - key: use_steam_p2p
+    label: Allow Steam peer-to-peer connections
+    description: >-
+      Let a client reach the server over Steam's peer-to-peer network, bound to
+      UseSteamP2P. The vendor template recommends leaving it off, so the server
+      is reached by address only.
+    type: select
+    default: "false"
+    options: ["true", "false"]
+    group: Access
+    file: { path: 600760/setting.xml, format: xml, section: SettingData, key: UseSteamP2P, target: element }
+
+  # ---------------------------------------------------------------------------
+  # Automation
+  # ---------------------------------------------------------------------------
+  - key: auto_save
+    label: Enable autosave
+    description: >-
+      Write the world periodically, bound to AutoSave. With it off the world is
+      only written on a stop the server handles.
+    type: select
+    default: "true"
+    options: ["true", "false"]
+    group: Automation
+    file: { path: 600760/setting.xml, format: xml, section: SettingData, key: AutoSave, target: element }
+
+  - key: save_interval
+    label: Autosave interval
+    description: >-
+      Seconds between autosaves, bound to SaveInterval. The shipped default is
+      300.
+    type: int
+    default: 300
+    group: Automation
+    unit: seconds
+    validation: { min: 30, max: 3600 }
+    file: { path: 600760/setting.xml, format: xml, section: SettingData, key: SaveInterval, target: element }
+
+  - key: auto_pause
+    label: Pause when the server is empty
+    description: >-
+      Stop simulating while nobody is connected, bound to AutoPauseServer. On is
+      the shipped default and what keeps an idle world from burning a core.
+    type: select
+    default: "true"
+    options: ["true", "false"]
+    group: Automation
+    file: { path: 600760/setting.xml, format: xml, section: SettingData, key: AutoPauseServer, target: element }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  #
+  # The two sockets are the panel's allocation: written to setting.xml and passed
+  # again in the -settings group, which is the surface the engine reads last.
+  # ---------------------------------------------------------------------------
+  - key: game_server_port
+    label: Game port
+    description: >-
+      Port game traffic binds, bound to GamePort. The launch line passes the same
+      number in the -settings group.
+    type: int
+    group: Network
+    port: game
+    file: { path: 600760/setting.xml, format: xml, section: SettingData, key: GamePort, target: element }
+
+  - key: update_server_port
+    label: Steam update and query port
+    description: >-
+      Port the Steam update and query socket binds, bound to UpdatePort. It is
+      one below the game port on the vendor's default allocation, but the schema
+      has no port offset, so the number is written out and the pair should be
+      kept adjacent when an operator moves them.
+    type: int
+    group: Network
+    port: update
+    file: { path: 600760/setting.xml, format: xml, section: SettingData, key: UpdatePort, target: element }
+
+health:
+  # Readiness is the engine's own line once the game socket is hosted: the
+  # server signs in with RakNet and prints the address it bound.
+  type: none
+  log_pattern: 'RakNet successfully hosted with Address:'
+  interval: 1s
+  ready_timeout: 5m
+
+console:
+  # The build reads its console commands from standard input.
+  mode: stdin
+
+mods:
+  # Workshop content is subscribed through Steam, not installed by the panel;
+  # the vendor template's optional BepInEx layer is not part of this module.
+  loader: none
+
+backup:
+  # The world saves and setting.xml live beside the executable.
+  include:
+    - 600760

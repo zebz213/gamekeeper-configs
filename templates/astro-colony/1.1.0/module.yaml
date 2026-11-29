@@ -1,0 +1,394 @@
+schema: 1
+id: astro-colony
+name: Astro Colony
+version: 1.1.0
+homepage: https://docs.google.com/document/d/11sC1F2HdSymO44Hklg3nfrO5D66YIs7rEUrGV1GjpDM/edit
+description: >-
+  Astro Colony dedicated server (SteamCMD app 2934900 on Linux; app 2662210 is
+  the Windows build; the game is app 1614550). Terad Games ships a native
+  Unreal Engine 4.27 server for both platforms, and the depot already carries
+  the three-key ServerSettings.ini the game reads and rewrites itself. The
+  launch line names the project and passes only the Steam query port and the
+  server name; every gameplay switch is a key in that ini, so the module binds
+  each one and leaves the rest of the file — comments, order, the game's own
+  rewrites — alone. The Linux server needs Steam's client library from the
+  redistributable app 1007 beside it, which the install plan fetches, and the
+  module starts the real server binary rather than the generated shell wrapper
+  so a stop signal reaches the process that owns the socket. The Windows server
+  is a separate Steam application (2662210) with the same project layout under
+  WindowsServer/; its install step is chosen by platform and every binding names
+  the ini the running build reads. Mods are .pak files the game mounts from its
+  own content directory, with no ordered list, so the module offers a manual
+  store and no activation block.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports the Linux server app 2934900 as a Tool whose only content
+    depot (2934901) carries an ELF x86_64 binary; the app metadata states no
+    arm64 architecture and no arm64 depot. Nothing was attempted under box64
+    on an arm64 host, and the module claims no platform it did not run.
+
+# The Linux server is its own Steam application (2934900); app 2662210 is the
+# Windows build and app 1614550 the game the two belong to. SteamCMD installs
+# into the instance root.
+steam:
+  app_id: 2934900
+  install_dir: .
+
+# Two SteamCMD applications per platform, not one. The Linux server depot
+# carries no steamclient.so, and without it the server starts, prints "server
+# create success" and never registers with Steam or binds its query socket; the
+# developer's own guide tells an operator to copy the library in from the
+# redistributable app 1007. The panel has no copy step, so a second step fetches
+# 1007 into the same instance root on Linux. The Windows application 2662210
+# already declares its own Steam library depot (1004, from app 1007), so its one
+# step is enough.
+install:
+  - { type: steamcmd, app_id: 2934900, platforms: [linux-amd64] }
+  - { type: steamcmd, app_id: 1007, platforms: [linux-amd64] }
+  - { type: steamcmd, app_id: 2662210, platforms: [windows-amd64] }
+update:
+  - { type: steamcmd, app_id: 2934900, validate: true, platforms: [linux-amd64] }
+  - { type: steamcmd, app_id: 1007, validate: true, platforms: [linux-amd64] }
+  - { type: steamcmd, app_id: 2662210, validate: true, platforms: [windows-amd64] }
+
+runtime:
+  # The depot's own launcher, AstroColonyServer.sh, is a three-line wrapper
+  # that runs the binary in AstroColony/Binaries/Linux as a child and forwards
+  # its arguments. The panel signals the process it started, so pointing the
+  # module at the wrapper would deliver a stop signal to a shell that does not
+  # forward it. The module names the real server and passes the project name
+  # the wrapper would have passed as the first argument.
+  executable: AstroColony/Binaries/Linux/AstroColonyServer
+  # The Windows application installs the same project under AstroColony/; the
+  # community template's App.ExecutableWin names this binary.
+  windows_executable: AstroColony/Binaries/Win64/AstroColonyServer.exe
+  args:
+    - AstroColony
+    # The game writes its UE4 log to stdout with this switch, which is what
+    # the panel's console and the readiness pattern below read.
+    - -log
+    # The only port the game takes on the command line. The developer's guide
+    # says the query port may move and that setting a different game port stops
+    # players joining; the built server uses Steam networking and binds no raw
+    # game socket at all (measured), so the query port is the only one declared.
+    - "-QueryPort={{ .query_port }}"
+    # One argv entry so a name containing spaces travels as one token; the
+    # process runtime quotes it and the game reads the value after the '='.
+    - "-SteamServerName={{ .server_name }}"
+  env:
+    # The server dlopen()s steamclient.so. The depot ships no copy, and without
+    # one the server runs but never registers with Steam and never binds the
+    # query socket. The install plan fetches Steam's redistributable app 1007
+    # into the instance root, which places steamclient.so there and in linux64/.
+    LD_LIBRARY_PATH: "{{ .install_dir }}:{{ .install_dir }}/linux64"
+  # Relative to the instance root, which is where the AstroColony/ project
+  # directory and the depot's own launch script sit.
+  working_dir: .
+  stop:
+    # SIGTERM reaches the engine's Unix signal handler, which shuts the modules
+    # down and exits; measured on the real binary, which exited in about a
+    # second. The exit status is 143 because the process was signalled, and the
+    # game's own save cadence (AutosaveInterval) is what bounds a stop's loss.
+    signal: SIGTERM
+    timeout: 30s
+
+# The game binds the Steam query socket on this port and nothing else at idle.
+# A raw game socket on the developer guide's 7777 never appeared in the shipped
+# Linux build: the server logs "SteamNetDriver listening on port 7777", which is
+# Steam's own virtual channel, not an OS socket. Declaring 7777 would open a
+# firewall hole for a port the game does not bind, so the page explains it and
+# the module declares the port that really answers.
+ports:
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+
+queries:
+  - { type: a2s, port_key: query, timeout: 3s }
+
+health:
+  # Two independent signals, both measured: the game's own blueprint prints
+  # "server create success" once the session exists, and the query socket
+  # answers A2S_INFO with the configured server name and map. The socket is
+  # bound only when steamclient.so is present, so a missing redistributable
+  # fails the start instead of reporting a running server nobody can find.
+  type: a2s
+  port_key: query
+  interval: 10s
+  timeout: 5s
+  log_pattern: "server create success"
+  ready_timeout: 5m
+
+backup:
+  # The install is game data and is replaced by an update. What an operator
+  # cannot re-download is the world and the settings the game rewrote.
+  include:
+    - AstroColony/Saved/SaveGames
+    - AstroColony/Saved/Config
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Gameplay
+  - name: Saves
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under, passed as -SteamServerName. The
+      developer's guide caps it at 45 characters and warns that a longer name
+      disables the join password, silently turning a private server public, so
+      the form refuses anything longer. 30 characters is what fits the in-game
+      browser.
+    type: string
+    required: true
+    default: Gamekeeper Astro Colony server
+    group: Server
+    flag: -SteamServerName
+    validation:
+      min_length: 1
+      max_length: 45
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: server_password
+    label: Join password
+    description: >-
+      Password a player must enter to join. Empty leaves the server open. The
+      value is written to ServerSettings.ini, where anyone with file access can
+      read it, so the field is not masked; the server-name length warning above
+      is the trap that quietly disables it.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: AstroColony/Saved/Config/LinuxServer/ServerSettings.ini
+      paths: {windows-amd64: AstroColony/Saved/Config/WindowsServer/ServerSettings.ini}
+      format: ini
+      section: /Script/ACFeature.EHServerSubsystem
+      key: ServerPassword
+
+  - key: admins
+    label: Admin Steam IDs
+    description: >-
+      Steam64 IDs (the 17-digit number) of the players who may save, load and
+      upload savegames, separated by commas. Empty means nobody has admin
+      rights. The game matches the logged-in account against this list; there
+      is no kick command in the release this module was built against.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 512
+      pattern: '^(\d{17}(,\d{17})*)?$'
+    file:
+      path: AstroColony/Saved/Config/LinuxServer/ServerSettings.ini
+      paths: {windows-amd64: AstroColony/Saved/Config/WindowsServer/ServerSettings.ini}
+      format: ini
+      section: /Script/ACFeature.EHServerSubsystem
+      key: AdminList
+
+  - key: max_players
+    label: Maximum players
+    description: >-
+      Player slots the server accepts. The shipped file starts at 5, the
+      developer's example uses 5, and the game is built around small co-op
+      colonies; the form allows up to 20.
+    type: int
+    default: 5
+    group: Server
+    validation:
+      min: 1
+      max: 20
+    file:
+      path: AstroColony/Saved/Config/LinuxServer/ServerSettings.ini
+      paths: {windows-amd64: AstroColony/Saved/Config/WindowsServer/ServerSettings.ini}
+      format: ini
+      section: /Script/ACFeature.EHServerSubsystem
+      key: MaxPlayers
+
+  - key: map_name
+    label: World name
+    description: >-
+      Name of the world and of its save file. The shipped file does not carry
+      the key; without one the game writes a save with no name, which is
+      awkward to pick later. It is written only when an operator sets it,
+      because the file the depot installs is preserved as it is.
+    type: string
+    default: GamekeeperColony
+    group: World
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9 _.\-]*$'
+    file:
+      path: AstroColony/Saved/Config/LinuxServer/ServerSettings.ini
+      paths: {windows-amd64: AstroColony/Saved/Config/WindowsServer/ServerSettings.ini}
+      format: ini
+      section: /Script/ACFeature.EHServerSubsystem
+      key: MapName
+
+  - key: seed
+    label: World seed
+    description: >-
+      Seed the first world is generated from; the same number gives the same
+      universe layout. Empty leaves the key out of the file and lets the game
+      choose, which is what a fresh install does. It only matters before the
+      world exists — an already-generated world ignores it.
+    type: string
+    default: ""
+    group: World
+    validation:
+      max_length: 10
+      pattern: '^(\d{1,10})?$'
+    file:
+      path: AstroColony/Saved/Config/LinuxServer/ServerSettings.ini
+      paths: {windows-amd64: AstroColony/Saved/Config/WindowsServer/ServerSettings.ini}
+      format: ini
+      section: /Script/ACFeature.EHServerSubsystem
+      key: Seed
+
+  - key: load_latest_savegame
+    label: Load the newest save on start
+    description: >-
+      Continue from the most recent save when the server starts. Off makes the
+      server begin a fresh world instead, which is how a new world is started
+      without moving the old saves away.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: AstroColony/Saved/Config/LinuxServer/ServerSettings.ini
+      paths: {windows-amd64: AstroColony/Saved/Config/WindowsServer/ServerSettings.ini}
+      format: ini
+      section: /Script/ACFeature.EHServerSubsystem
+      key: ShouldLoadLatestSavegame
+
+  - key: shared_technologies
+    label: Share one research tree
+    description: >-
+      Every colonist works on the same technology progress. Off gives each
+      player a private tree, which is slower and the more survival-minded
+      setting.
+    type: bool
+    default: true
+    group: Gameplay
+    file:
+      path: AstroColony/Saved/Config/LinuxServer/ServerSettings.ini
+      paths: {windows-amd64: AstroColony/Saved/Config/WindowsServer/ServerSettings.ini}
+      format: ini
+      section: /Script/ACFeature.EHServerSubsystem
+      key: SharedTechnologies
+
+  - key: oxygen_consumption
+    label: Astronauts need oxygen
+    description: >-
+      Run the oxygen survival mechanic. Off removes oxygen management, which is
+      the usual choice for a building server.
+    type: bool
+    default: true
+    group: Gameplay
+    file:
+      path: AstroColony/Saved/Config/LinuxServer/ServerSettings.ini
+      paths: {windows-amd64: AstroColony/Saved/Config/WindowsServer/ServerSettings.ini}
+      format: ini
+      section: /Script/ACFeature.EHServerSubsystem
+      key: OxygenConsumption
+
+  - key: free_construction
+    label: Free construction
+    description: >-
+      Build without spending resources. The developer's creative-server recipe
+      pairs it with Sandbox; on its own it only removes building costs.
+    type: bool
+    default: false
+    group: Gameplay
+    file:
+      path: AstroColony/Saved/Config/LinuxServer/ServerSettings.ini
+      paths: {windows-amd64: AstroColony/Saved/Config/WindowsServer/ServerSettings.ini}
+      format: ini
+      section: /Script/ACFeature.EHServerSubsystem
+      key: FreeConstruction
+
+  - key: sandbox
+    label: Sandbox mode
+    description: >-
+      Unlock the whole technology tree and run the game as a sandbox. The
+      developer pairs it with Free construction for a non-survival server.
+    type: bool
+    default: false
+    group: Gameplay
+    file:
+      path: AstroColony/Saved/Config/LinuxServer/ServerSettings.ini
+      paths: {windows-amd64: AstroColony/Saved/Config/WindowsServer/ServerSettings.ini}
+      format: ini
+      section: /Script/ACFeature.EHServerSubsystem
+      key: Sandbox
+
+  - key: unlimited_resource_stack
+    label: Unlimited resource stacks
+    description: >-
+      Remove the stack size limits on resources. It flattens the logistics a
+      survival colony is built around, so it is off by default.
+    type: bool
+    default: false
+    group: Gameplay
+    file:
+      path: AstroColony/Saved/Config/LinuxServer/ServerSettings.ini
+      paths: {windows-amd64: AstroColony/Saved/Config/WindowsServer/ServerSettings.ini}
+      format: ini
+      section: /Script/ACFeature.EHServerSubsystem
+      key: UnlimitedResourceStack
+
+  - key: autosave_interval
+    label: Autosave interval (minutes)
+    description: >-
+      Minutes between automatic saves, as a decimal. The shipped file does not
+      carry the key and the developer's example uses 5.0. This is the bound on
+      how much progress a stop can lose, because the server saves on its own
+      cadence rather than on the stop signal.
+    type: string
+    default: "5.0"
+    group: Saves
+    validation:
+      max_length: 6
+      pattern: '^\d{1,3}(\.\d{1,2})?$'
+    file:
+      path: AstroColony/Saved/Config/LinuxServer/ServerSettings.ini
+      paths: {windows-amd64: AstroColony/Saved/Config/WindowsServer/ServerSettings.ini}
+      format: ini
+      section: /Script/ACFeature.EHServerSubsystem
+      key: AutosaveInterval
+
+  - key: autosaves_count
+    label: Autosaves to keep
+    description: >-
+      How many autosaves are kept before the oldest is overwritten. The
+      developer's example uses 10.
+    type: int
+    default: 10
+    group: Saves
+    validation:
+      min: 1
+      max: 100
+    file:
+      path: AstroColony/Saved/Config/LinuxServer/ServerSettings.ini
+      paths: {windows-amd64: AstroColony/Saved/Config/WindowsServer/ServerSettings.ini}
+      format: ini
+      section: /Script/ACFeature.EHServerSubsystem
+      key: AutosavesCount
+
+mods:
+  # The game has a Steam Workshop for its client app (1614550) and loads mods
+  # as .pak files from AstroColony/Content/Paks. There is no activation list:
+  # the engine mounts every pak in that directory, alphabetically, and a file
+  # whose name ends in _P is mounted last. A dedicated server has no Steam
+  # client to subscribe with, and the panel's workshop deployment writes one
+  # folder per item under mod_dir, which the engine does not mount from, so the
+  # module offers the manual store an operator can upload a .pak into and
+  # declares no workshop provider. See docs/games/astro-colony.md.
+  loader: none
+  sources:
+    - provider: manual

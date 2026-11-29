@@ -1,0 +1,246 @@
+schema: 1
+id: tes3mp-the-elder-scrolls-iii-morrowind-server
+name: "TES3MP (The Elder Scrolls III: Morrowind Server)"
+version: 1.0.0
+homepage: https://tes3mp.com/
+description: >-
+  TES3MP, the multiplayer fork of the OpenMW engine, running The Elder Scrolls
+  III: Morrowind as a dedicated server. The server is the project's own tagged
+  release and is pinned by digest; the game's data files are the operator's
+  licensed copy (Steam app 22320 or GOG), because neither the engine nor the
+  panel can download Morrowind. The module creates the data directory the
+  engine reads through `data=./data` in openmw.cfg, so a fresh instance is
+  installed and configured but has no world until the operator copies the
+  Morrowind `Data Files` in. Everything the server reads at startup is
+  tes3mp-server-default.cfg beside the binary: the identity it advertises, the
+  join password, the player cap, the bind address and port, the log level, and
+  the master-server registration, all edited key by key with the rest of the
+  file preserved.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The 0.8.1 release publishes a Linux x86_64 server tarball and armv7l (32-bit
+    ARM) builds, but no arm64/aarch64 server archive; the Windows zip is x64.
+    An arm64 Linux host would have to run the x86_64 build under emulation,
+    which was not attempted, so no arm64 platform is claimed.
+
+# TES3MP 0.8.1 is the project's last tagged release and the only one the
+# community templates install. Facts cross-checked against the MIT-licensed
+# community AMP template set at commit 93c2d1da (2026-11-17), where the Linux
+# asset, the Windows zip, the GamePort UDP 25565 and the
+# tes3mp-server-default.cfg config path come from. The archives were fetched
+# and measured on 2026-11-21:
+#   Linux tar.gz  11,119,060 bytes, sha256 106a56e3…3bcf0, one top-level
+#                 TES3MP-server/ directory (stripped below);
+#   Windows zip   64,798,924 bytes, sha256 72d35d57…e2bad, no top-level
+#                 directory (DLLs and tes3mp-server.exe at the root).
+# The update channel is deliberately absent: a newer TES3MP is a module change
+# (new tag and digest), not a re-extract that would replace the operator's
+# tes3mp-server-default.cfg with the archive's default copy.
+install:
+  - { type: mkdir, path: server }
+  - type: download
+    platforms: [linux-amd64]
+    url: "https://github.com/TES3MP/TES3MP/releases/download/tes3mp-0.8.1/tes3mp-server-GNU%2BLinux-x86_64-release-0.8.1-68954091c5-6da3fdea59.tar.gz"
+    path: .packages/tes3mp-server-0.8.1-linux-x86_64.tar.gz
+    sha256: "106a56e32a00ff7a92b574fae0e25671e90a199f509b16d483a8d7da6fc3bcf0"
+  - type: extract
+    platforms: [linux-amd64]
+    archive: .packages/tes3mp-server-0.8.1-linux-x86_64.tar.gz
+    path: server
+    strip_components: 1
+  - type: download
+    platforms: [windows-amd64]
+    url: "https://github.com/TES3MP/TES3MP/releases/download/tes3mp-0.8.1/tes3mp.Win64.release.0.8.1.zip"
+    path: .packages/tes3mp-server-0.8.1-win64.zip
+    sha256: "72d35d574689e698196855c80e27bf79a86a591c2a7d42dddd03de0c597e2bad"
+  - type: extract
+    platforms: [windows-amd64]
+    archive: .packages/tes3mp-server-0.8.1-win64.zip
+    path: server
+  # The engine resolves `data=./data` from its working directory. The retail
+  # Morrowind data files go here; an empty folder makes the first start report
+  # a missing game file instead of failing on a missing path.
+  - { type: mkdir, path: server/data }
+
+runtime:
+  executable: server/tes3mp-server.x86_64
+  windows_executable: server/tes3mp-server.exe
+  working_dir: server
+  env:
+    # The Linux tarball keeps its shared libraries in lib/ beside the binary;
+    # the value is relative to the working directory. The Windows zip carries
+    # its DLLs at the root, which is why the same working directory serves
+    # both platforms.
+    LD_LIBRARY_PATH: "lib:."
+  stop:
+    # The server installs no SIGTERM handler beyond an orderly shutdown and
+    # keeps its state on disk as it runs; the timeout only bounds the exit.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One UDP socket carries game traffic and the server query. General.port in
+  # tes3mp-server-default.cfg is the only place the number appears.
+  - { key: game, label: Game and query, default: 25565, protocol: udp }
+
+health:
+  # No probe: TES3MP has its own UDP query protocol, not A2S, and its startup
+  # banner has not been watched on a real install here. The page says a start
+  # reports ready on the supervisor's delay.
+  type: none
+
+console:
+  # The server reads console commands from standard input and prints its
+  # output there; that is the panel's console.
+  mode: stdin
+
+backup:
+  # The engine tree comes back with the install steps. What an operator cannot
+  # recover is the edited configuration, the world and player state the server
+  # writes, and the scripts beside it. The Morrowind data files are licensed
+  # game content the operator copied in, not state this panel owns, and are
+  # left out of a backup.
+  include:
+    - server/tes3mp-server-default.cfg
+    - server/data
+    - server/server
+  exclude:
+    - server/lib
+    - server/resources
+
+# TES3MP loads Lua scripts from server/scripts and enabled plugins named in
+# [Plugins], not from a store or an ordered activation list. There is no
+# Workshop and no community store; the manual entry is what its mods are, files
+# the operator places in the tree.
+mods:
+  loader: none
+  sources:
+    - provider: manual
+
+variable_groups:
+  - name: Server
+  - name: Network
+  - name: Master server
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server advertises to players and to the master server,
+      written to hostname in the [General] section. The engine's own default is
+      "TES3MP server".
+    type: string
+    required: true
+    default: "TES3MP server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\r\n]+$'
+    file: { path: server/tes3mp-server-default.cfg, format: ini, section: General, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must supply to connect, written to password in
+      [General]. Empty, the engine's default, leaves the server open. The value
+      is stored in the file in clear text; the panel writes it without reading
+      it back.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\r\n]*$'
+    file: { path: server/tes3mp-server-default.cfg, format: ini, section: General, key: password, write_only: true }
+
+  - key: max_players
+    label: Player limit
+    description: >-
+      Players the server admits at once, written to maximumPlayers. The engine's
+      own default is 64; the scripts and the world decide how many it can
+      really hold.
+    type: int
+    default: 64
+    group: Server
+    validation:
+      min: 1
+      max: 64
+    file: { path: server/tes3mp-server-default.cfg, format: ini, section: General, key: maximumPlayers }
+
+  - key: log_level
+    label: Log level
+    description: >-
+      How much the server writes to its console and server.log, written to
+      logLevel: 0 is verbose spam for diagnosis, 1 is the default informational
+      level, 2 shows warnings only, 3 errors only and 4 fatal errors only.
+    type: select
+    default: "1"
+    group: Server
+    options: ["0", "1", "2", "3", "4"]
+    file: { path: server/tes3mp-server-default.cfg, format: ini, section: General, key: logLevel }
+
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The interface the server listens on, written to localAddress. 0.0.0.0 is
+      every interface, which is what a forwarded port needs; a host with
+      several addresses names the one the forwarding points at.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    validation:
+      max_length: 15
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+    file: { path: server/tes3mp-server-default.cfg, format: ini, section: General, key: localAddress }
+
+  - key: port
+    label: Game port
+    description: >-
+      The UDP port the server listens on for game traffic, written to port in
+      [General]. The panel allocates the number and keeps the file in step with
+      the allocation; a client connects to this port.
+    type: int
+    group: Network
+    port: game
+    file: { path: server/tes3mp-server-default.cfg, format: ini, section: General, key: port }
+
+  - key: master_enabled
+    label: List on the master server
+    description: >-
+      Whether the server registers with the public TES3MP master server,
+      written to enabled in [MasterServer]. Off keeps a private or LAN server
+      out of the public list while it still answers direct connections.
+    type: bool
+    default: true
+    group: Master server
+    file: { path: server/tes3mp-server-default.cfg, format: ini, section: MasterServer, key: enabled }
+
+  - key: master_address
+    label: Master server address
+    description: >-
+      Host name of the master server the registration goes to, written to
+      address in [MasterServer]. The project's own is the default; a community
+      that runs a replacement names it here.
+    type: string
+    default: "master.tes3mp.com"
+    group: Master server
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[A-Za-z0-9.-]+$'
+    file: { path: server/tes3mp-server-default.cfg, format: ini, section: MasterServer, key: address }
+
+  - key: master_port
+    label: Master server port
+    description: >-
+      UDP port of the master server, written to port in [MasterServer]. The
+      project's own listens on 25561; it is not the game port.
+    type: int
+    default: 25561
+    group: Master server
+    validation:
+      min: 1
+      max: 65535
+    file: { path: server/tes3mp-server-default.cfg, format: ini, section: MasterServer, key: port }

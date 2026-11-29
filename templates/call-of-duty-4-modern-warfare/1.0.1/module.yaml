@@ -1,0 +1,663 @@
+schema: 1
+id: call-of-duty-4-modern-warfare
+name: "Call of Duty 4: Modern Warfare"
+version: 1.0.1
+homepage: https://store.steampowered.com/app/7940/Call_of_Duty_4_Modern_Warfare_2007/
+description: >-
+  Call of Duty 4: Modern Warfare (2007) dedicated server, Steam app 7940. There
+  is no separate server application for this title: the server is the game's own
+  multiplayer binary, iw3mp.exe, started with `+set dedicated 2`, and that is the
+  same binary the game runs — Infinity Ward built the server into the client.
+  The depot is Windows-only, so Linux is the same iw3mp.exe under the panel's
+  Wine wrapper: the module claims both amd64 platforms and forces the Windows
+  depots. Every operator setting is a dvar in main/server.cfg, a
+  console script of `set <dvar> "<value>"` lines that the engine executes at
+  startup; the panel edits the dvars it declares in place and leaves every other
+  line, comment and the file's own order exactly as the game's examples wrote
+  them. The game port and the two ports the server's own authentication and
+  master-server sockets bind are passed on the launch line as well as bound into
+  the file, because the engine opens its sockets from the command line before it
+  executes the config and answers a config-only change with "net_port will be
+  changed upon restarting". A mod is one folder selected by fs_game, not an
+  ordered list: the game puts mods/<name> above main/ and the Mods view offers
+  the manual store only.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports app 7940's launch options as windows (iw3sp.exe, iw3mp.exe) and
+    macos only, and every content depot this module installs is oslist windows
+    (the app also carries macOS depots 231951 to 231953 and shared audio depots
+    231954 to 231957, which a Windows install does not take). iw3mp.exe is a
+    32-bit Windows program, so an arm64 Linux host would need Wine plus an x86
+    emulation layer under it, and no arm64 Windows host was available to try the
+    Windows build on; nothing of that was attempted, so the module claims no
+    arm64 platform.
+
+# SteamCMD installs app 7940's Windows depots at the top of the instance
+# directory, so iw3mp.exe, main/ (the game's iwd data and the config), zone/, miles/
+# and pb/ land at the instance root — the layout every CoD4 server guide assumes,
+# and the directory the game resolves main/ and zone/ against. The app's own
+# launch options name iw3mp.exe for multiplayer; iw3sp.exe is the single-player
+# binary a server never runs.
+steam:
+  app_id: 7940
+  install_dir: .
+
+install:
+  # Every content depot is Windows, so a Linux host left to SteamCMD's default
+  # installs the Linux Steamworks redistributables and no game.
+  - { type: steamcmd, force_platform: windows }
+  # A mod is a folder under mods/, which the game reads through fs_game, and a
+  # custom map is a folder under usermaps/. The game creates neither, and the
+  # backup includes both, so the install makes them: a backup that names a
+  # missing folder is a permanently incomplete backup, and an operator who has
+  # to hand-create mods/ before the Mods view can deploy into it is being handed
+  # the panel's job.
+  - { type: mkdir, path: mods }
+  - { type: mkdir, path: usermaps }
+
+update:
+  # The install is the game and nothing else, so an update is SteamCMD with
+  # validate: the depot's files are the whole product, and a partially restored
+  # zone/ folder is a server that starts and cannot load a map. The Windows
+  # platform is named again because the module carries an explicit plan.
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# Wine on Linux only. The module names the Windows program once: the panel runs
+# `wine iw3mp.exe …` with WINEPREFIX inside the instance and runs the program
+# itself on Windows. No display is declared: `+set dedicated 2` runs the engine
+# without a renderer, and the console is the game's own log. A Linux host also
+# needs the 32-bit Wine loader (`wine32:i386`), which the runtime reports
+# separately from the Wine package.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # iw3mp.exe is the game's multiplayer binary and the dedicated server at the
+  # same time. The panel starts the executable it declares, so this is the file
+  # and not a launcher script: CoD4 ships no server wrapper on Windows. The same
+  # program runs on both platforms.
+  executable: iw3mp.exe
+  windows_executable: iw3mp.exe
+  # The game resolves main/, zone/ and the log file against the directory it
+  # starts in, which is the instance root.
+  working_dir: .
+  args:
+    # 1 is a LAN server, 2 announces the server to the master list. The engine's
+    # own start guides pass this on the command line and never write it into
+    # server.cfg, because dedicated mode decides which subsystems initialise
+    # before the config is executed.
+    - +set
+    - dedicated
+    - "{{ if .lan_only }}1{{ else }}2{{ end }}"
+    # PunkBuster is off unless the operator says otherwise: the server can only
+    # enable it when the PunkBuster server library is installed and able to
+    # update itself, and the panel installs and updates neither. The value is on
+    # the launch line because the anti-cheat initialises during startup, before
+    # main/server.cfg is executed.
+    - +set
+    - sv_punkbuster
+    - "{{ if .punkbuster }}1{{ else }}0{{ end }}"
+    # The three sockets the server opens. They are on the command line because
+    # the engine creates them while it starts: a `set net_port` line in the
+    # config is read after the socket exists, and the engine answers that with
+    # "net_port will be changed upon restarting". The same numbers are bound into
+    # main/server.cfg below, so a hand start from the instance directory uses the
+    # ports the panel allocated rather than the file's stale copy.
+    - +set
+    - net_port
+    - "{{ .game_port }}"
+    - +set
+    - authPort
+    - "{{ .auth_port }}"
+    - +set
+    - masterPort
+    - "{{ .master_port }}"
+    # The mod folder, empty for the unmodded game. fs_game is read while the
+    # search path is built, so it has to be on the command line: a `set fs_game`
+    # line inside the config is executed after the game directory is chosen.
+    - +set
+    - fs_game
+    - "{{ .mod }}"
+    # The config the panel writes. With fs_game empty the engine looks for it in
+    # main/, which is why the bound path is main/server.cfg; under a mod it looks
+    # in mods/<name>/ first, and a mod that ships its own server.cfg keeps it.
+    - +exec
+    - server.cfg
+    # Start the map the rotation names first. map_rotate reads sv_mapRotation,
+    # which the config executed on the line above has just set.
+    - +map_rotate
+  env:
+    # The game loads Steam's client library even as a dedicated server, and the
+    # install it is running from is app 7940.
+    SteamAppId: "7940"
+  stop:
+    # iw3mp.exe installs no signal handler, and a Windows process has no SIGTERM
+    # to catch: the panel's stop terminates the process it started. The game's
+    # own clean exit is the `quit` console command, which the console box can
+    # send; the server holds no state a terminate would lose, because the
+    # settings are the file the panel writes and the rotation is re-read from it.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The game socket. The game's own guides tell an operator to forward UDP on this
+  # number; the query the server answers is the Quake 3-style status request on
+  # the same socket, which this tree has no query type for, so the module
+  # declares no query.
+  - { key: game, label: Game, default: 28960, protocol: udp }
+  # The two sockets the server itself opens to reach Activision's authentication
+  # and master servers: UDP 20800 for cod4authorize and 20810 for cod4master,
+  # both outbound. They are declared because two instances on one host would
+  # otherwise collide on them, and because the numbers are dvars the launch line
+  # and the file both carry. An operator forwards neither: nothing connects in.
+  - { key: authorize, label: Authorization, default: 20800, protocol: udp }
+  - { key: masterlist, label: Master server, default: 20810, protocol: udp }
+
+health:
+  # The engine prints this banner once the map's fastfiles are loaded, on the way
+  # into the game: the server is up and has a map running when it appears. It is
+  # the stock IW 3.0 line — a recorded CoD4 server log shows it after
+  # `Loaded zone 'mp_crash'` — and it arrives before the master-server heartbeat,
+  # so a start that stops earlier never had a map.
+  type: none
+  log_pattern: 'Game Initialization'
+  ready_timeout: 5m
+
+backup:
+  # The game itself is re-downloadable from Steam. What an operator wrote is the
+  # config, the mod folders and the custom maps: mods/ and usermaps/ are where
+  # every map and mod a player downloads ends up, and main/server.cfg is the only
+  # settings file. The depot's own main/*.iwd, zone/ and miles/ are deliberately
+  # not included — they are the install, and SteamCMD validates them back.
+  include:
+    - main/server.cfg
+    - mods
+    - usermaps
+
+mods:
+  # CoD4 loads one mod folder at a time through fs_game, so there is no ordered
+  # activation list to edit: the mod choice is the `mod` variable on the launch
+  # line below. Mods are installed by hand into mods/ — the game has no Steam
+  # Workshop, so workshop is not a store this module can offer.
+  loader: none
+  sources:
+    - provider: manual
+
+variable_groups:
+  - name: Server
+  - name: Map rotation
+  - name: Gameplay
+  - name: Voting and chat
+  - name: Access
+  - name: Logging
+  - name: Network
+  - name: Mods
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server is listed under. The game reads colour codes in it: ^1 red,
+      ^2 green, ^3 yellow, ^4 blue, ^5 cyan, ^6 pink, ^7 white, ^0 black, and ^8
+      for grey.
+    type: string
+    required: true
+    default: Gamekeeper Call of Duty 4 server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n;]+$'
+    file: { path: main/server.cfg, format: cod, key: sv_hostname }
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      Message a player sees while a map loads. Empty leaves the game's own
+      messages in place. The colour codes from the server name work here too.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 255
+      pattern: '^[^"\x00\r\n;]*$'
+    file: { path: main/server.cfg, format: cod, key: scr_motd }
+
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must type to join; empty leaves the server open. The
+      game keeps it in plain text in main/server.cfg, on the host that runs the
+      server, so the file is the secret and the field is redacted only in the
+      panel.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n;]*$'
+    file: { path: main/server.cfg, format: cod, key: g_password, write_only: true }
+
+  - key: max_clients
+    label: Player slots
+    description: >-
+      How many players may be connected at once. The game's own limit is 32, of
+      which the slots reserved for private clients below are part.
+    type: int
+    default: 32
+    group: Server
+    validation:
+      min: 1
+      max: 32
+    file: { path: main/server.cfg, format: cod, key: sv_maxclients }
+
+  - key: private_clients
+    label: Private slots
+    description: >-
+      Slots kept for players who know the private password: they see the server
+      as full to everyone else, and they can still join. 0 reserves none, which
+      is what a public server wants.
+    type: int
+    default: 0
+    group: Server
+    validation:
+      min: 0
+      max: 32
+    file: { path: main/server.cfg, format: cod, key: sv_privateclients }
+
+  - key: private_password
+    label: Private slot password
+    description: >-
+      Password that opens the reserved slots above. It does nothing while no
+      slots are reserved, and it is not the join password: a player who types it
+      joins past a full server rather than into a private one.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n;]*$'
+    file: { path: main/server.cfg, format: cod, key: sv_privatePassword, write_only: true }
+
+  - key: gametype
+    label: Game mode
+    description: >-
+      Mode a map is played in when the rotation names no mode of its own. The
+      names are the game's own six: war is team deathmatch, dm free-for-all, dom
+      domination, koth headquarters, sab sabotage and sd search and destroy.
+    type: select
+    options: ["war", "dm", "dom", "koth", "sab", "sd"]
+    default: "war"
+    group: Map rotation
+    file: { path: main/server.cfg, format: cod, key: g_gametype }
+
+  - key: map_rotation
+    label: Map rotation
+    description: >-
+      The maps the server rotates through, written as the game reads it: one
+      `gametype <mode> map <mapname>` per map, in the order the server runs them.
+      A map without a mode uses the game mode above. The stock maps start with
+      mp_, and a mod can add its own under usermaps/.
+    type: string
+    required: true
+    default: gametype war map mp_crash gametype war map mp_backlot gametype war map mp_citystreets gametype war map mp_crossfire gametype war map mp_strike gametype war map mp_vacant
+    group: Map rotation
+    validation:
+      min_length: 1
+      max_length: 1024
+      pattern: '^[^"\x00\r\n;]+$'
+    file: { path: main/server.cfg, format: cod, key: sv_mapRotation }
+
+  - key: hardcore
+    label: Hardcore
+    description: >-
+      Hardcore rules for every mode: a reduced HUD, higher bullet damage, no
+      health regeneration and friendly fire on. The game's own hardcore settings
+      for health and damage are what this switch selects, not values of their
+      own.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Gameplay
+    file: { path: main/server.cfg, format: cod, key: scr_hardcore }
+
+  - key: killcam
+    label: Killcam
+    description: >-
+      Show the killcam after a player is killed. Off gives no replay to the
+      player who died and none to a spectator.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Gameplay
+    file: { path: main/server.cfg, format: cod, key: scr_game_allowkillcam }
+
+  - key: killstreaks
+    label: Killstreak rewards
+    description: >-
+      Allow the rewards a player earns by killing without dying: the UAV, the
+      airstrike and the attack helicopter. Off makes every streak score-only,
+      which is how a competitive server runs.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Gameplay
+    file: { path: main/server.cfg, format: cod, key: scr_game_hardpoints }
+
+  - key: spectators
+    label: Spectators
+    description: >-
+      How much a spectator may see: 0 turns spectating off, 1 restricts it to a
+      team or a chosen player, and 2 is free look.
+    type: select
+    options: ["0", "1", "2"]
+    default: "2"
+    group: Gameplay
+    file: { path: main/server.cfg, format: cod, key: scr_game_spectatetype }
+
+  - key: team_balance
+    label: Balance teams
+    description: >-
+      Move a joining player to the side with fewer players. Off lets players pick
+      a side, which a clan match wants.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Gameplay
+    file: { path: main/server.cfg, format: cod, key: scr_teambalance }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      What a shot at a team-mate does: 0 off, 1 damage to the team-mate, 2 the
+      damage reflected back at the shooter, 3 shared between the two. Hardcore
+      above turns damage on regardless of this switch.
+    type: select
+    options: ["0", "1", "2", "3"]
+    default: "0"
+    group: Gameplay
+    file: { path: main/server.cfg, format: cod, key: scr_team_fftype }
+
+  - key: allow_vote
+    label: Allow voting
+    description: >-
+      Let players call a vote to change the map or the mode. With voting off the
+      server ignores the vote commands.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Voting and chat
+    file: { path: main/server.cfg, format: cod, key: g_allowvote }
+
+  - key: flood_protect
+    label: Chat flood protection
+    description: >-
+      Rate-limit the commands and chat a player may send, so one player cannot
+      fill the feed. Off lets a player send as fast as they can type.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Voting and chat
+    file: { path: main/server.cfg, format: cod, key: sv_floodProtect }
+
+  - key: dead_chat
+    label: Dead players can chat
+    description: >-
+      Let a player who is waiting to respawn talk to the players still alive.
+      Off keeps text chat to living players, which is the game's own default.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Voting and chat
+    file: { path: main/server.cfg, format: cod, key: g_deadChat }
+
+  - key: voice
+    label: Voice chat
+    description: >-
+      Carry in-game voice through the server. Off leaves players to their own
+      voice client, which costs the server neither bandwidth nor a voice channel
+      per player.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Voting and chat
+    file: { path: main/server.cfg, format: cod, key: sv_voice }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password for the game's own RCON, which is the Quake protocol over the game
+      port and not the Source RCON the panel's console speaks, so the panel
+      cannot log in with it: it is here for an operator's RCON client. The game
+      refuses remote commands until it is set, and the password travels in plain
+      text, so treat it like a root password.
+    type: password
+    secret: true
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n;]*$'
+    file: { path: main/server.cfg, format: cod, key: rcon_password, write_only: true }
+
+  - key: max_ping
+    label: Maximum ping
+    description: >-
+      Refuse a player whose ping is above this many milliseconds when they
+      connect. 0 turns the limit off.
+    type: int
+    default: 0
+    group: Access
+    unit: milliseconds
+    validation:
+      min: 0
+      max: 1000
+    file: { path: main/server.cfg, format: cod, key: sv_maxPing }
+
+  - key: timeout
+    label: Client timeout
+    description: >-
+      Seconds a connected client may send nothing before the server drops it.
+      The shipped configs use 40; a value under the map change interval drops
+      players who are still there.
+    type: int
+    default: 40
+    group: Access
+    unit: seconds
+    validation:
+      min: 0
+      max: 1800
+    file: { path: main/server.cfg, format: cod, key: sv_timeout }
+
+  - key: inactivity
+    label: Idle kick
+    description: >-
+      Seconds a player may stand still before the server kicks them. 0 turns the
+      check off, which is the setting a public server wants: a player holding a
+      position is not idle.
+    type: int
+    default: 0
+    group: Access
+    unit: seconds
+    validation:
+      min: 0
+      max: 3600
+    file: { path: main/server.cfg, format: cod, key: g_inactivity }
+
+  - key: inactivity_spectator
+    label: Idle spectator kick
+    description: >-
+      Seconds a spectator may sit idle before the server drops them. Kept apart
+      from the player check because a spectator holds no slot in the match and
+      may watch a long game.
+    type: int
+    default: 0
+    group: Access
+    unit: seconds
+    validation:
+      min: 0
+      max: 3600
+    file: { path: main/server.cfg, format: cod, key: g_inactivityspectator }
+
+  - key: kick_ban_time
+    label: Kick ban duration
+    description: >-
+      Seconds a kicked player must wait before they can rejoin. 0 makes a tempban
+      permanent until the next map.
+    type: int
+    default: 300
+    group: Access
+    unit: seconds
+    validation:
+      min: 0
+      max: 3600
+    file: { path: main/server.cfg, format: cod, key: sv_kickBanTime }
+
+  - key: reconnect_limit
+    label: Reconnect attempts
+    description: >-
+      How many times a client may retry a connection before the server stops
+      answering it. A limit keeps a flapping client from holding a slot.
+    type: int
+    default: 3
+    group: Access
+    validation:
+      min: 0
+      max: 20
+    file: { path: main/server.cfg, format: cod, key: sv_reconnectlimit }
+
+  - key: max_rate
+    label: Bandwidth per client
+    description: >-
+      Bytes per second the server will send one client. The shipped configs use
+      25000, which is enough for a full 32-player server over a normal
+      connection; raising it costs upload bandwidth per player.
+    type: int
+    default: 25000
+    group: Access
+    validation:
+      min: 0
+      max: 100000
+    file: { path: main/server.cfg, format: cod, key: sv_maxRate }
+
+  - key: log_file
+    label: Write a log file
+    description: >-
+      Write the game's own log to disk. The panel reads the server's standard
+      output either way; this file is the copy on the host, which is what a stats
+      or admin tool reads.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Logging
+    file: { path: main/server.cfg, format: cod, key: logfile }
+
+  - key: log_sync
+    label: Log write mode
+    description: >-
+      How the log file is written: 0 nothing, 1 buffered, 2 continuous, 3 append.
+      A tool that follows the file needs 2; the panel's own console does not
+      depend on it.
+    type: select
+    options: ["0", "1", "2", "3"]
+    default: "2"
+    group: Logging
+    file: { path: main/server.cfg, format: cod, key: g_logsync }
+
+  - key: log_name
+    label: Log file name
+    description: >-
+      Name of the log file, written inside the game directory the server starts
+      in — main/ without a mod, and the mod's own folder under one. An empty name
+      turns the file off however the switch above is set.
+    type: string
+    default: games_mp.log
+    group: Logging
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n;]+$'
+    file: { path: main/server.cfg, format: cod, key: g_log }
+
+  - key: server_port
+    label: Game port
+    description: >-
+      UDP port the server binds, allocated by the panel for this instance and
+      written into main/server.cfg as net_port. Read-only in the form: the
+      allocation is the only authority, so the number the launch line passes, the
+      number the file carries and the number a firewall rule names cannot drift.
+    type: int
+    group: Network
+    port: game
+    flag: "+set net_port"
+    file: { path: main/server.cfg, format: cod, key: net_port }
+
+  - key: auth_port
+    label: Authorization port
+    description: >-
+      Local UDP port the server opens for its own connection to Activision's
+      authentication server. Allocated per instance so two servers on one host do
+      not fight over 20800; nothing connects in, so no firewall rule is needed.
+    type: int
+    group: Network
+    port: authorize
+    flag: "+set authPort"
+    file: { path: main/server.cfg, format: cod, key: authPort }
+
+  - key: master_port
+    label: Master server port
+    description: >-
+      Local UDP port the server opens for its own connection to the master
+      server that lists it. Allocated per instance for the same reason as the
+      authorization port, and likewise outbound only.
+    type: int
+    group: Network
+    port: masterlist
+    flag: "+set masterPort"
+    file: { path: main/server.cfg, format: cod, key: masterPort }
+
+  - key: lan_only
+    label: LAN only
+    description: >-
+      Keep the server off the public server list: the engine's dedicated mode 1
+      instead of 2. Players on the same network can still join by address. The
+      game's own start guides pass this on the command line rather than in the
+      config, which is why it is a launch argument here.
+    type: bool
+    default: false
+    group: Network
+
+  - key: punkbuster
+    label: PunkBuster
+    description: >-
+      Enable PunkBuster. The server can only turn it on when the PunkBuster
+      server library is installed and able to update itself, and the panel
+      installs and updates neither, so a fresh instance runs with it off. Turning
+      it on for a server without the library leaves the game's own "PunkBuster
+      not installed" warning and no anti-cheat.
+    type: bool
+    default: false
+    group: Network
+
+  - key: mod
+    label: Mod folder
+    description: >-
+      Folder under mods/ to load, for example mods/pml220. Empty runs the
+      unmodded game. CoD4 loads one mod folder at a time through fs_game, so this
+      is a single choice and not an ordered list, and the game searches that
+      folder above main/ — a mod that ships its own server.cfg keeps its values,
+      and the settings on this page apply to the folders that do not.
+    type: string
+    default: ""
+    group: Mods
+    validation:
+      max_length: 96
+      pattern: '^(|mods/[A-Za-z0-9_.-]{1,64})$'
+    restart_required: true
+
+console:
+  # iw3mp.exe reads console commands from its own standard input, which is how an
+  # operator types `quit`, `map mp_crash` or `status` at the panel. The RCON
+  # password above is a separate, Quake-protocol login this panel does not speak,
+  # so it is not what the console box uses.
+  mode: stdin

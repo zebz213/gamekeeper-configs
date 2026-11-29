@@ -1,0 +1,39 @@
+schema: 1
+id: generic
+name: Generic executable
+version: 1.0.0
+description: >-
+  Run any executable inside the instance directory, or any program on PATH,
+  with operator-supplied arguments. Use this module for a dedicated server the
+  panel has no manifest for yet, or for a private binary.
+platforms: [linux-amd64, linux-arm64, windows-amd64]
+arm64:
+  status: supported
+  notes: >-
+    Runs the executable the instance names. An arm64 build runs natively and
+    needs no emulation; an x86_64-only program is refused with a clear error
+    unless a module that declares emulation: box64 is used instead.
+runtime:
+  executable: "{{ .executable }}"
+  windows_executable: "{{ .executable }}"
+  args: []
+  stop:
+    signal: SIGTERM
+    timeout: 30s
+variables:
+  - key: executable
+    label: Executable
+    description: >-
+      Program to run, relative to the instance directory. A bare name such as
+      "java" is resolved through PATH. Absolute paths are rejected so the same
+      instance configuration works after a move or restore.
+    type: string
+    required: true
+    validation:
+      min_length: 1
+      max_length: 255
+      pattern: '^[^\x00\r\n]+$'
+console:
+  mode: stdin
+backup:
+  include: ["."]

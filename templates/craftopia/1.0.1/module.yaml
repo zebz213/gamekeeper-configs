@@ -1,0 +1,482 @@
+schema: 1
+id: craftopia
+name: Craftopia
+version: 1.0.1
+description: >-
+  Craftopia dedicated server (SteamCMD app 1670340, the free Tool Steam
+  publishes beside the game app 1307550). Both depots are x86_64, so one
+  launch line runs the Linux server and the Windows one. Every policy the
+  operator sets is a key of ServerSetting.ini next to the executable — the
+  world name, the player cap, the numeric join pin, the autosave interval and
+  the creative-mode switches — and the one number the panel allocates is the
+  game port the file carries. The process reads its own admin commands from
+  stdin, and readiness is the "World is loaded" console line, because a server
+  still building or loading its world cannot admit anyone.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The Tool's two content depots are an x86_64 ELF and an x86_64 PE, and the
+    game itself is a Windows-only Steam title, so no arm64 server exists to
+    run. Nothing was attempted under emulation: a world simulation that
+    already struggles with player count on native hardware is not a candidate
+    for a translation layer.
+
+steam:
+  app_id: 1670340
+  # The Tool declares its own Steam install folder (CraftopiaDedicatedServer),
+  # but SteamCMD's force_install_dir is what decides where the content lands,
+  # and the panel's force_install_dir is the instance root. The binary sits at
+  # the root of that folder: the same layout AMP's base directory and every
+  # community SteamCMD guide report, where ServerSetting.ini is written beside
+  # Craftopia.x86_64 rather than in a subdirectory.
+  install_dir: .
+
+runtime:
+  executable: Craftopia.x86_64
+  windows_executable: Craftopia.exe
+  args:
+    # The two flags the community template passes. -batchmode is what lets the
+    # player start on a host with no display server at all; -showlogs is what
+    # keeps Unity's log on stdout, which is where the readiness line comes from
+    # and what the panel's console shows. The game's own guides start the
+    # binary bare on a desktop, which is not a shape a headless host can use.
+    - -batchmode
+    - -showlogs
+  env:
+    # The server process initialises Steam as the game, not as the Tool it was
+    # downloaded from, so it needs the client application id. The dedicated
+    # server application id (1670340) is the download only.
+    SteamAppId: "1307550"
+  stop:
+    # The documented stop is the console's own `stop` command, and the second
+    # documented stop is Ctrl+C, which is the SIGINT the panel sends. SIGTERM
+    # is not what any guide uses here. The timeout is generous because the
+    # process may be closing the world out at the end of an autosave.
+    signal: SIGINT
+    timeout: 60s
+  ready_delay: 5s
+
+ports:
+  # One UDP socket. The file's [Host] section carries the number and nothing
+  # else binds it; the TCP rows Steam's port list shows are client-side Steam
+  # traffic, not a listener on this server. The server answers no query
+  # protocol, so no query port is declared.
+  - { key: game, label: Game, default: 6587, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: Saving
+  - name: Creative world
+  - name: Creative player status
+
+variables:
+  # ---- [GameWorld]: which world the server loads, and how it plays ----
+  - key: world_name
+    label: World name
+    description: >-
+      The world the server loads. A name it has no save for starts a new world
+      under that name, and a world copied onto the server loads when this
+      matches its own name exactly — on a Linux host "ourfactory" and
+      "OurFactory" are two different worlds. The name also becomes a directory
+      under the save folder, so it may not carry a path separator.
+    type: string
+    required: true
+    default: Gamekeeper World
+    group: Server
+    file: { path: ServerSetting.ini, format: ini, section: GameWorld, key: name }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\\/:*?"<>|\x00-\x1f]+$'
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      The game's four difficulty levels: 0 easy, 1 normal (the shipped value),
+      2 hard, 3 very hard. It is chosen once for the world rather than scaled
+      per player.
+    type: select
+    default: "1"
+    group: Server
+    options: ["0", "1", "2", "3"]
+    file: { path: ServerSetting.ini, format: ini, section: GameWorld, key: difficulty }
+  - key: game_mode
+    label: Game mode
+    description: >-
+      1 is a normal world, 2 a creative world opened for building, 3 a
+      creative world played as a normal one. A creative world is where the
+      switches in the Creative world group take effect.
+    type: select
+    default: "1"
+    group: Server
+    options: ["1", "2", "3"]
+    file: { path: ServerSetting.ini, format: ini, section: GameWorld, key: gameMode }
+
+  # ---- [Host]: how players reach it ----
+  - key: port
+    label: Game port
+    description: >-
+      The UDP port the server binds, allocated by the panel for this instance
+      and written into the file. It is the number a player types beside the
+      host's address in Join by IP, and it is only used while Steam lobby
+      hosting is off, which is the only shape the game supports.
+    type: int
+    group: Server
+    port: game
+    file: { path: ServerSetting.ini, format: ini, section: Host, key: port }
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once. The file accepts 1 to 127,
+      but the developer warns that more than 8 can destabilise the world, so
+      the shipped value is the 7 the game itself writes.
+    type: int
+    default: 7
+    group: Server
+    file: { path: ServerSetting.ini, format: ini, section: Host, key: maxPlayerNumber }
+    validation:
+      min: 1
+      max: 127
+  - key: use_password
+    label: Require a join PIN
+    description: >-
+      Makes the join PIN below mandatory. As a switch it is written as the
+      file's own 0 or 1 rather than as true/false, because the file the game
+      writes uses integers.
+    type: select
+    default: "0"
+    group: Server
+    options: ["0", "1"]
+    file: { path: ServerSetting.ini, format: ini, section: Host, key: usePassword }
+  - key: server_password
+    label: Join PIN
+    description: >-
+      The PIN a player must enter to join. It is numeric only, up to eight
+      digits: the client's join prompt takes a number, and a value with
+      letters in it is not a password this game can check. Stored sealed and
+      written into the file on save, never read back into the panel.
+    type: password
+    group: Server
+    file: { path: ServerSetting.ini, format: ini, section: Host, key: serverPassword, write_only: true }
+    validation:
+      max_length: 8
+      pattern: '^[0-9]{0,8}$'
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The interface the game socket listens on. 0.0.0.0 — the value the panel
+      writes — listens on every address the host has, which is what a server
+      reached from outside needs; a specific address is for a host with more
+      than one and a firewall that only forwards one of them. The game takes
+      IPv4 here.
+    type: string
+    default: 0.0.0.0
+    group: Server
+    file: { path: ServerSetting.ini, format: ini, section: Host, key: bindAddress }
+    validation:
+      min_length: 7
+      max_length: 15
+      pattern: '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+  - key: use_steam_lobby
+    label: Steam lobby hosting
+    description: >-
+      Hosts the session through Steam instead of binding the game port. The
+      file's own header marks this mode as not supported, so it stays off: a
+      server with it on does not accept a Join by IP connection. It is exposed
+      because the file carries it and because it changes what the port means,
+      not because there is a working value above 0.
+    type: select
+    default: "0"
+    group: Server
+    options: ["0", "1"]
+    file: { path: ServerSetting.ini, format: ini, section: Host, key: isUseSteamLobby }
+
+  # ---- [Save]: when the world is written to disk ----
+  - key: auto_save_seconds
+    label: Autosave interval
+    description: >-
+      Seconds between world saves. -1 turns the timer off, which leaves the
+      hour mark and the shutdown as the only writes; on a server that is
+      stopped by a signal that is how progress is lost.
+    type: int
+    default: 300
+    group: Saving
+    unit: seconds
+    file: { path: ServerSetting.ini, format: ini, section: Save, key: autoSaveSec }
+    validation:
+      min: -1
+      max: 86400
+  - key: auto_save_hourly
+    label: Save every hour
+    description: >-
+      Adds an hourly save on top of the interval above. The shipped file has
+      it on; it is the one write that still happens if the interval is
+      disabled.
+    type: select
+    default: "1"
+    group: Saving
+    options: ["0", "1"]
+    file: { path: ServerSetting.ini, format: ini, section: Save, key: autoSavePerHour }
+
+  # ---- [CreativeModeSetting]: the rules of a creative world ----
+  - key: quick_craft
+    label: Free crafting
+    description: >-
+      Lets a player craft without paying the item cost. It is what makes a
+      creative world a building world.
+    type: select
+    default: "1"
+    group: Creative world
+    options: ["0", "1"]
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModeSetting, key: quickCraft }
+  - key: age_level
+    label: Age level
+    description: >-
+      The world's age, which decides which crafting recipes exist. The file
+      lists it with the creative keys and the shipped value is the game's
+      current final age, 7; a normal world advances its own age as players
+      progress.
+    type: int
+    default: 7
+    group: Creative world
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModeSetting, key: ageLevel }
+    validation:
+      min: 0
+  - key: island_level
+    label: Island level
+    description: >-
+      Forces the level of the world's islands, which sets monster and dungeon
+      difficulty. -1 leaves each island at the level the world generated it
+      with, which is the shipped value.
+    type: int
+    default: -1
+    group: Creative world
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModeSetting, key: islandLevel }
+    validation:
+      min: -1
+  - key: no_death
+    label: Players cannot die
+    description: >-
+      Stops a player character dying. Health still falls; reaching zero simply
+      does not kill.
+    type: select
+    default: "1"
+    group: Creative world
+    options: ["0", "1"]
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModeSetting, key: noDeath }
+  - key: no_damage
+    label: Players take no damage
+    description: >-
+      Stops a player character taking damage from any source. Unlike the
+      switch above it also stops the health bar moving.
+    type: select
+    default: "1"
+    group: Creative world
+    options: ["0", "1"]
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModeSetting, key: noDamage }
+  - key: no_hunger
+    label: Players do not get hungry
+    description: >-
+      Stops hunger accumulating, so a creative world needs no food economy.
+    type: select
+    default: "1"
+    group: Creative world
+    options: ["0", "1"]
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModeSetting, key: noHunger }
+  - key: infinite_stamina
+    label: Infinite stamina
+    description: >-
+      Stops stamina draining, so sprinting and gathering cost nothing. The
+      file spells this key "infinitStamina", missing an e; the misspelling is
+      the game's own and a corrected key would never be read.
+    type: select
+    default: "1"
+    group: Creative world
+    options: ["0", "1"]
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModeSetting, key: infinitStamina }
+  - key: force_day_time
+    label: Freeze the time of day
+    description: >-
+      Holds the world clock at one hour, 0 to 24. -1 lets the day pass
+      normally, which is the shipped value.
+    type: int
+    default: -1
+    group: Creative world
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModeSetting, key: forceDayTime }
+    validation:
+      min: -1
+      max: 24
+  - key: buildings_ignore_damage
+    label: Buildings take no damage
+    description: >-
+      Stops player-built structures taking damage, so a creative world's
+      builds survive anything the world does to them.
+    type: select
+    default: "0"
+    group: Creative world
+    options: ["0", "1"]
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModeSetting, key: buildingIgnoreDamage }
+  - key: no_build
+    label: Players cannot build
+    description: >-
+      Refuses new building placement. It is the switch for a world kept as a
+      fixed arena; it does not remove what already stands.
+    type: select
+    default: "0"
+    group: Creative world
+    options: ["0", "1"]
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModeSetting, key: noBuild }
+
+  # ---- [CreativeModePlStatus]: the character a creative world starts ----
+  - key: player_level
+    label: Character level
+    description: >-
+      The level a character starts a creative world at. 0 disables the
+      override and leaves each player's own level alone. The file applies
+      these values when the world starts.
+    type: int
+    default: 0
+    group: Creative player status
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModePlStatus, key: Level }
+    validation:
+      min: 0
+  - key: player_health
+    label: Character health
+    description: >-
+      The health a character starts with. 0 disables the override.
+    type: int
+    default: 0
+    group: Creative player status
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModePlStatus, key: Health }
+    validation:
+      min: 0
+  - key: player_mana
+    label: Character mana
+    description: >-
+      The mana a character starts with. 0 disables the override.
+    type: int
+    default: 0
+    group: Creative player status
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModePlStatus, key: Mana }
+    validation:
+      min: 0
+  - key: player_stamina
+    label: Character stamina
+    description: >-
+      The stamina a character starts with. 0 disables the override.
+    type: int
+    default: 0
+    group: Creative player status
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModePlStatus, key: Stamina }
+    validation:
+      min: 0
+  - key: player_money
+    label: Character money
+    description: >-
+      The money a character starts with. The shipped value is the 1000 the
+      game hands a new character; there is no off value, because money is a
+      starting amount rather than an override that can be skipped.
+    type: int
+    default: 1000
+    group: Creative player status
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModePlStatus, key: Money }
+    validation:
+      min: 0
+  - key: player_skill_points
+    label: Character skill points
+    description: >-
+      The skill points a character starts with. 0 leaves the game's own
+      progression in charge.
+    type: int
+    default: 0
+    group: Creative player status
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModePlStatus, key: SkillPoint }
+    validation:
+      min: 0
+  - key: player_enchant_points
+    label: Character enchant points
+    description: >-
+      The enchant points a character starts with. 0 leaves the game's own
+      progression in charge.
+    type: int
+    default: 0
+    group: Creative player status
+    file: { path: ServerSetting.ini, format: ini, section: CreativeModePlStatus, key: EnchantPoint }
+    validation:
+      min: 0
+
+install:
+  # One anonymous SteamCMD download. The Tool is free and needs no account,
+  # and the depot writes the server's own directory tree, so no step follows.
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+# The server reads admin commands (say, list, kick, ban, lock, stop, version,
+# cacheClear) from the process's own stdin, which is the surface the panel's
+# console attaches to.
+console:
+  mode: stdin
+
+# No query protocol: the game answers neither A2S nor a text query, so there is
+# no player list to poll. The console's join and leave lines are the only
+# player evidence the server produces; the module declares no query rather than
+# offering a socket that never answers.
+queries: []
+
+backup:
+  # The world lives under the save directory the file names in [Save]. That
+  # default has changed between builds — "Saves/" in the file the game
+  # generated, "DedicatedServerSave/" in the layout current guides and the
+  # community template show — so the module deliberately writes no savePath and
+  # includes both names: whichever this build uses, the world is in the backup,
+  # and a missing include path is skipped rather than failing the archive. The
+  # settings file is included so a restore comes back with the rules the world
+  # ran under.
+  include:
+    - ServerSetting.ini
+    - DedicatedServerSave
+    - Saves
+
+health:
+  # Readiness is the line the server prints once its world is up. Both panels
+  # that host this title gate on it, and the game prints it before it accepts a
+  # join; the port is open long before that, so a TCP probe would call a
+  # loading server ready.
+  type: none
+  log_pattern: 'World is loaded'
+  # A world load is a full simulation start; a large factory world on a small
+  # host is minutes, not seconds.
+  ready_timeout: 15m
+
+mods:
+  # Craftopia mods are BepInEx plugins: the loader the game's own Workshop
+  # publishes, and the folder it loads from. BepInEx loads every plugin in its
+  # directory in filename order, so there is no activation list to edit.
+  loader: bepinex
+  plugin_dir: BepInEx/plugins
+  config_dir: BepInEx/config
+  patcher_dir: BepInEx/patchers
+  providers: [workshop, manual]
+  # The loader itself is not installed by this module: on a Windows host the
+  # game's own guidance is to copy winhttp.dll, doorstop_config.ini and the
+  # BepInEx folder from a client where the Workshop loader was subscribed, and
+  # on Linux the doorstop needs a wrapper this module's direct argv launch does
+  # not add. docs/games/craftopia.md records both halves.
+  sources:
+    - provider: workshop
+      app_id: 1307550
+      label: Steam Workshop
+    - provider: manual
+      label: Upload a BepInEx plugin
+  # No ordered list: the loader walks the plugin directory.
+  activation:
+    mode: folder
+
+workshop:
+  enabled: true
+  # The items are published under the game, not under the dedicated-server
+  # Tool, whose own workshop is empty.
+  app_id: 1307550
+  mod_dir: BepInEx/plugins

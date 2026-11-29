@@ -1,0 +1,249 @@
+schema: 1
+id: unturned
+name: Unturned
+version: 1.0.1
+homepage: https://smartlydressedgames.com/
+description: >-
+  Unturned dedicated server, the free Steam Tool app 1110390 for game app 304930.
+  The Unity headless build starts from the install root with -batchmode
+  -nographics and names the server instance on the launch line as
+  +InternetServer/Unturned. That instance's Commands.dat is a line-based command
+  list rather than a keyed file, so the module renders the whole document from
+  its declarations: the port, the password, the owner and the world are lines the
+  panel writes. Readiness is the build's own loading line at 100 percent.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam app 1110390 publishes a Linux depot (1110392), a Windows depot
+    (1110391) and a content depot (1110393), all x86-64 Unity builds, and no arm64
+    depot. No card has attempted it under an emulator, so this module claims no
+    arm64 host.
+
+# Read from api.steamcmd.net/v1/info/1110390 on 2026-11-18: type Tool ("Unturned
+# Dedicated Server"), freetodownload 1, public build 26627066, with a preview
+# branch and several archived Unity-version branches beside it. Depot 1110392 is
+# the Linux build (229,765,074 bytes), 1110391 the Windows one (234,393,916) and
+# 1110393 the shared content (1,555,223,767); 1006 is the borrowed Linux Steam
+# library depot (111,284,048) and 1004 the Windows one. A Linux install therefore
+# measures 1,896,272,889 bytes, the figure the catalogue row carries. The server
+# authenticates as the game, app 304930.
+steam:
+  app_id: 1110390
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 1110390 }
+  # The rendered Commands.dat lives under the instance directory the launch line
+  # names, so the tree is made here rather than left to the first game start.
+  - { type: mkdir, path: Servers/Unturned/Server }
+update:
+  - { type: steamcmd, app_id: 1110390, validate: true }
+
+runtime:
+  # The depot's own binary names under each platform's tree.
+  executable: Unturned_Headless.x86_64
+  windows_executable: Unturned.exe
+  # The game resolves Servers/<id>/ against the directory the process starts in.
+  working_dir: .
+  env:
+    # The Unity build loads its bundled .so files from linux64/, which a Linux
+    # loader does not search on its own.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64"
+    # The server authenticates as the game, not as the Tool it was installed
+    # from. That id is also what a client matches on.
+    SteamAppId: "304930"
+  args:
+    # The vendor's own line. -batchmode -nographics run it with no window, and
+    # the last argument names the server instance the game creates and reads:
+    # +InternetServer/Unturned registers it with Steam, +LanServer is the local
+    # variant.
+    - -batchmode
+    - -nographics
+    - "+{{ .server_type }}/Unturned"
+  stop:
+    # The console command "Shutdown" is the game's own safe close — SDG's
+    # server-hosting page says it saves, disconnects the clients and exits — and
+    # the console is this build's standard input. The supervisor writes the line
+    # and waits up to the timeout; a process that stopped answering it is then
+    # signalled.
+    command: Shutdown
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, one protocol. The game and query sockets are UDP on adjacent
+  # numbers; the RCON listener is TCP.
+  - { key: game, label: Game traffic, protocol: udp, default: 27015 }
+  - { key: query, label: Steam query, protocol: udp, default: 27016 }
+  - { key: rcon, label: RCON, protocol: tcp, default: 27115 }
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every variable in this module reaches the game through the rendered
+  # Commands.dat: the file is one command per line, so a key binding has no
+  # address to name and the panel writes the document instead. Each line below
+  # appears in the file as "<command> <value>".
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server browser shows, written to Commands.dat as the Name command.
+    type: string
+    required: true
+    default: "Unturned Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+
+  - key: welcome_message
+    label: Welcome message
+    description: >-
+      Message a player sees on joining, written to Commands.dat as the Welcome
+      command.
+    type: string
+    default: "Welcome to the server"
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must present, written to Commands.dat as the Password
+      command. Empty leaves the server open and the line is left out.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: owner_steam_id
+    label: Owner Steam ID
+    description: >-
+      Steam ID64 the server treats as its owner, written to Commands.dat as the
+      Owner command. An empty value leaves the line out and the first player to
+      join becomes the owner.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      pattern: '^[0-9]{0,20}$'
+      max_length: 20
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, written to Commands.dat as the Maxplayers
+      command. The launch line carries no player count.
+    type: int
+    default: 10
+    group: Server
+    validation: { min: 1, max: 64 }
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: map
+    label: Map
+    description: >-
+      Map the server loads, written to Commands.dat as the Map command.
+    type: select
+    default: "PEI"
+    options: ["PEI", "Washington", "Yukon", "Russia", "Hawaii", "Elver", "Kuwait"]
+    group: World
+
+  - key: game_mode
+    label: Game mode
+    description: >-
+      Rules preset the server runs, written to Commands.dat as the Mode command.
+    type: select
+    default: "Normal"
+    options: ["Normal", "Hardcore"]
+    group: World
+
+  - key: perspective
+    label: Perspective
+    description: >-
+      Camera the server allows, written to Commands.dat as the Perspective
+      command.
+    type: select
+    default: "Both"
+    options: ["Both", "First", "Third"]
+    group: World
+
+  - key: cycle_days
+    label: Day-night cycle (seconds)
+    description: >-
+      Length of a full day-night cycle in seconds, written to Commands.dat as the
+      Cycle command. The vendor's template defaults to 3600.
+    type: int
+    default: 3600
+    group: World
+    validation: { min: 60, max: 86400 }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: server_type
+    label: Server type
+    description: >-
+      Whether the instance registers with Steam, passed on the launch line as
+      +InternetServer or +LanServer. A LAN server is not listed publicly and a
+      client must reach it by address.
+    type: select
+    default: "InternetServer"
+    options: ["InternetServer", "LanServer"]
+    group: Launch
+
+# The whole command list. The server reads one command per line, so a key binding
+# has no address to name and the panel writes the file instead: every command it
+# declares is written, and a command the module does not declare is left to the
+# game's default. The Port line carries the panel's allocation, which is also why
+# the file and the launch line cannot disagree about it.
+config:
+  - path: Servers/Unturned/Server/Commands.dat
+    mode: "0644"
+    template: |
+      Port {{ .game_port }}
+      Name {{ .server_name }}
+      Welcome {{ .welcome_message }}
+      Maxplayers {{ .max_players }}
+      Map {{ .map }}
+      Mode {{ .game_mode }}
+      Perspective {{ .perspective }}
+      Cycle {{ .cycle_days }}{{ if .join_password }}
+      Password {{ .join_password }}{{ end }}{{ if .owner_steam_id }}
+      Owner {{ .owner_steam_id }}{{ end }}
+
+health:
+  # Readiness is the build's own loading line once the level is up. The Unity log
+  # prefixes it with a timestamp and a level, so the pattern matches the tail.
+  type: none
+  log_pattern: 'Loading level: 100%'
+  interval: 2s
+  ready_timeout: 10m
+
+console:
+  # The headless build reads its console commands from standard input and
+  # answers on standard output; "shutdown" is its own stop command.
+  mode: stdin
+
+backup:
+  # The build and the shipped content come back with app_update 1110390. What an
+  # operator cannot get back is the server instance's own tree: the world saves,
+  # the command list and the workshop downloads.
+  include:
+    - Servers
+    - Modules

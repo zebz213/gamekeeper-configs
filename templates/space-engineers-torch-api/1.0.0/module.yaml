@@ -1,0 +1,543 @@
+schema: 1
+id: space-engineers-torch-api
+name: "Space Engineers (Torch API)"
+version: 1.0.0
+homepage: https://torchapi.com
+description: >-
+  Space Engineers' dedicated server (the free Tool 298740) with Torch, the
+  community server API, installed over it. Torch is a Windows program: it runs
+  under Wine with an Xvfb display on Linux and natively on Windows, and this
+  module pins one Torch build by SHA-256 and stops it from updating itself. The
+  game's own `SpaceEngineers-Dedicated.cfg` under `servers/` is the settings
+  surface — the session rules, the two sockets and the world it loads — and
+  Torch's own `Torch.cfg` carries the three launcher switches this module
+  exposes.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Tool 298740's only content depot is an x86_64 Windows tree and Torch is a
+    .NET Framework Windows program; an arm64 Linux host would need Wine plus an
+    x86-64 emulation layer. No arm64 platform is claimed.
+
+# Tool 298740 is "Space Engineers Dedicated Server", type Tool, freetodownload 1,
+# oslist windows (read from api.steamcmd.net on 2026-11-21). Its one content
+# depot 298741 is 8,654,115,379 bytes; it borrows the Windows Steam library depot
+# 1004 (67,863,136 bytes), which the forced-Windows install fetches. The Torch
+# layer is not on Steam: it is a Jenkins build artefact of the TorchAPI/Torch
+# project, 4,708,502 bytes in build 351.
+steam:
+  app_id: 298740
+  install_dir: 298740
+install:
+  # The server tree is a Windows depot on both lanes, which is what Torch and
+  # the game's own DedicatedServer64 expect.
+  - { type: steamcmd, force_platform: windows }
+  # Torch build 351 of the vendor's own Jenkins job, pinned by build number and
+  # digest. Numbered builds stay downloadable (300, 340 and 350 were all still
+  # served when this was measured), so the pin is a real one; a build the vendor
+  # prunes or re-cuts fails this step loudly rather than installing something
+  # else. The zip is flat: 37 files, no top directory, 19,128,512 bytes unpacked.
+  - type: download
+    url: https://build.torchapi.com/job/Torch/job/master/351/artifact/bin/torch-server.zip
+    path: .dist/torch-server-351.zip
+    sha256: 66502331039a43892da0c7e98bb789d2e82ddf4553e4499bb7fd18bf8589f428
+  - type: extract
+    archive: .dist/torch-server-351.zip
+    path: 298740
+    existing: replace
+  # The vendor recipe copies three Steam client DLLs from DedicatedServer64/ up
+  # beside Torch.Server.exe ("Mods Workaround"); the panel has no copy step, so
+  # the same three files are linked, which the Wine loader follows.
+  - { type: symlink, path: 298740/steamclient64.dll, link_target: DedicatedServer64/steamclient64.dll, platforms: [linux-amd64] }
+  - { type: symlink, path: 298740/tier0_s64.dll, link_target: DedicatedServer64/tier0_s64.dll, platforms: [linux-amd64] }
+  - { type: symlink, path: 298740/vstdlib_s64.dll, link_target: DedicatedServer64/vstdlib_s64.dll, platforms: [linux-amd64] }
+update:
+  # A validate restores the depot's own files; Torch's overlaid files and the
+  # three links are then re-applied at the pinned build.
+  - { type: steamcmd, validate: true, force_platform: windows }
+  - type: download
+    url: https://build.torchapi.com/job/Torch/job/master/351/artifact/bin/torch-server.zip
+    path: .dist/torch-server-351.zip
+    sha256: 66502331039a43892da0c7e98bb789d2e82ddf4553e4499bb7fd18bf8589f428
+  - type: extract
+    archive: .dist/torch-server-351.zip
+    path: 298740
+    existing: replace
+  - { type: symlink, path: 298740/steamclient64.dll, link_target: DedicatedServer64/steamclient64.dll, platforms: [linux-amd64] }
+  - { type: symlink, path: 298740/tier0_s64.dll, link_target: DedicatedServer64/tier0_s64.dll, platforms: [linux-amd64] }
+  - { type: symlink, path: 298740/vstdlib_s64.dll, link_target: DedicatedServer64/vstdlib_s64.dll, platforms: [linux-amd64] }
+
+# Torch is a Windows program and opens a window even with -nogui (its UI is
+# WPF), so the Linux lane wraps it in Wine with the display the vendor recipe
+# seats through xvfb-run. The vendor's winescript installs these components on a
+# win10 prefix and selects the GDI renderer.
+runtimes:
+  - kind: wine
+    display: xvfb
+    platforms: [linux-amd64]
+    prefix:
+      components: [corefonts, vcrun2022, dotnet48]
+      windows_version: win10
+      d3d_renderer: gdi
+
+runtime:
+  executable: 298740/Torch.Server.exe
+  windows_executable: 298740/Torch.Server.exe
+  working_dir: 298740
+  env:
+    SteamAppId: "244850"
+    WINEDEBUG: "-all"
+  args:
+    # Torch's own command line (read from its TorchConfig arg attributes):
+    # `-instancepath` is where the world and the dedicated config live,
+    # `-noupdate` is what keeps this pinned build in place, and `-nogui`
+    # suppresses the UI window. `-instancename` only labels the instance.
+    - "-instancename"
+    - "Server"
+    - "-instancepath"
+    - "servers"
+    - "-noupdate"
+    - "-autostart"
+    - "-nogui"
+  stop:
+    signal: SIGTERM
+    timeout: 45s
+
+ports:
+  # The game's own two sockets, written into SpaceEngineers-Dedicated.cfg; the
+  # vendor declares the same pair.
+  - { key: game, label: Game, default: 27016, protocol: udp }
+  - { key: steam, label: Steam, default: 8766, protocol: udp }
+
+health:
+  # The vendor template's ready expression: the game itself logs its ready line
+  # once the world has loaded. Loading a large world takes minutes.
+  type: none
+  log_pattern: '^\d+:\d+:\d+\.\d+ \[INFO\]\s+Keen:\s+Game ready\.\.\.\s*$'
+  ready_timeout: 20m
+
+console:
+  # The vendor template's admin method is STDIO: Torch reads console commands on
+  # standard input.
+  mode: stdin
+
+backup:
+  # The instance tree holds the worlds, the dedicated config and Torch.cfg; Torch
+  # writes saves under servers/Saves.
+  include:
+    - 298740/servers
+    - 298740/Torch.cfg
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Multipliers
+  - name: Torch
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: The name the server lists itself under.
+    type: string
+    default: "Space Engineers Server"
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated, key: ServerName, target: element }
+
+  - key: world_name
+    label: World
+    description: >-
+      The world under `servers/Saves` that is loaded. Changing it on a running
+      instance starts a different world rather than renaming the existing one.
+    type: string
+    default: "World"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9 _.-]+$'
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated, key: WorldName, target: element }
+
+  - key: listen_port
+    label: Game port
+    description: The UDP socket the game carries traffic on.
+    type: int
+    group: Server
+    port: game
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated, key: ServerPort, target: element }
+
+  - key: steam_listen_port
+    label: Steam port
+    description: The UDP socket the server answers Steam on.
+    type: int
+    group: Server
+    port: steam
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated, key: SteamPort, target: element }
+
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The address the server binds, read from the config's `IP` element.
+      0.0.0.0 listens on every interface.
+    type: string
+    default: "0.0.0.0"
+    group: Server
+    validation:
+      pattern: '^(\d{1,3}\.){3}\d{1,3}$'
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated, key: IP, target: element }
+
+  - key: max_players
+    label: Player limit
+    description: The maximum number of players in the session.
+    type: int
+    default: 4
+    group: Server
+    validation:
+      min: 1
+      max: 128
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: MaxPlayers, target: element }
+
+  - key: server_description
+    label: Server description
+    description: The description shown beside the server in the server list.
+    type: string
+    default: "Space Engineers server"
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated, key: ServerDescription, target: element }
+
+  - key: message_of_the_day
+    label: Message of the day
+    description: The line the server shows players when they join.
+    type: string
+    default: "Welcome to my Space Engineers server"
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated, key: MessageOfTheDay, target: element }
+
+  - key: pause_when_empty
+    label: Pause the game when empty
+    description: >-
+      Stops simulation while no player is connected; grids and cargo do not move
+      until someone joins.
+    type: bool
+    default: false
+    group: Server
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated, key: PauseGameWhenEmpty, target: element }
+
+  - key: auto_save_minutes
+    label: Auto-save interval (minutes)
+    description: How often the world is saved while the server runs.
+    type: int
+    default: 5
+    group: Server
+    validation:
+      min: 0
+      max: 120
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: AutoSaveInMinutes, target: element }
+
+  - key: enable_saving
+    label: Save the world
+    description: >-
+      Lets the server write the world to disk at all; turning it off makes every
+      session in the instance temporary.
+    type: bool
+    default: true
+    group: Server
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: EnableSaving, target: element }
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: game_mode
+    label: Game mode
+    description: Survival plays the game with resources and health; Creative is the sandbox.
+    type: select
+    default: Survival
+    options: [Survival, Creative]
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: GameMode, target: element }
+
+  - key: online_mode
+    label: Online mode
+    description: >-
+      PUBLIC lists the server and lets anyone join, FRIENDS limits it to Steam
+      friends, PRIVATE needs an invitation and OFFLINE keeps it on the LAN.
+    type: select
+    default: PUBLIC
+    options: [PUBLIC, FRIENDS, PRIVATE, OFFLINE]
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: OnlineMode, target: element }
+
+  - key: environment_hostility
+    label: Environment hostility
+    description: >-
+      SAFE has no hostile environment, NORMAL the shipped weather and
+      ARMAGEDDON the harshest one.
+    type: select
+    default: SAFE
+    options: [SAFE, NORMAL, ARMAGEDDON]
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: EnvironmentHostility, target: element }
+
+  - key: total_pcu
+    label: Total PCU
+    description: The PCU budget of the whole server.
+    type: int
+    default: 100000
+    group: World
+    validation:
+      min: 0
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: TotalPCU, target: element }
+
+  - key: pirate_pcu
+    label: Pirate PCU
+    description: The PCU budget the pirate faction may use.
+    type: int
+    default: 25000
+    group: World
+    validation:
+      min: 0
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: PiratePCU, target: element }
+
+  - key: max_floating_objects
+    label: Maximum floating objects
+    description: How many loose objects the world keeps before the oldest are cleaned up.
+    type: int
+    default: 56
+    group: World
+    validation:
+      min: 0
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: MaxFloatingObjects, target: element }
+
+  - key: view_distance
+    label: View distance
+    description: How far the server streams grids to a client, in metres.
+    type: int
+    default: 15000
+    group: World
+    validation:
+      min: 1000
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: ViewDistance, target: element }
+
+  - key: sync_distance
+    label: Sync distance
+    description: How far from a player a grid keeps simulating, in metres.
+    type: int
+    default: 3000
+    group: World
+    validation:
+      min: 1000
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: SyncDistance, target: element }
+
+  - key: enable_ingame_scripts
+    label: Allow in-game scripts
+    description: Lets players run programmable-block scripts; the vendor leaves it off.
+    type: bool
+    default: false
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: EnableIngameScripts, target: element }
+
+  - key: experimental_mode
+    label: Experimental mode
+    description: >-
+      Unlocks the experimental blocks and settings the game keeps behind the
+      switch.
+    type: bool
+    default: false
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: ExperimentalMode, target: element }
+
+  - key: permanent_death
+    label: Permanent death
+    description: >-
+      Kills the character for good instead of respawning it at a medbay.
+    type: bool
+    default: false
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: PermanentDeath, target: element }
+
+  - key: enable_copy_paste
+    label: Allow copy and paste
+    description: Lets players copy grids and paste them into the world.
+    type: bool
+    default: false
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: EnableCopyPaste, target: element }
+
+  - key: weapons_enabled
+    label: Weapons enabled
+    description: Turns weapon blocks on.
+    type: bool
+    default: true
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: WeaponsEnabled, target: element }
+
+  - key: thruster_damage
+    label: Thruster damage
+    description: Lets thruster exhaust damage blocks and players behind it.
+    type: bool
+    default: true
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: ThrusterDamage, target: element }
+
+  - key: enable_oxygen
+    label: Oxygen enabled
+    description: >-
+      Turns the oxygen system on, so suits and pressurised rooms matter.
+    type: bool
+    default: true
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: EnableOxygen, target: element }
+
+  - key: enable_jetpack
+    label: Jetpacks enabled
+    description: Lets players fly with the suit's jetpack.
+    type: bool
+    default: true
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: EnableJetpack, target: element }
+
+  - key: enable_sun_rotation
+    label: Sun rotation
+    description: Lets the sun move, so day and night cycle over the world.
+    type: bool
+    default: true
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: EnableSunRotation, target: element }
+
+  - key: enable_drones
+    label: Drones enabled
+    description: Spawns the world's own drones.
+    type: bool
+    default: true
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: EnableDrones, target: element }
+
+  - key: enable_wolfs
+    label: Wolves enabled
+    description: Spawns wolves on the planets that have them.
+    type: bool
+    default: false
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: EnableWolfs, target: element }
+
+  - key: enable_spiders
+    label: Spiders enabled
+    description: Spawns spiders on the planets that have them.
+    type: bool
+    default: false
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: EnableSpiders, target: element }
+
+  - key: enable_economy
+    label: Economy enabled
+    description: >-
+      Turns the economy on, which adds trade stations and faction contracts.
+    type: bool
+    default: false
+    group: World
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: EnableEconomy, target: element }
+
+  # ---------------------------------------------------------------------------
+  # Multipliers
+  # ---------------------------------------------------------------------------
+  - key: inventory_size_multiplier
+    label: Inventory size multiplier
+    description: Scales every inventory's capacity.
+    type: decimal
+    default: 3
+    group: Multipliers
+    validation:
+      min: 0.1
+      max: 100
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: InventorySizeMultiplier, target: element }
+
+  - key: assembler_speed_multiplier
+    label: Assembler speed multiplier
+    description: Scales how fast assemblers build components.
+    type: decimal
+    default: 3
+    group: Multipliers
+    validation:
+      min: 0.1
+      max: 100
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: AssemblerSpeedMultiplier, target: element }
+
+  - key: refinery_speed_multiplier
+    label: Refinery speed multiplier
+    description: Scales how fast refineries process ore.
+    type: decimal
+    default: 3
+    group: Multipliers
+    validation:
+      min: 0.1
+      max: 100
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: RefinerySpeedMultiplier, target: element }
+
+  - key: welder_speed_multiplier
+    label: Welder speed multiplier
+    description: Scales how fast welders build blocks.
+    type: decimal
+    default: 2
+    group: Multipliers
+    validation:
+      min: 0.1
+      max: 100
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: WelderSpeedMultiplier, target: element }
+
+  - key: grinder_speed_multiplier
+    label: Grinder speed multiplier
+    description: Scales how fast grinders dismantle blocks.
+    type: decimal
+    default: 2
+    group: Multipliers
+    validation:
+      min: 0.1
+      max: 100
+    file: { path: 298740/servers/SpaceEngineers-Dedicated.cfg, format: xml, section: MyConfigDedicated/SessionSettings, key: GrinderSpeedMultiplier, target: element }
+
+  # ---------------------------------------------------------------------------
+  # Torch
+  # ---------------------------------------------------------------------------
+  - key: torch_restart_on_crash
+    label: Restart the game after a crash
+    description: >-
+      Lets Torch restart the game when the dedicated server process dies;
+      Torch itself keeps running.
+    type: bool
+    default: false
+    group: Torch
+    file: { path: 298740/Torch.cfg, format: xml, section: TorchConfig, key: RestartOnCrash, target: element }
+
+  - key: torch_restart_on_game_update
+    label: Restart the game after a game update
+    description: >-
+      Restarts the game when a new Space Engineers build appears. The module
+      starts Torch with `-noupdate`, so this only applies after an update the
+      panel applies.
+    type: bool
+    default: false
+    group: Torch
+    file: { path: 298740/Torch.cfg, format: xml, section: TorchConfig, key: RestartOnGameUpdate, target: element }
+
+  - key: torch_chat_name
+    label: Chat name
+    description: The name Torch's own messages appear under in the game chat.
+    type: string
+    default: "Server"
+    group: Torch
+    validation:
+      max_length: 32
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: 298740/Torch.cfg, format: xml, section: TorchConfig, key: ChatName, target: element }

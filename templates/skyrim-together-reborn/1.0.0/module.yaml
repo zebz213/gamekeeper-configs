@@ -1,0 +1,440 @@
+schema: 1
+id: skyrim-together-reborn
+name: "Skyrim Together Reborn"
+version: 1.0.0
+homepage: https://skyrim-together.com/
+description: >-
+  The dedicated server for Skyrim Together Reborn, the co-op mod by Tilted
+  Phoques that lets players share one Skyrim Special Edition world. It is a
+  standalone Windows program published on the project's tagged GitHub releases:
+  SkyrimTogetherServer.exe loads STServer.dll and reads config/STServer.ini, and
+  it needs no Skyrim installation of its own - the game is a client. The module
+  claims both amd64 platforms with one artifact: on windows-amd64 the program
+  runs as it is, and on linux-amd64 the panel runs the same program under Wine
+  with no winetricks step, because its import table is only the Windows kernel,
+  user and socket libraries plus the DLL the release ships beside it. Every
+  setting is a key in STServer.ini, grouped by the sections the file already
+  has, and the game port is the allocation the panel writes into
+  GameServer.uPort.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The release also publishes a native arm64 Linux server tarball, but this
+    module runs the Windows program and the Windows archive is x86-64 only;
+    nothing here attempted an emulated prefix on an arm64 host, so the module
+    claims no arm64 platform.
+
+# Read from the GitHub release API for tiltedphoques/TiltedEvolution on
+# 2026-11-21: tag v1.8.4 (published 2026-10-22) publishes
+# SkyrimTogether-1.8.4-windows-x64.zip (166,172,642 bytes, SHA-256
+# 784d54bb...), the same archive under an SSE-1.6.1170 name, debug-symbol
+# archives, and SkyrimTogetherServer-1.8.4-linux-{amd64,arm64}.tar.gz. The
+# release publishes no Windows *server* archive: the Windows one is the mod
+# package, and its SkyrimTogetherReborn/ folder is the server tree.
+#
+# Measured from that archive on 2026-11-21: the three files the server needs are
+# SkyrimTogetherReborn/SkyrimTogetherServer.exe (875,008 bytes),
+# SkyrimTogetherReborn/STServer.dll (7,322,112) and
+# SkyrimTogetherReborn/config/STServer.ini (2,361) - 8,199,481 bytes in all.
+# SkyrimTogetherServer.exe's import table names STServer.dll, KERNEL32,
+# ADVAPI32, USER32 and WS2_32 and nothing else, so none of the CEF, DirectX or
+# Steam DLLs the same folder carries for the client are needed; the extract
+# step selects those three members and leaves the rest of the 377 MiB folder
+# in the archive. Wine therefore needs no redistributable installed into the
+# prefix, which is why the Linux lane declares Wine and no winetricks step.
+#
+# The 5,253,155-byte SkyrimTogetherServer-1.8.4-linux-amd64.tar.gz is the
+# project's native Linux server (SkyrimTogetherServer, libSTServer.so and the
+# same config/STServer.ini). It is not this module's artifact: it has no
+# Windows counterpart, so taking it would mean two artifacts, two digests and
+# two launch shapes instead of one program on both platforms. docs/games/
+# skyrim-together-reborn.md records it for the card that may choose it later.
+install:
+  - type: download
+    url: "https://github.com/tiltedphoques/TiltedEvolution/releases/download/v1.8.4/SkyrimTogether-1.8.4-windows-x64.zip"
+    path: .dist/skyrim-together.zip
+    sha256: "784d54bbb80fe34efbad467823ff2039563ea78cabc270f4ba0c67cdc0f2c9b1"
+  - type: extract
+    archive: .dist/skyrim-together.zip
+    path: server
+    paths:
+      - SkyrimTogetherReborn/SkyrimTogetherServer.exe
+      - SkyrimTogetherReborn/STServer.dll
+      - SkyrimTogetherReborn/config/STServer.ini
+    remove_archive: true
+  # The vendor's own template creates this directory before the first start.
+  # The mod-check policy reads Data/loadorder.txt from it; the file itself is
+  # the operator's (see the page), so the install creates only the directory.
+  - { type: mkdir, path: server/SkyrimTogetherReborn/Data }
+update:
+  - type: download
+    url: "https://github.com/tiltedphoques/TiltedEvolution/releases/download/v1.8.4/SkyrimTogether-1.8.4-windows-x64.zip"
+    path: .dist/skyrim-together.zip
+    sha256: "784d54bbb80fe34efbad467823ff2039563ea78cabc270f4ba0c67cdc0f2c9b1"
+  - type: extract
+    archive: .dist/skyrim-together.zip
+    path: server
+    paths:
+      - SkyrimTogetherReborn/SkyrimTogetherServer.exe
+      - SkyrimTogetherReborn/STServer.dll
+      - SkyrimTogetherReborn/config/STServer.ini
+    # The settings file is the operator's once the panel has written it: an
+    # update replaces the program and leaves every key the settings page does
+    # not expose alone. The install extracts it, because a fresh instance needs
+    # the file the release ships for the bindings to edit in place.
+    skip: [SkyrimTogetherReborn/config/STServer.ini]
+    remove_archive: true
+
+# Wine on Linux only. The module names the Windows program once and the panel
+# prepends the wrapper: it runs `wine server/SkyrimTogetherReborn/
+# SkyrimTogetherServer.exe` with WINEPREFIX inside the instance on Linux, and the
+# program itself on Windows. Wine is the host's package; the panel probes
+# `wine --version` after an install and before every start. No display is
+# declared: this is a console server and no card has measured a window.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  executable: server/SkyrimTogetherReborn/SkyrimTogetherServer.exe
+  windows_executable: server/SkyrimTogetherReborn/SkyrimTogetherServer.exe
+  # The server resolves config/STServer.ini and Data/loadorder.txt against its
+  # working directory, so it starts in its own folder.
+  working_dir: server/SkyrimTogetherReborn
+  env:
+    # The game's Steam app id, carried by the vendor's own launch environment.
+    # The server needs no game installation, but it identifies itself to Steam
+    # with this value when it announces; leaving it out is documented to make a
+    # server run but not list.
+    SteamAppId: "489830"
+  stop:
+    # The vendor's template gives /quit as the console exit string, and the
+    # server's console reads stdin. The panel writes that line, then sends
+    # SIGTERM if the process is still there. Whether Wine delivers the signal to
+    # the server or only to the loader is a fact the first real start proves,
+    # which is why this title is at the rendered tier.
+    command: "/quit"
+    signal: SIGTERM
+    timeout: 30s
+
+# One UDP socket: GameServer.uPort carries it in config/STServer.ini, and the
+# panel allocates the number, writes it into that file and opens it. Clients
+# join on this port, and the vendor's server-list registration carries it.
+ports:
+  - { key: game, label: Game, default: 10578, protocol: udp }
+
+console:
+  # The server is a console program with a `>` prompt: it reads commands on
+  # stdin and answers there.
+  mode: stdin
+
+health:
+  # No probe: the server answers no A2S and no query protocol on its game port,
+  # so a readiness signal can only be the line it prints once the socket is
+  # listening. The pattern is the vendor template's own ready expression, whose
+  # "> " prompt is the console's.
+  type: none
+  log_pattern: '> Server started, type /help for a list of commands\.'
+  ready_timeout: 2m
+
+# No config block. The release ships config/STServer.ini and the panel edits it
+# key by key through the bindings below; nothing about this server is generated
+# from a template, and the one file it would have needed to create
+# (Data/loadorder.txt) is the operator's mod list, which a whole-file render
+# would erase on every start.
+
+backup:
+  # The server keeps no world: the players' saves stay on their own machines,
+  # and what a restart needs is the settings file plus the mod-check list. Both
+  # are small, and the file manager can carry them; the panel's config store
+  # already holds every key it binds.
+  include:
+    - server/SkyrimTogetherReborn/config
+    - server/SkyrimTogetherReborn/Data
+
+# No mod block. Skyrim Together Reborn's server does not load mods of its own:
+# bEnableModCheck compares the clients' load order against Data/loadorder.txt and
+# refuses clients whose mods differ, and the mods themselves are installed by
+# each player in their own game. That is a policy over client state, not an
+# activation list this panel could write, and no store provider serves it.
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Mod policy
+  - name: Access
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the Skyrim Together server list. It is only
+      visible when the server announces itself; a password keeps it off the list
+      whatever this says.
+    type: string
+    required: true
+    default: Skyrim Together Reborn server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: GameServer, key: sServerName }
+
+  - key: announce
+    label: Announce on the server list
+    description: >-
+      Lists the server publicly so players can find it without being handed the
+      address. A server with a join password is not listed whatever this says,
+      because a listed server is meant to be joinable.
+    type: bool
+    default: false
+    group: Server
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: LiveServices, key: bAnnounceServer }
+
+  - key: premium_mode
+    label: Premium mode (60 ticks)
+    description: >-
+      Runs the server at 60 updates per second instead of 30. The vendor ships it
+      on and describes most networks as able to carry it; the extra tick rate
+      costs bandwidth, not a licence.
+    type: bool
+    default: true
+    group: Server
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: GameServer, key: bPremiumMode }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server accepts at once. The vendor recommends no more than 8
+      and tests the mod with up to 30; a larger number is accepted here but its
+      stability is a property of the mod, not of this setting.
+    type: int
+    default: 8
+    group: Server
+    validation:
+      min: 1
+      max: 128
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: GameServer, key: uMaxPlayerCount }
+
+  - key: server_port
+    label: Game port
+    description: >-
+      The UDP port the server listens on and the number a player joins with. The
+      panel allocated it for this server and wrote it into GameServer.uPort; it
+      is shown read-only because a second copy of the number here could disagree
+      with the allocation, the firewall rule and the join address.
+    type: int
+    group: Server
+    port: game
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: GameServer, key: uPort }
+
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      Difficulty the server enforces on every client, overriding whatever each
+      player's own game is set to: 0 Novice, 1 Apprentice, 2 Adept, 3 Expert,
+      4 Master, 5 Legendary.
+    type: int
+    default: 4
+    group: Gameplay
+    validation:
+      min: 0
+      max: 5
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: Gameplay, key: uDifficulty }
+
+  - key: pvp
+    label: Allow PvP
+    description: >-
+      Lets players damage each other, including shouts aimed at another player.
+      Off is the mod's default: the co-op mode is not a competitive one.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: Gameplay, key: bEnablePvp }
+
+  - key: time_scale
+    label: Time scale
+    description: >-
+      In-game seconds that pass per real second, 0 to 1000. 20 is the game's own
+      default. The vendor warns that changing it can make the game unstable, so
+      it is a setting to change deliberately rather than a difficulty knob.
+    type: int
+    default: 20
+    group: Gameplay
+    validation:
+      min: 0
+      max: 1000
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: Gameplay, key: uTimeScale }
+
+  - key: gold_loss_factor
+    label: Gold lost on death
+    description: >-
+      Fraction of a player's gold lost when they die, from 0 (nothing) to 1 (all
+      of it). The mod's default is 0.
+    type: decimal
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+      max: 1
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: Gameplay, key: fGoldLossFactor }
+
+  - key: xp_sync
+    label: Share combat XP
+    description: >-
+      Syncs combat experience across the party, so a kill levels everyone who
+      took part rather than only the player who landed it.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: Gameplay, key: bEnableXpSync }
+
+  - key: item_drops
+    label: Sync dropped items
+    description: >-
+      Syncs items players drop into the world. The vendor marks it experimental
+      and recommends leaving it off, because server crashes have been observed
+      with it on.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: Gameplay, key: bEnableItemDrops }
+
+  - key: death_system
+    label: Custom death system
+    description: >-
+      Uses the mod's own death handling instead of the game's. The vendor
+      documents turning it off only alongside a mod that replaces death
+      mechanics; reloading an old save every time a player dies causes issues.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: Gameplay, key: bEnableDeathSystem }
+
+  - key: sync_player_homes
+    label: Sync player homes
+    description: >-
+      Syncs chests and displays inside player homes. Off by default so that a
+      player can use their home for long-term storage; the vendor warns that
+      storage shared this way is not consistent.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: Gameplay, key: bSyncPlayerHomes }
+
+  - key: greetings
+    label: NPC greetings
+    description: >-
+      Plays an NPC's random greeting when a player walks close. Off by default
+      because dialogue sync makes it repetitive.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: Gameplay, key: bEnableGreetings }
+
+  - key: auto_party_join
+    label: Join the only party
+    description: >-
+      Puts a joining player into the server's only party automatically, so a
+      small co-op server needs no party commands. With more than one party on
+      the server the player still chooses.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: Gameplay, key: bAutoPartyJoin }
+
+  - key: sync_player_calendar
+    label: Sync the calendar
+    description: >-
+      Gives every player the calendar of the player furthest ahead in time when
+      they connect, so the world shares one date. Off is the file's own default.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: Gameplay, key: bSyncPlayerCalendar }
+
+  - key: misc_quest_sync
+    label: Sync misc quests
+    description: >-
+      Syncs miscellaneous quests where it can. The vendor marks it experimental
+      and ships it off.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: Gameplay, key: bEnableMiscQuestSync }
+
+  - key: allow_mo2
+    label: Allow Mod Organizer 2
+    description: >-
+      Lets clients running Mod Organizer 2 join. It applies even when the mod
+      check is off: the launcher changes how the game is started, and the server
+      refuses it unless told otherwise.
+    type: bool
+    default: true
+    group: Mod policy
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: ModPolicy, key: bAllowMO2 }
+
+  - key: allow_skse
+    label: Allow SKSE
+    description: >-
+      Lets clients running the Skyrim Script Extender join. Also applies with
+      the mod check off, for the same reason as Mod Organizer 2.
+    type: bool
+    default: true
+    group: Mod policy
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: ModPolicy, key: bAllowSKSE }
+
+  - key: mod_check
+    label: Require matching mods
+    description: >-
+      Refuses clients whose mods do not match Data/loadorder.txt, so every
+      player runs the same mods in the same order. Turning it on without writing
+      that file refuses everyone: the list is the operator's, and the panel does
+      not generate it. It is described on the page.
+    type: bool
+    default: false
+    group: Mod policy
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: ModPolicy, key: bEnableModCheck }
+
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must enter to join. Empty lets anyone join. A server with
+      a password is not listed publicly, so players need the address and the
+      password handed to them.
+    type: string
+    secret: true
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: GameServer, key: sPassword, write_only: true }
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password that gives a joining player admin rights, as the shipped file
+      documents it. The vendor's template notes that no admin panel uses it yet;
+      it is kept because the setting is in the file and an operator may set one.
+    type: string
+    secret: true
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: GameServer, key: sAdminPassword, write_only: true }
+
+  - key: log_level
+    label: Console log level
+    description: >-
+      How much the server prints: info (everything), warn (warnings and critical
+      messages) or error (critical messages only). It bounds what the panel's
+      console shows and what the readiness line can be read from, so error hides
+      most of the start.
+    type: select
+    options: [info, warn, error]
+    default: info
+    group: Server
+    file: { path: server/SkyrimTogetherReborn/config/STServer.ini, format: ini, section: general, key: sLogLevel }

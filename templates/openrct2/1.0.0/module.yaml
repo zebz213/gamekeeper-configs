@@ -1,0 +1,266 @@
+schema: 1
+id: openrct2
+name: "OpenRCT2"
+version: 1.0.0
+homepage: https://openrct2.io/
+description: >-
+  OpenRCT2's headless server for RollerCoaster Tycoon 2. The engine is the
+  community project's own build, fetched from its tagged GitHub release, and it
+  plays the retail game's data: the RollerCoaster Tycoon 2 tree comes from
+  Steam app 285330, which the install runs SteamCMD for and which needs an
+  account that owns it. The Windows depots are forced on both hosts because the
+  install only consumes data files (Data/, ObjData/, Scenarios/), not the
+  game's executable. The server takes its port on the launch line and its
+  identity and join rules from config.ini, which the panel edits key by key in
+  the user-data directory it owns. Readiness is the engine's own "Listening for
+  clients on" line; a stop is SIGTERM and the server autosaves the park on its
+  own interval.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The v0.5.7 release publishes x86_64 Linux tarballs (one per Debian/Ubuntu
+    line), one x86_64 AppImage and x64/win32 Windows zips; there is no arm64 or
+    aarch64 asset for any platform, and the RollerCoaster Tycoon 2 depot is a
+    Windows x86 build. No arm64 platform is claimed.
+
+# Upstream publishes one Linux tarball per glibc line (bookworm, trixie, noble,
+# resolute) and they are not interchangeable: the trixie build the module pins
+# needs libicu76 and libzip5, the bookworm build needs libicu72 and libzip4, so
+# a single Linux asset cannot serve every panel host. This module pins the
+# Debian 13 (trixie) build because that is the panel's current Debian line and
+# the build whose CLI was measured here (OpenRCT2, v0.5.7 (44472e4 on HEAD),
+# Network version 0.5.7-0). Debian 12 and Ubuntu hosts need the matching asset,
+# which is a variant this module does not carry yet; the catalogue page says so.
+# The digest is the release's own sha256sums.txt line.
+#
+# The RollerCoaster Tycoon 2 tree is Steam app 285330 (Triple Thrill Pack):
+# api.steamcmd.net/v1/info/285330 read 2026-11-21 lists depots 285331-285335 at
+# 1,342,395,926 + 720,837,882 + 721,136,938 + 721,036,278 + 720,925,919 bytes.
+# The install forces the Windows platform: the depot is a Windows x86 game and
+# the engine only reads its data files. Depot 228990 is the shared Steamworks
+# redistributable (sharedinstall) and is not counted.
+steam:
+  app_id: 285330
+  install_dir: .
+install:
+  - type: download
+    url: "https://github.com/OpenRCT2/OpenRCT2/releases/download/v0.5.7/OpenRCT2-v0.5.7-Linux-trixie-x86_64.tar.gz"
+    path: .dist/openrct2-linux.tar.gz
+    sha256: "cbdebfd3a024cd5d2d1b8991461246788ca2fceb26740cf83c5d40e575e18848"
+    platforms: [linux-amd64]
+  # The tarball holds the program, libopenrct2.so and data/ at its root (there
+  # is no versioned top directory), so it unpacks flat into server/.
+  - type: extract
+    archive: .dist/openrct2-linux.tar.gz
+    path: server
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/OpenRCT2/OpenRCT2/releases/download/v0.5.7/OpenRCT2-v0.5.7-windows-portable-x64.zip"
+    path: .dist/openrct2-windows.zip
+    sha256: "c8759848d0035a5de41985c5c6b8adb69aa197731f28a6f7e7441830912b0300"
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/openrct2-windows.zip
+    path: server
+    platforms: [windows-amd64]
+  # The retail data, one app: 285330. It lands at the path the launch line
+  # passes as --rct2-data-path, which the engine expects to be the game's own
+  # installation directory (the one containing Data/g1.dat).
+  - { type: steamcmd, force_platform: windows, target: server/rct2game }
+  # RollerCoaster Tycoon 1 is optional in OpenRCT2 and is a second paid app
+  # (285310); the module does not install it, and the empty directory gives the
+  # engine's --rct1-data-path a place to look without changing the scenario
+  # list. The user-data directory holds config.ini, saves, objects and the log.
+  - { type: mkdir, path: server/rct1game }
+  - { type: mkdir, path: server/user-data }
+update:
+  - type: download
+    url: "https://github.com/OpenRCT2/OpenRCT2/releases/download/v0.5.7/OpenRCT2-v0.5.7-Linux-trixie-x86_64.tar.gz"
+    path: .dist/openrct2-linux.tar.gz
+    sha256: "cbdebfd3a024cd5d2d1b8991461246788ca2fceb26740cf83c5d40e575e18848"
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/openrct2-linux.tar.gz
+    path: server
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/OpenRCT2/OpenRCT2/releases/download/v0.5.7/OpenRCT2-v0.5.7-windows-portable-x64.zip"
+    path: .dist/openrct2-windows.zip
+    sha256: "c8759848d0035a5de41985c5c6b8adb69aa197731f28a6f7e7441830912b0300"
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/openrct2-windows.zip
+    path: server
+    platforms: [windows-amd64]
+  - { type: steamcmd, validate: true, force_platform: windows, target: server/rct2game }
+
+runtime:
+  # The CLI binary, not the graphical program: it runs the headless server
+  # without a display on both hosts. openrct2.com is the Windows console
+  # wrapper, which keeps the engine's stdout and stdin attached.
+  executable: server/openrct2-cli
+  windows_executable: server/openrct2.com
+  working_dir: server
+  env:
+    # The engine looks for libopenrct2.so beside its own binary; a Linux host
+    # that runs the tarball from another tree would otherwise pick a system
+    # copy. The value is relative to the working directory.
+    LD_LIBRARY_PATH: "."
+  args:
+    # host <uri>: an official scenario path or a savegame. The rest of the line
+    # is the headless switch and the four paths the engine must not guess: the
+    # port allocation, the writable user-data tree and the two retail data
+    # directories. --openrct2-data-path is left out on purpose: the extracted
+    # data/ sits beside the binary, which is where the engine looks first.
+    - "host"
+    - "{{ .scenario }}"
+    - "--headless"
+    - "--port={{ .game_port }}"
+    - "--user-data-path=./user-data"
+    - "--rct2-data-path=./rct2game"
+    - "--rct1-data-path=./rct1game"
+  stop:
+    # The headless server shuts down on SIGTERM; the park's autosave interval
+    # is the game's own (autosave / autosave_amount in config.ini), not the
+    # panel's.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # The seed names both sockets: the TCP game port the clients connect to and
+  # the UDP LAN discovery port the engine broadcasts on. Only the TCP one is
+  # carried by a launch flag; the engine derives the UDP number.
+  - { key: game, label: Game, default: 11753, protocol: tcp }
+  - { key: lan, label: LAN discovery, default: 11754, protocol: udp }
+
+health:
+  # Measured in the pinned build: libopenrct2.so contains the exact format
+  # string "Listening for clients on %s:%hu" and the engine prints it once the
+  # host socket is open.
+  type: none
+  log_pattern: 'Listening for clients on '
+  ready_timeout: 5m
+
+console:
+  # The headless server reads its console commands on stdin.
+  mode: stdin
+
+backup:
+  # Everything the server owns lives under the user-data directory: config.ini,
+  # save/, the object and track caches, and the log.
+  include:
+    - server/user-data
+
+variable_groups:
+  - name: Server
+  - name: Network
+  - name: Session
+
+variables:
+  - key: scenario
+    label: Scenario or save
+    description: >-
+      The park the server opens, given as the URI the `host` command takes. An
+      official scenario is a path under the RollerCoaster Tycoon 2 data, for
+      example ./rct2game/Scenarios/Crazy Castle.SC6; a park saved by this
+      instance is ./user-data/save/<name>.sv6. Changing it starts a different
+      park rather than renaming the running one.
+    type: string
+    required: true
+    default: "./rct2game/Scenarios/Crazy Castle.SC6"
+    group: Session
+    validation:
+      min_length: 1
+      max_length: 200
+      pattern: '^[^\\:*?"<>|]+$'
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server browser shows, written to server_name in the
+      [network] section of config.ini.
+    type: string
+    required: true
+    default: "OpenRCT2 Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 100
+      pattern: '^[^\r\n]+$'
+    file: { path: server/user-data/config.ini, format: ini, section: network, key: server_name }
+  - key: server_description
+    label: Description
+    description: >-
+      The public description shown beside the server's name in the browser,
+      written to server_description.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 250
+      pattern: '^[^\r\n]*$'
+    file: { path: server/user-data/config.ini, format: ini, section: network, key: server_description }
+  - key: server_greeting
+    label: Greeting
+    description: >-
+      The message a player sees after joining, written to server_greeting.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 250
+      pattern: '^[^\r\n]*$'
+    file: { path: server/user-data/config.ini, format: ini, section: network, key: server_greeting }
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once, written to maxplayers. The
+      engine stores it as an unsigned byte, so 255 is its ceiling.
+    type: int
+    default: 16
+    group: Server
+    validation: { min: 1, max: 255 }
+    file: { path: server/user-data/config.ini, format: ini, section: network, key: maxplayers }
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player needs to join, written to default_password. Empty
+      leaves the server open. The panel stores it encrypted and redacts it from
+      previews and responses; the engine reads it from the file in the clear.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\s]*$'
+    file: { path: server/user-data/config.ini, format: ini, section: network, key: default_password, write_only: true }
+  - key: advertise
+    label: Advertise to the server list
+    description: >-
+      Whether the server registers itself with the master server, written to
+      advertise. Off keeps a private server out of the public browser.
+    type: bool
+    default: true
+    group: Network
+    file: { path: server/user-data/config.ini, format: ini, section: network, key: advertise }
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The interface the server socket binds to, written to listen_address.
+      0.0.0.0 is every interface; a host with several addresses names the one
+      its forwarding points at.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    validation:
+      max_length: 15
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+    file: { path: server/user-data/config.ini, format: ini, section: network, key: listen_address }
+  - key: pause_server_if_no_clients
+    label: Pause when empty
+    description: >-
+      Freezes the park while no player is connected, written to
+      pause_server_if_no_clients. The server keeps listening while paused.
+    type: bool
+    default: false
+    group: Session
+    file: { path: server/user-data/config.ini, format: ini, section: network, key: pause_server_if_no_clients }

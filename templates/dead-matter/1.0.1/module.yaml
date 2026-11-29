@@ -1,0 +1,485 @@
+schema: 1
+id: dead-matter
+name: "Dead Matter"
+version: 1.0.1
+homepage: https://store.steampowered.com/app/2184150/Dead_Matter/
+description: >-
+  Dead Matter dedicated server (SteamCMD app 2584780, a free Tool beside the
+  game, 2184150). QI Games ships the server as a 64-bit Windows binary only:
+  Steam's metadata lists app 2584780 as windows, and every published recipe runs
+  it through Wine or Proton on Linux. It runs natively on Windows and under Wine
+  on Linux — the panel prepends the wrapper and keeps the prefix inside the
+  instance — so the module claims both platforms from one launch line. SteamCMD
+  stages the server as its own DeadMatter/ tree at the instance root and the
+  launch line runs the shipping binary directly from
+  DeadMatter/Binaries/Win64 with the game and query ports, the bind address and
+  Unreal's console switches. The game writes its settings to
+  DeadMatter/Saved/Config/WindowsServer/Game.ini, one file whose sections are
+  Unreal classes, and every operator setting this module exposes is a key in it.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports app 2584780 with oslist windows and a single content depot,
+    2584781, which carries an x86_64 Windows PE; there is no arm64 build of the
+    server and no Linux build at all. An arm64 Windows host cannot run an
+    x86_64 binary, and an arm64 Linux host would need Wine plus an x86_64
+    emulation layer such as box64, which was neither attempted nor claimed.
+
+# App 2584780 is "Dead Matter Dedicated Server", type Tool, freetodownload=1, so
+# an anonymous SteamCMD login installs it. api.steamcmd.net/v1/info/2584780 read
+# 2026-11-18 (change 26583711, public build 13806553): depot 2584781 is the
+# content — public manifest gid 2359156144035797845, 4,447,989,312 bytes
+# compressed, 6,567,415,176 bytes installed — and depots 228988, 228989 and
+# 228990 are Steamworks shared depots borrowed from app 228980. The app's own
+# launch entry names DeadMatterServer.exe at the install root with -log; that
+# file is a launcher stub, and the server it starts is the shipping binary this
+# module runs instead (see runtime below).
+steam:
+  app_id: 2584780
+  install_dir: .
+
+install:
+  # Both steps force the Windows depots. The app is windows-only and its
+  # borrowed shared depots (228988/228989/228990) are too, but SteamCMD picks
+  # the host's own platform unless it is told otherwise: on a Linux host it
+  # would install the Linux Steamworks redistributables and no game content.
+  # AMP's template carries the same instruction as ForceDownloadPlatform=Windows
+  # on both stages; this module declares it per step because it has an explicit
+  # plan, and steam.force_platform only feeds the default step.
+  - { type: steamcmd, force_platform: windows }
+  # Valve's redistributable, app 1007: the Steamworks client libraries the
+  # server links against. Both independent server recipes for this title fetch
+  # it explicitly, and the Pelican egg's author reported the server would not
+  # run until it was installed. Both put the files beside the executable: AMP's
+  # update stage carries UpdateSourceTarget = .../DeadMatter/Binaries/Win64 and
+  # the egg installs the app into the same directory. A step's `target` is that
+  # directory — it replaces steam.install_dir for this step rather than nesting
+  # below it, so it is the whole path from the instance root — and a Windows
+  # loader, or Wine's, looks beside its own program before anywhere else.
+  - { type: steamcmd, app_id: 1007, force_platform: windows, target: DeadMatter/Binaries/Win64 }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+  # The update copy repeats the target: SteamCMD writes where it is told rather
+  # than moving what is already installed, so a bare app id here would leave a
+  # second copy at the instance root and update neither the first nor the one
+  # the server loads.
+  - { type: steamcmd, app_id: 1007, validate: true, force_platform: windows, target: DeadMatter/Binaries/Win64 }
+
+# Wine on Linux only: the same Windows build runs natively on Windows, so the
+# panel adds no wrapper there. Wine itself is the host's package, not something
+# the panel downloads; it probes `wine --version` after an install and before
+# every start, and reports `apt install wine` when the host lacks it.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # The shipping binary is the server. The app also ships DeadMatterServer.exe at
+  # the install root, which Steam's own launch entry names and the developer's
+  # setup note tells an operator to run; it is a launcher stub that starts this
+  # binary as a child, and a supervisor that talked to the stub would be
+  # signalling a process the game does not listen to. The Pelican egg's thread
+  # records the same split from the other side: running the root stub headless
+  # does not work, the binary under Binaries/Win64 does.
+  # The same Windows program on both platforms: on Linux the panel prepends
+  # `wine` and sets WINEPREFIX inside the instance, so the module names the
+  # program and never a wrapper.
+  executable: DeadMatter/Binaries/Win64/DeadMatterServer-Win64-Shipping.exe
+  windows_executable: DeadMatter/Binaries/Win64/DeadMatterServer-Win64-Shipping.exe
+  env:
+    # The server registers with Steam as the game, not as the dedicated-server
+    # tool app. The community template sets the same variable for the Wine lane;
+    # Steamworks reads it on any platform.
+    SteamAppId: "2184150"
+  args:
+    # The port the game binds, and the port Steam's A2S queries arrive on. All
+    # three public server recipes for this title pass them on the command line
+    # rather than through Engine.ini; the defaults declared below are the game's
+    # own documented ones, so a build that ignored a switch would still land on
+    # the declared number.
+    - "-port={{ .game_port }}"
+    - "-queryport={{ .query_port }}"
+    # The developer's own reference gives -multihome as the bind address switch.
+    # 0.0.0.0 is every interface, which is what a single-address host wants.
+    - "-multihome={{ .bind_address }}"
+    # Unreal's console switches: -stdout sends the log to the console the panel
+    # captures and -FullStdOutLogOutput keeps it unfiltered, which is what makes
+    # the readiness line below reach the panel.
+    - "-stdout"
+    - "-FullStdOutLogOutput"
+  stop:
+    # Windows has no SIGTERM: the supervisor delivers a stop to a console process
+    # as CTRL_BREAK to its process group, which is the close-the-console shape the
+    # community template asks for (its exit method is OS_CLOSE with a 30 s
+    # timeout). On Linux the signal reaches the `wine` process, and the panel
+    # then runs `wineserver -k` for the instance prefix, because Wine's server
+    # daemonises outside the process group and would otherwise leave the game
+    # holding its ports. No recipe documents a save-on-shutdown step, so a stop
+    # is not a save and the timeout only bounds how long the process is given
+    # before it is killed.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # UDP only. The game's traffic is Unreal's net driver and Steam's A2S query,
+  # both UDP; the community template declares both protocols on both numbers and
+  # one older setup guide tells an operator to forward TCP as well, but nothing
+  # in the game's own documentation names a TCP listener, so the module declares
+  # what it can stand behind. A host that wants the reference's wider forwarding
+  # rule can still add it.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Steam query, default: 27016, protocol: udp }
+
+# Readiness is the game's own Steam-registration line, the one the community
+# template's ready regex matches. No probe is declared: the query port answers
+# A2S in a normal deployment, but nobody has watched this module's instance
+# answer it, and a probe that never answers would hold a healthy server in
+# starting. The timeout is generous because the first start of a world does a
+# lot of loading — the developer's setup note tells an operator to give it ten
+# minutes.
+health:
+  type: none
+  log_pattern: 'LogOnline: STEAM: AUTH: Revoking all tickets'
+  ready_timeout: 10m
+
+console:
+  # The server reads admin and console commands on standard input; the community
+  # template declares a writeable console with STDIO as the admin method.
+  mode: stdin
+
+backup:
+  # The world, the settings it ran under and the player state all live under
+  # DeadMatter/Saved. The logs and crash dumps are what a restore does not need,
+  # and the game rewrites them anyway.
+  include:
+    - DeadMatter/Saved
+  exclude:
+    - DeadMatter/Saved/Logs
+    - DeadMatter/Saved/Crashes
+
+# No mods block. Steam's app metadata lists no Workshop for either app (no
+# workshopdepot, no Steam Workshop category), the server ships no mod loader and
+# its settings file has no ordered mod list, so there is no store to offer and no
+# activation step to manage. Files an operator installs by hand are still
+# visible in the Files tab.
+
+variable_groups:
+  - name: Server
+  - name: Rules
+  - name: World
+  - name: Spawning
+  - name: Enemies
+  - name: Network
+
+variables:
+  # Everything below is a key in
+  # DeadMatter/Saved/Config/WindowsServer/Game.ini. The file is not created by
+  # the install; the server writes it on its first run and reads it at every
+  # start, and the panel only ever writes the keys it declares here, so a hand
+  # edit, an admin line and a key the module does not expose all survive a save.
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server shows in Dead Matter's server browser. The game keeps
+      it in its own settings file; Steam's server list carries a soft limit of
+      255 characters.
+    type: string
+    required: true
+    default: "Dead Matter Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 255
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.DMGameSession, key: ServerName }
+
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player must type to join. Empty, the server is open; the
+      game stores it in clear text in the file on the host, and the panel masks
+      the field and writes it without reading it back.
+    type: password
+    group: Server
+    validation:
+      max_length: 255
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.DMGameSession, key: Password, write_only: true }
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      The text the server shows at character creation. It is one line in the
+      file, so a line break would end it early; write a long message as a single
+      line.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.DMGameSession, key: MOTD }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may be connected at once. The game publishes no cap of
+      its own: its reference configuration and the hosting providers that sell
+      this title use 36, and the field allows up to 100 because the panel's
+      bound is a sanity guard rather than a rule the game states. Every extra
+      player loads more of the map and more AI, so the server's memory is the
+      real limit.
+    type: int
+    default: 36
+    group: Server
+    validation:
+      min: 1
+      max: 100
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/Engine.GameSession, key: MaxPlayers }
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: pvp
+    label: Player against player damage
+    description: >-
+      On, players can hurt each other; off, no damage passes between players at
+      all. Off is a PvE server, and the setting covers the whole world, so it
+      takes a restart.
+    type: bool
+    default: true
+    group: Rules
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.DMGameSession, key: PVP }
+
+  - key: hardcore
+    label: Hardcore mode
+    description: >-
+      Turns on the game's hardcore rules for the whole server. The value is the
+      game's own settings key; the community template sends a -hardcore launch
+      flag instead, and the developer's reference documents only this key.
+    type: bool
+    default: false
+    group: Rules
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.DMGameSession, key: bIsHardcore }
+
+  - key: secure
+    label: VAC and EAC protection
+    description: >-
+      Turns Steam's anti-cheat on. The game's reference configuration ships it
+      off, which is what a server that does not trust the checks runs; turning it
+      on refuses a client Steam does not vouch for.
+    type: bool
+    default: false
+    group: Rules
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.DMGameSession, key: bVACSecure }
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: world_seed
+    label: World seed
+    description: >-
+      The seed the world is generated from. 0 is the game's own value; the same
+      seed on a fresh save gives the same world, and the reference notes it is
+      not used much.
+    type: int
+    default: 0
+    group: World
+    validation:
+      min: 0
+      max: 2147483647
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.DMGameSession, key: Seed }
+
+  - key: max_player_claims
+    label: Claims per player or group
+    description: >-
+      How many world claims one player or one group may hold. 3 is the value the
+      developer's reference records; 0 lets a group claim nothing.
+    type: int
+    default: 3
+    group: World
+    validation:
+      min: 0
+      max: 100
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.DMGameSession, key: MaxPlayerClaims }
+
+  - key: timescale
+    label: Day length scale
+    description: >-
+      How fast game time runs against real time: 5.5, the game's own default,
+      means one real second is 5.5 seconds in the world. It is a decimal, and
+      the schema has no decimal variable type, so the field is text with a
+      number check rather than a slider.
+    type: string
+    default: "5.5"
+    group: World
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.Agenda, key: Timescale }
+
+  - key: fall_damage_multiplier
+    label: Fall damage multiplier
+    description: >-
+      1.0 is the game's full fall damage, 0 is none at all, and 2 doubles it. A
+      decimal, written as text for the reason the day length is.
+    type: string
+    default: "1.0"
+    group: World
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.DMGameSession, key: FallDamageMultiplier }
+
+  # ---------------------------------------------------------------------------
+  # Spawning
+  # ---------------------------------------------------------------------------
+  - key: max_zombies
+    label: Zombie hard cap
+    description: >-
+      The absolute cap on infected on the server: at this number no more spawn.
+      2048 is the value the developer's reference records, and it is the setting
+      that costs the host most, because the horde is what keeps the CPU busy.
+    type: int
+    default: 2048
+    group: Spawning
+    validation:
+      min: 0
+      max: 20000
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.DMGameSession, key: MaxZombieCount }
+
+  - key: max_animals
+    label: Animal hard cap
+    description: >-
+      The same cap for animals. 100 is the value the developer's reference
+      records.
+    type: int
+    default: 100
+    group: Spawning
+    validation:
+      min: 0
+      max: 20000
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.DMGameSession, key: MaxAnimalCount }
+
+  - key: max_bandits
+    label: Bandit hard cap
+    description: >-
+      The same cap for the human NPCs that are not in a safe zone. 256 is the
+      value the developer's reference records.
+    type: int
+    default: 256
+    group: Spawning
+    validation:
+      min: 0
+      max: 20000
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.DMGameSession, key: MaxBanditCount }
+
+  - key: zombie_spawn_multiplier
+    label: Zombie spawn multiplier
+    description: >-
+      How much more often the world spawns infected than usual. 1.0 is the
+      normal rate; it multiplies the spawn attempt, and the hard cap above still
+      limits the total.
+    type: string
+    default: "1.0"
+    group: Spawning
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.GlobalAISpawner, key: ZombieSpawnMultiplier }
+
+  - key: animal_spawn_multiplier
+    label: Animal spawn multiplier
+    description: >-
+      The same multiplier for animals. 1.0 is the normal rate.
+    type: string
+    default: "1.0"
+    group: Spawning
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.FlockSpawner, key: AnimalSpawnMultiplier }
+
+  # ---------------------------------------------------------------------------
+  # Enemies
+  # ---------------------------------------------------------------------------
+  - key: zombie_attack_multiplier
+    label: Zombie damage multiplier
+    description: >-
+      How hard the infected hit: 1.0 is normal and 0 turns their damage off
+      entirely, which the developer's reference documents as the way to make a
+      threats-only world.
+    type: string
+    default: "1.0"
+    group: Enemies
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.ZombiePawn, key: AttackMultiplier }
+
+  - key: zombie_defense_multiplier
+    label: Zombie toughness multiplier
+    description: >-
+      How much punishment the infected soak up: 1.0 is normal and 0 makes them
+      die to one hit. It is a decimal, written as text for the same reason as
+      the other multipliers.
+    type: string
+    default: "1.0"
+    group: Enemies
+    validation:
+      max_length: 8
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file: { path: DeadMatter/Saved/Config/WindowsServer/Game.ini, format: ini, section: /Script/DeadMatter.ZombiePawn, key: DefenseMultiplier }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The address the server binds and advertises its sockets on, passed to the
+      game as -multihome on the launch line. 0.0.0.0 is every interface, which
+      is what a host with one address wants; a machine with several can name the
+      one its port forwarding points at. This is the one setting the module
+      sends as an argument rather than into the settings file, because the
+      developer's reference documents it as a launch switch.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    flag: "-multihome"
+    validation:
+      max_length: 15
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+
+# DeadMatter/Saved/Config/WindowsServer/Game.ini is the one settings file. It is
+# an Unreal ini: [section] headers that name the game's own classes, one key per
+# line, and booleans the game accepts as true/false. The panel matches section
+# names without regard to case, so a header the game capitalises differently is
+# edited rather than duplicated, and a save writes only the keys declared above.
+#
+# Not exposed, and why:
+#   Admins and SuperAdmins are lists of SteamIDs written as one repeated key per
+#   entry (by the developer's reference as Admins=..., by older guides as
+#   +Admins=...). This schema binds one key per variable and edits the last
+#   declaration of a repeated key, so exposing either would rewrite one line and
+#   leave the rest — the repeated-key gap ARK: Survival Evolved records against
+#   G0. ServerTags is the same shape and is left out for the same reason.
+#
+#   WhitelistActive is a switch whose list (Whitelist) has the same repeated-key
+#   shape. Turning it on with no way to write the list would lock every player
+#   out, so neither is exposed.
+#
+#   bFirstPersonOnly is in the file and the developer's reference documents it as
+#   having no gameplay effect, so a page that offered it would be a control that
+#   does nothing.
+#
+#   [Steam] Port, SteamPort and SteamQueryPort, and Engine.ini's [URL] Port and
+#   [OnlineSubsystemSteam] GameServerQueryPort are the file-side way to set the
+#   numbers this module passes on the launch line. A number has one authority:
+#   the port allocation is written into the arguments, and writing it into a
+#   second place as well is how the two drift apart.

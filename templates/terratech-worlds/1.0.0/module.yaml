@@ -1,0 +1,509 @@
+schema: 1
+id: terratech-worlds
+name: "TerraTech Worlds"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/2313330/TerraTech_Worlds/
+description: >-
+  TerraTech Worlds' dedicated server (free Steam Tool 2533070 beside game
+  2313330) under the panel's Wine lane on Linux and natively on Windows. The
+  Tool's content depot is a 64-bit Windows Unreal Engine 5 server,
+  TT2/Binaries/Win64/TT2Server-Win64-Shipping.exe, so the install forces the
+  Windows depot on both hosts. On Linux the runtime declaration carries both the
+  X display the vendor's recipe wraps in xvfb-run and the one Windows component
+  its recipe installs, the Visual C++ 2022 redistributable, which the panel
+  applies to the prefix with a pinned winetricks before the first start. The
+  server reads one JSON object, dedicated_server_config.json, at the instance
+  root: the module splices the members it declares, so the world's planet
+  settings, the backup policy and the socket survive a save member by member.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 2533070's content depot 2533071 is a 64-bit Windows PE build
+    (oslist windows, osarch 64) and the app borrows only the Steamworks depots.
+    There is no arm64 server, no arm64 Windows host in the estate, and an arm64
+    Linux host would need Wine plus an x86_64 emulation layer such as box64
+    under a build that was never tested that way. No arm64 platform is claimed.
+
+# App 2533070 is "TerraTech Worlds Dedicated Server", type Tool,
+# freetodownload 1, so an anonymous SteamCMD login installs it beside game
+# 2313330. api.steamcmd.net/v1/info/2533070 read 2026-11-21: content depot
+# 2533071 (public, oslist windows, osarch 64) is 6,225,612,967 bytes and the
+# app borrows the Windows Steamworks depot 1004 (67,863,136 bytes), so a
+# Windows install measures 6,293,476,103 bytes - a host needs about 9.5 GB free
+# by the 1.5x rule.
+steam:
+  app_id: 2533070
+  install_dir: .
+install:
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# The vendor recipe runs the Windows server under xvfb-run wine and installs the
+# Visual C++ 2022 runtime into the prefix with winetricks before the first
+# start. Both facts are declarations here: the supervisor seats the display and
+# the panel applies the component with its pinned winetricks.
+runtimes:
+  - kind: wine
+    display: xvfb
+    platforms: [linux-amd64]
+    prefix:
+      components: [vcrun2022]
+
+runtime:
+  executable: TT2/Binaries/Win64/TT2Server-Win64-Shipping.exe
+  windows_executable: TT2/Binaries/Win64/TT2Server-Win64-Shipping.exe
+  working_dir: .
+  env:
+    # Steamworks registers the server as the game, not as the Tool that carries
+    # the depot. The vendor template sets the same id.
+    SteamAppId: "2313330"
+    WINEDEBUG: "-all"
+  args:
+    # The UE5 project name, then the vendor's two logging switches. The server
+    # reads nothing else from the command line; every setting is in the JSON
+    # config file.
+    - TT2
+    - -stdout
+    - -FullStdOutLogOutput
+  stop:
+    # The vendor's own exit string is `exit` on a writable console and its exit
+    # method is an OS close; the panel's SIGTERM is the same door and does not
+    # depend on the console.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # One UDP socket carries the game. The vendor's template declares the same
+  # single socket and nothing else, and the launch line names no number: the
+  # allocation reaches the server through dedicated_server_config.json.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+
+# The engine prints this once a level is up for play; it is the vendor
+# template's ready expression. A first start generates the world, so the gate
+# waits up to fifteen minutes.
+health:
+  type: none
+  log_pattern: '^\[[0-9.]{1,}-[0-9:]{1,}\]\[[0-9 ]+\]LogWorld: Bringing up level for play took: [0-9.]+$'
+  ready_timeout: 15m
+
+console:
+  # The vendor's admin method is STDIO with a writable console.
+  mode: stdin
+
+backup:
+  # The settings file and the world the server writes beside it.
+  include:
+    - dedicated_server_config.json
+    - TT2/Saved
+  exclude:
+    - TT2/Saved/Logs
+
+variable_groups:
+  - name: Network
+  - name: Server
+  - name: Planet
+  - name: Survival
+  - name: Tech
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: game_socket
+    label: Game port
+    description: >-
+      The UDP socket the server advertises, written to Port in
+      dedicated_server_config.json. The vendor's field is hidden in its own
+      form because it is always the allocation.
+    type: int
+    group: Network
+    port: game
+    file:
+      path: dedicated_server_config.json
+      format: json
+      key: Port
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once, written to SlotCount. The
+      vendor's own range is 1 to 8.
+    type: int
+    default: 8
+    group: Server
+    validation: { min: 1, max: 8 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      key: SlotCount
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must type to join, written to Password. Empty leaves
+      the server open, which is the vendor's default. The panel masks the field
+      and never echoes the stored value.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: dedicated_server_config.json
+      format: json
+      key: Password
+      write_only: true
+  - key: max_backup_count
+    label: Backups kept
+    description: >-
+      How many server-made backups are kept, written to MaxBackupCount. 0 turns
+      the server's own backups off; the panel's backup is a separate job.
+    type: int
+    default: 25
+    group: Server
+    validation: { min: 0, max: 1000 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      key: MaxBackupCount
+  - key: backup_interval
+    label: Backup interval (seconds)
+    description: >-
+      Seconds between the server's own backups, written to BackupInterval. The
+      vendor's default is 3600.
+    type: int
+    default: 3600
+    group: Server
+    validation: { min: 0, max: 86400 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      key: BackupInterval
+
+  # ---------------------------------------------------------------------------
+  # Planet
+  # ---------------------------------------------------------------------------
+  - key: replace_planet_settings
+    label: Use the settings below
+    description: >-
+      Whether the server replaces the planet's own settings with the
+      PlanetSettings object this form writes, written to ReplacePlanetSettings.
+      The vendor's template always writes true; turning it off makes the planet
+      use its generated defaults and every field below inert.
+    type: bool
+    default: true
+    group: Planet
+    file:
+      path: dedicated_server_config.json
+      format: json
+      key: ReplacePlanetSettings
+  - key: planet_customised
+    label: Planet marked as customised
+    description: >-
+      Whether the planet is flagged as customised, written to
+      PlanetSettings.IsCustomised. The vendor's template always writes true.
+    type: bool
+    default: true
+    group: Planet
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings
+      key: IsCustomised
+  - key: day_length
+    label: Day length (seconds)
+    description: >-
+      The length of one day cycle in seconds, written to
+      PlanetSettings.Details.DayLength. The vendor's choices are 1200 (20
+      minutes), 1800, 2700, 3600, 7200 and 14400.
+    type: int
+    default: 1200
+    group: Planet
+    validation: { min: 300, max: 86400 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: DayLength
+  - key: weather_events
+    label: Weather frequency
+    description: >-
+      Multiplies how often inhospitable weather occurs, written to
+      PlanetSettings.Details.WeatherEvents. The vendor's choices are 0.5 (low),
+      1 (normal) and 2 (high).
+    type: decimal
+    default: 1.0
+    group: Planet
+    validation: { min: 0.1, max: 5 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: WeatherEvents
+  - key: hazard_targeting
+    label: Natural hazard targeting
+    description: >-
+      What natural hazards aim at, written to
+      PlanetSettings.Details.HazardTargetingMode: 0 for no techs, 1 for player
+      techs, 3 for player and enemy techs.
+    type: int
+    default: 1
+    group: Planet
+    validation: { min: 0, max: 3 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: HazardTargetingMode
+  - key: resource_toughness
+    label: Resource toughness
+    description: >-
+      Multiplies the health of flora and mineral deposits, written to
+      PlanetSettings.Details.ResourceToughness. The vendor's choices are 0.7,
+      1 and 1.5.
+    type: decimal
+    default: 1.0
+    group: Planet
+    validation: { min: 0.1, max: 5 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: ResourceToughness
+  - key: resource_yield
+    label: Resource yield
+    description: >-
+      Multiplies what flora and mineral deposits give, written to
+      PlanetSettings.Details.ResourceYield. The vendor's choices are 0.5, 1, 2
+      and 3.
+    type: decimal
+    default: 1.0
+    group: Planet
+    validation: { min: 0.1, max: 5 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: ResourceYield
+
+  # ---------------------------------------------------------------------------
+  # Survival
+  # ---------------------------------------------------------------------------
+  - key: enemy_danger_level
+    label: Enemy danger level
+    description: >-
+      How hard enemy techs are, written to
+      PlanetSettings.Details.EnemyDangerLevel: 0 tame, 1 normal, 2 dangerous, 3
+      savage.
+    type: int
+    default: 1
+    group: Survival
+    validation: { min: 0, max: 3 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: EnemyDangerLevel
+  - key: enemy_respawn_rate
+    label: Enemy respawn rate
+    description: >-
+      How quickly enemies respawn, written to
+      PlanetSettings.Details.EnemyRespawnRate: 0 never, 0.5 slow, 1 normal, 2
+      fast, 3 extreme.
+    type: decimal
+    default: 1.0
+    group: Survival
+    validation: { min: 0, max: 3 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: EnemyRespawnRate
+  - key: enemy_block_drop_rate
+    label: Enemy block drop rate
+    description: >-
+      How often enemy blocks fall instead of being destroyed, written to
+      PlanetSettings.Details.EnemyBlockDropRate.
+    type: decimal
+    default: 1.0
+    group: Survival
+    validation: { min: 0, max: 2 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: EnemyBlockDropRate
+
+  # ---------------------------------------------------------------------------
+  # Tech
+  # ---------------------------------------------------------------------------
+  - key: structures_require_power
+    label: Structures need power
+    description: >-
+      Whether structures that take power need a generator to operate, written to
+      PlanetSettings.Details.StructuresRequirePower.
+    type: bool
+    default: true
+    group: Tech
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: StructuresRequirePower
+  - key: structure_power_generation
+    label: Power generation multiplier
+    description: >-
+      Multiplies the power generators, solar panels and other producers make,
+      written to PlanetSettings.Details.StructurePowerGeneration. The vendor's
+      choices are 1, 1.5 and 2.
+    type: decimal
+    default: 1.0
+    group: Tech
+    validation: { min: 0.1, max: 10 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: StructurePowerGeneration
+  - key: block_licensing
+    label: Blocks need licensing
+    description: >-
+      Whether blocks must be licensed before they can be stored in the tech
+      yard, written to PlanetSettings.Details.BlockLicensingEnabled.
+    type: bool
+    default: true
+    group: Tech
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: BlockLicensingEnabled
+  - key: blocks_globally_accessible
+    label: Blocks available away from the yard
+    description: >-
+      Whether players can reach their blocks when the tech is away from the tech
+      yard, written to PlanetSettings.Details.BlocksGloballyAccessible.
+    type: bool
+    default: false
+    group: Tech
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: BlocksGloballyAccessible
+  - key: player_tech_power_regen
+    label: Tech power regeneration
+    description: >-
+      Multiplies how fast a player's tech regenerates power, written to
+      PlanetSettings.Details.PlayerTechPowerRegen. The vendor's choices are 1
+      and 2.
+    type: decimal
+    default: 1.0
+    group: Tech
+    validation: { min: 0.1, max: 10 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: PlayerTechPowerRegen
+  - key: player_tech_auto_repair
+    label: Tech auto-repair
+    description: >-
+      How fast a tech repairs minor damage, written to
+      PlanetSettings.Details.PlayerTechAutoRepair: 0 off, 0.75 slow, 1 normal,
+      1.5 fast.
+    type: decimal
+    default: 1.0
+    group: Tech
+    validation: { min: 0, max: 10 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: PlayerTechAutoRepair
+  - key: player_tech_repair_charges
+    label: Cab repair charges
+    description: >-
+      The base number of cab repairs, written to
+      PlanetSettings.Details.PlayerTechRepairCharges. The vendor's range is 0 to
+      6.
+    type: int
+    default: 3
+    group: Tech
+    validation: { min: 0, max: 6 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: PlayerTechRepairCharges
+  - key: player_tech_limit
+    label: Reactor capacity
+    description: >-
+      Multiplies a cab's reactor capacity, written to
+      PlanetSettings.Details.PlayerTechLimit. The vendor's choices are 1, 1.1,
+      1.25, 1.5, 2 and 500002 for infinite.
+    type: decimal
+    default: 1.0
+    group: Tech
+    validation: { min: 0.1, max: 500002 }
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: PlayerTechLimit
+  - key: player_tech_uses_power
+    label: Energy weapons need power
+    description: >-
+      Whether energy weapons drain battery power and recharge, written to
+      PlanetSettings.Details.PlayerTechUsesPower.
+    type: bool
+    default: true
+    group: Tech
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: PlayerTechUsesPower
+  - key: player_unlimited_ammo
+    label: Unlimited ammo
+    description: >-
+      Whether ammo is unlimited, written to
+      PlanetSettings.Details.PlayerUnlimitedAmmo.
+    type: bool
+    default: false
+    group: Tech
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: PlayerUnlimitedAmmo
+  - key: player_unlimited_booster_fuel
+    label: Unlimited booster fuel
+    description: >-
+      Whether booster fuel is unlimited, written to
+      PlanetSettings.Details.PlayerUnlimitedBoosterFuel.
+    type: bool
+    default: false
+    group: Tech
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: PlayerUnlimitedBoosterFuel
+  - key: player_unlimited_other_consumables
+    label: Unlimited other consumables
+    description: >-
+      Whether other consumables are unlimited, written to
+      PlanetSettings.Details.PlayerUnlimitedOtherConsumables.
+    type: bool
+    default: false
+    group: Tech
+    file:
+      path: dedicated_server_config.json
+      format: json
+      section: PlanetSettings.Details
+      key: PlayerUnlimitedOtherConsumables

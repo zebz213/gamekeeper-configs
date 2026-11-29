@@ -1,0 +1,396 @@
+schema: 1
+id: rising-world-unity-version
+name: Rising World (Unity Version)
+version: 1.0.1
+homepage: https://www.rising-world.net/
+description: >-
+  Rising World dedicated server, installed from the free Steam Tool app 339010
+  (parent game 324080). SteamCMD writes the Unity build, its managed and native
+  libraries and the game's own data into 339010/, and one 2.6 GB Linux depot
+  beside the 111 MB borrowed Steam library depot covers the whole install, so a
+  host needs about 4.5 GB free. The server takes three sockets - the game port,
+  the HTTP query listener one number below it and the RCON listener two below
+  it - and the game port and the RCON port are passed on the command line as
+  +Key=Value tokens while the file the game owns, server.properties, carries the
+  same two numbers plus every operator setting. Readiness is the server's own
+  "Server started" line.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 339010 ships a Linux depot (339013) and a Windows depot (339012), both
+    x86-64 Unity builds, and no arm64 depot. No arm64 host was tried, so this
+    module claims none.
+
+# Read from api.steamcmd.net/v1/info/339010 on 2026-11-18: type Tool ("Rising
+# World Dedicated Server"), parent game 324080, public build 25272057. Depots:
+#   339011  shared content (no oslist)                    5
+#   339012  windows                          2,654,333,909
+#   339013  linux                            2,577,692,417
+#   1006    borrowed linux library depot of app 1007  111,284,048
+#   1004    borrowed windows library depot of app 1007  67,863,136
+# A Linux install therefore measures 339011 + 339013 + 1006 = 2,688,976,470
+# bytes - the catalogue figure - and a Windows install 2,722,197,050. The Tool
+# is freetodownload, so an anonymous SteamCMD login installs it. Nothing was
+# installed here (rendered tier): the facts come from the community template and
+# the depot metadata.
+#
+# The app also publishes a `java` branch (the pre-Unity server) and three
+# `unity_previous*` branches. This module installs the public branch only; an
+# operator who upgrades an older world has to run the game's own conversion,
+# which the page says.
+steam:
+  app_id: 339010
+  install_dir: "339010"
+
+install:
+  - { type: steamcmd, app_id: 339010 }
+update:
+  - { type: steamcmd, app_id: 339010, validate: true }
+
+runtime:
+  # The Unity player itself: RisingWorldServer.x64 on Linux, the .exe on
+  # Windows. Both sit at the top of 339010/.
+  executable: 339010/RisingWorldServer.x64
+  windows_executable: 339010/RisingWorldServer.exe
+  # server.properties, the plugins directory and the world folders all resolve
+  # against 339010/, so that is where the process starts.
+  working_dir: "339010"
+  env:
+    # The Unity build dlopens its own native libraries from linux64/ and the
+    # install root, which a Linux loader does not search on its own. .install_dir
+    # is the instance root, so the Tool's tree is its /339010.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/339010/linux64:{{ .install_dir }}/339010"
+    # The Tool is not a game: the process joins Steam's session as the game it
+    # serves, app 324080.
+    SteamAppId: "324080"
+  args:
+    # The two sockets the game lets the launch line move, in the vendor's own
+    # +Key=Value shape. Everything else is read from server.properties.
+    - "+Server_Port={{ .game_port }}"
+    - "+RCON_Port={{ .rcon_port }}"
+    # Bind every interface; the host's firewall decides who may reach it. The
+    # vendor template passes this for the same reason.
+    - "+Server_IP=0.0.0.0"
+  stop:
+    # The server handles SIGTERM, saves the world and closes the database; the
+    # timeout only covers a process that stopped answering.
+    signal: SIGTERM
+    timeout: 45s
+
+ports:
+  # Three sockets, and the vendor template marks the first one "Both": the
+  # server takes game traffic on UDP 4255 and answers on the TCP side of the same
+  # number, so both protocols are declared - the schema carries one protocol per
+  # key.
+  - { key: game, label: Game traffic, protocol: udp, default: 4255 }
+  - { key: game_tcp, label: "Game port, TCP side", protocol: tcp, default: 4255 }
+  # The HTTP query listener and the RCON listener count down from the game port:
+  # query = port - 1, RCON = port - 2. Neither number can be moved by the launch
+  # line, so the query socket is declared with its default written out and only
+  # RCON gets a command-line token.
+  - { key: query, label: HTTP query, protocol: tcp, default: 4254 }
+  - { key: rcon, label: RCON, protocol: tcp, default: 4253 }
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Access
+  - name: RCON
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every variable in this group is one line in server.properties, a flat
+  # key=value file the game writes itself: it ships no such file, so the panel
+  # creates it from these declarations and the game reads it on the next start.
+  # The two ports are declared here as well as on the launch line, so a save and
+  # a start cannot drift them apart.
+  # ---------------------------------------------------------------------------
+  - key: listen
+    label: Game port
+    description: >-
+      The UDP socket the game listens on, written to server.properties as
+      Server_Port and repeated on the launch line as +Server_Port. The query
+      listener and the RCON listener are the next two numbers below it, which
+      the server derives itself. The panel's port allocation is the only number:
+      the field is read-only.
+    type: int
+    group: Server
+    port: game
+    file: { path: 339010/server.properties, format: kvp, key: Server_Port }
+
+  - key: rcon_listen
+    label: RCON port
+    description: >-
+      The TCP RCON listener, written to server.properties as RCON_Port and
+      repeated on the launch line as +RCON_Port. The vendor's own value is two
+      below the game port; the panel's allocation is the only number here.
+    type: int
+    group: RCON
+    port: rcon
+    file: { path: 339010/server.properties, format: kvp, key: RCON_Port }
+
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the game's own browser and in Steam's server
+      list. Written to server.properties as Server_Name.
+    type: string
+    required: true
+    default: Rising World server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: 339010/server.properties, format: kvp, key: Server_Name }
+
+  - key: server_description
+    label: Server description
+    description: >-
+      Text the server browser shows when the entry is selected. Empty is the
+      vendor's default. Written to server.properties as Server_Description.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 4096
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: 339010/server.properties, format: kvp, key: Server_Description }
+
+  - key: listed
+    label: Show in the server list
+    description: >-
+      Publish the server to Steam's server browser. True is the vendor's value;
+      False still accepts direct connections. Spelled True or False because that
+      is how the file writes a boolean. Written to server.properties as
+      Server_Visible.
+    type: select
+    default: "True"
+    group: Server
+    options: ["True", "False"]
+    file: { path: 339010/server.properties, format: kvp, key: Server_Visible }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits. The game has no key for this in
+      server.properties and no flag for it on the launch line, so the panel
+      stores the value and shows it; the vendor template's ceiling is 64.
+    type: int
+    default: 64
+    group: Server
+    validation: { min: 1, max: 200 }
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: world_name
+    label: World name
+    description: >-
+      World folder the server loads, and the one it creates when it does not
+      exist yet. Written to server.properties as World_Name.
+    type: string
+    required: true
+    default: New World
+    group: World
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: 339010/server.properties, format: kvp, key: World_Name }
+
+  - key: world_seed
+    label: World seed
+    description: >-
+      Seed used when the world is created for the first time. Empty is the
+      vendor's value and means a random seed. It has no effect on a world that
+      already exists. Written to server.properties as World_Seed.
+    type: string
+    default: ""
+    group: World
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: 339010/server.properties, format: kvp, key: World_Seed }
+
+  - key: world_game_mode
+    label: World game mode
+    description: >-
+      Game mode a new world starts in; the vendor's value is Survival. Written
+      to server.properties as World_GameMode.
+    type: select
+    default: Survival
+    group: World
+    options: [Survival, Creative]
+    file: { path: 339010/server.properties, format: kvp, key: World_GameMode }
+
+  - key: pve
+    label: Advertise PvE
+    description: >-
+      Mark the server as PvE in the browser. True is the vendor's value. The
+      label sits beside the entry and does not change the gameplay rules.
+      Written to server.properties as Settings_PvE.
+    type: select
+    default: "True"
+    group: World
+    options: ["True", "False"]
+    file: { path: 339010/server.properties, format: kvp, key: Settings_PvE }
+
+  - key: pvp
+    label: Advertise PvP
+    description: >-
+      Mark the server as PvP in the browser. True is the vendor's value. Like
+      the PvE label it is advertisement only. Written to server.properties as
+      Settings_PvP.
+    type: select
+    default: "True"
+    group: World
+    options: ["True", "False"]
+    file: { path: 339010/server.properties, format: kvp, key: Settings_PvP }
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Server password
+    description: >-
+      Password a player must type to join; an empty value leaves the server open
+      and is the vendor's default. Written to server.properties as
+      Server_Password, which the game keeps in clear text and the panel masks.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: 339010/server.properties, format: kvp, key: Server_Password, write_only: true }
+
+  - key: admins
+    label: Server admins
+    description: >-
+      Semicolon-separated UIDs of the players who administrate the server.
+      Empty is the vendor's default. Written to server.properties as
+      Server_Admins.
+    type: string
+    default: ""
+    group: Access
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: 339010/server.properties, format: kvp, key: Server_Admins }
+
+  - key: use_whitelist
+    label: Enable the whitelist
+    description: >-
+      Accept only the UIDs listed in the whitelist file. False is the vendor's
+      value. Written to server.properties as Server_UseWhitelist.
+    type: select
+    default: "False"
+    group: Access
+    options: ["True", "False"]
+    file: { path: 339010/server.properties, format: kvp, key: Server_UseWhitelist }
+
+  # ---------------------------------------------------------------------------
+  # RCON
+  # ---------------------------------------------------------------------------
+  - key: rcon_enabled
+    label: Enable RCON
+    description: >-
+      Start the RCON listener on the RCON port. True is the vendor's value; with
+      it off the allocated port answers nothing. Written to server.properties as
+      RCON_Enabled.
+    type: select
+    default: "True"
+    group: RCON
+    options: ["True", "False"]
+    file: { path: 339010/server.properties, format: kvp, key: RCON_Enabled }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password RCON clients send. The vendor's template generates a six-digit
+      one; the field is required because the listener refuses a login without
+      it. Written to server.properties as RCON_Password, so the process table
+      never shows it.
+    type: password
+    required: true
+    group: RCON
+    validation:
+      min_length: 6
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: 339010/server.properties, format: kvp, key: RCON_Password, write_only: true }
+
+  - key: rcon_whitelist
+    label: RCON allow list
+    description: >-
+      Semicolon-separated addresses allowed to reach the RCON listener. Empty is
+      the vendor's default and leaves it reachable wherever the firewall allows.
+      Written to server.properties as RCON_WhitelistIP.
+    type: string
+    default: ""
+    group: RCON
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: 339010/server.properties, format: kvp, key: RCON_WhitelistIP }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: framerate
+    label: Target framerate
+    description: >-
+      Framerate the server's main thread aims for; the vendor's value is 60.
+      Written to server.properties as Server_Framerate.
+    type: int
+    default: 60
+    group: Launch
+    validation: { min: 10, max: 240 }
+    file: { path: 339010/server.properties, format: kvp, key: Server_Framerate }
+
+# server.properties is the game's own file and the source of truth for every key
+# above that names it; a save edits that one value in place, so the game's
+# comments, key order and every key the module does not declare survive. The
+# depot ships no copy of the file, so the panel creates it from these
+# declarations on create, install and start; from the second start on, the file
+# the game rewrites is the one the page reads.
+
+health:
+  # The server prints its own line once the world is loaded and its sockets are
+  # open; the game answers no A2S or FEX query to probe instead.
+  type: none
+  log_pattern: "Server started"
+  interval: 5s
+  ready_timeout: 10m
+
+console:
+  # Unity reads commands from standard input when Server_Input is True, which is
+  # the vendor default, and answers on standard output.
+  mode: stdin
+
+backup:
+  # The world is the save; 339010/ also carries the engine, which SteamCMD
+  # restores on update, so only the world folders, the settings file, the plugin
+  # directory and the permission lists are kept.
+  include:
+    - 339010/server.properties
+    - 339010/Worlds
+    - 339010/plugins
+    - 339010/permissions
+  exclude:
+    - 339010/logs
+
+mods:
+  # Rising World loads Java plugins from 339010/plugins and keeps no activation
+  # list this schema binds: the jar in the directory is the activation. The
+  # module declares the manual source only, so the Mods view shows what is
+  # installed without an order.
+  loader: none
+  sources:
+    - provider: manual
+      label: Upload a plugin jar

@@ -1,0 +1,416 @@
+schema: 1
+id: scp-secret-laboratory
+name: "SCP: Secret Laboratory"
+version: 1.0.0
+description: >-
+  SCP: Secret Laboratory dedicated server (SteamCMD app 996560; the game itself
+  is app 700330). Northwood Studios ships a native x86_64 Linux server —
+  LocalAdmin, started directly, with no Mono and no display — and a Windows
+  LocalAdmin.exe built from the same source. The server keeps its configuration
+  in a directory named after the port it runs on, so the module launches it with
+  two measured arguments that make that directory fixed and inside the
+  instance: `hoster_policy.txt` with `gamedir_for_configs: true` moves
+  LocalAdmin's own state (LabAPI, logs, internal caches, the EULA record) under
+  the instance's AppData, and `-configpath config` moves the game's config
+  files — the gameplay settings, the remote-admin list and the ban lists — to
+  `config/`. Without them both trees live under the service account's home,
+  outside the instance; docs/games/scp-secret-laboratory.md carries the
+  measurements. One number carries both protocols: the game and the server list
+  answer UDP, and the optional admin query answers TCP once it is enabled with
+  a password. The first start asks the operator to accept the SCP:SL EULA in
+  the console, and nothing starts until it is answered.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports the dedicated-server tool as x86_64 only: the two content
+    depots are the Linux x86_64 build (996562) and the Windows x86_64 build
+    (996561), and no arm64 depot exists. Nothing here was tried on an arm64
+    host, and the module claims no arm64 platform.
+
+# SteamCMD installs the depot's contents at the top of the instance directory on
+# both platforms: the Linux depot writes LocalAdmin, SCPSL.x86_64 and linux64/
+# there, and the Windows depot writes LocalAdmin.exe and its DLLs beside them.
+# No force_platform is needed: each host gets its own depot from the one tool
+# application, which is why the same app id serves both lanes.
+steam:
+  app_id: 996560
+  install_dir: .
+
+runtime:
+  executable: LocalAdmin
+  windows_executable: LocalAdmin.exe
+  # The port is a positional argument: LocalAdmin 7777 starts a session for
+  # that port and names its config directory after it. Everything after `--`
+  # goes to the game process, which is where -configpath is read (measured:
+  # the game then reports "Config files loaded from config/").
+  args:
+    - "{{ .game_port }}"
+    # Vendor-measured switches. --useDefault loads the server without the
+    # interactive first-run wizard; --skipHomeCheck removes the permission
+    # check on the service account's home, which a panel-owned account need
+    # not pass; --noSetCursor stops LocalAdmin emitting terminal cursor
+    # escapes into the captured console.
+    - --useDefault
+    - --skipHomeCheck
+    - --noSetCursor
+    - --
+    # A game-side switch: no crash dialogs, which a headless server cannot
+    # show. -configpath is the game's own argument (found in the game assembly
+    # and confirmed on the host): it pins the config directory instead of
+    # letting LocalAdmin derive config/<port>/, so the settings bindings below
+    # have one stable path instead of one path per port.
+    - -silent-crashes
+    - -configpath
+    - config
+  env:
+    # LocalAdmin runs the game from the instance root and the depot keeps its
+    # Steam client libraries in linux64/. The vendor template sets the same
+    # path. The server also starts without it (measured), but the player
+    # authentication path through steamclient.so is the reason the vendor sets
+    # it, so the module keeps it.
+    LD_LIBRARY_PATH: "./linux64"
+    # The server authenticates as the *game's* app id 700330, not the server
+    # tool's 996560. The vendor template sets this variable, and it is what
+    # makes the server list entry and player authentication work.
+    SteamAppId: "700330"
+  stop:
+    # LocalAdmin has a real console: `exit` shuts the session and the game down
+    # in order (measured, including from the panel's one-line path). SIGINT is
+    # the fallback — LocalAdmin turns it into the same shutdown — and the
+    # timeout covers the game's own "Broadcasting server shutdown" step.
+    command: exit
+    signal: SIGINT
+    timeout: 30s
+
+# One number, two protocols: 7777 UDP is the game and the server list, 7777 TCP
+# is the admin query socket once enable_query is set with a password of at
+# least 8 characters (measured: "Query bind endpoint 1 set to 0.0.0.0:7777",
+# "Starting query server on port 7777 TCP"). The query follows the game port
+# because query_port_shift stays at its default 0, so both declarations carry
+# one default and the panel opens both protocols on the allocated number.
+ports:
+  - { key: game, label: Game and server list (UDP), default: 7777, protocol: udp }
+  - { key: query, label: "Admin query (TCP, on the game number)", default: 7777, protocol: tcp }
+
+# Files rendered whole on every start. The policy is the reason the instance
+# directory is self-contained: with it LocalAdmin resolves every path it owns
+# under <instance>/AppData instead of the service account's ~/.config. It is
+# rendered rather than seeded, because a missing policy silently moves the
+# server's state back to the home directory.
+config:
+  - path: hoster_policy.txt
+    template: |
+      gamedir_for_configs: true
+  # A seed, not a whole-file render: the panel creates the file (and its
+  # directory) if it is missing, then writes every declared key into it before
+  # the first start — the "seed" branch of the provision path does that, and a
+  # game with no file at all would otherwise start from its own `default`
+  # values and only learn the module's on the first save. The game's config
+  # validator adds the keys the module does not declare.
+  - path: config/config_gameplay.txt
+    only_if_missing: true
+    template: |
+      # Created by Gamekeeper; the panel writes the keys it manages and the game
+      # adds the rest on its first start.
+
+install:
+  # The game's config directory must exist before the first settings save:
+  # the panel writes a bound file into it, and the game creates its own file
+  # there only at the first start. mkdir is idempotent, so an install over an
+  # existing tree is harmless.
+  - { type: mkdir, path: config }
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  # LocalAdmin's console is stdin: it prints its log to stdout and reads
+  # commands such as `help`, `restart` and `exit` from stdin. The first start
+  # also asks the EULA question here, which is why the mode is not none.
+  mode: stdin
+
+health:
+  # The measured readiness line is "[<date>] Waiting for players..." — printed
+  # once the facility scene has loaded and the round loop has started, about 13
+  # seconds after the process starts on a warm host. No probe is declared: the
+  # game speaks no A2S, and the TCP query port is closed while enable_query is
+  # off, which is the default.
+  type: none
+  log_pattern: '\] Waiting for players\.\.\.$'
+  ready_timeout: 120s
+
+backup:
+  # Everything the instance owns is under these two directories once the
+  # policy and -configpath are in effect: config/ holds the gameplay settings,
+  # the remote-admin list, the whitelist and the ban lists; AppData/ holds the
+  # LabAPI tree (plugins, dependencies, permissions), the EULA record, the
+  # server logs and LocalAdmin's own internal data. The 572 MB game tree is
+  # re-fetched by the update plan instead of being archived.
+  include: [config, AppData]
+  # LocalAdmin's own log duplicates what the console already captured, and it
+  # is the largest thing under AppData on a long-running server.
+  exclude: [AppData/LocalAdminLogs]
+
+# SCP:SL plugins are LabAPI/EXILED DLLs. The server ships LabAPI 1.x itself;
+# EXILED (or any other LabAPI plugin) is dropped in as a DLL. `plugins/global`
+# loads for every session this instance starts, while `plugins/<port>` is read
+# only by the session on that port — the deploy directory is the global one,
+# because the per-port folder name is not something a module can declare.
+mods:
+  loader: none
+  deploy_dir: AppData/SCP Secret Laboratory/LabAPI/plugins/global
+  activation:
+    mode: folder
+  sources:
+    - provider: manual
+
+variable_groups:
+  - name: Server
+  - name: Network
+  - name: Gameplay
+  - name: AFK
+
+variables:
+  # Every binding below is a key in config/config_gameplay.txt, the file the
+  # game's own config validator generates and extends. The file is `key: value`
+  # with `#` comments and CRLF line endings, which is what `format: kvp` reads
+  # (the first `:` ends the key). A missing file is created from these
+  # declarations and the defaults; the game then adds the keys it needs and
+  # keeps the panel's values (measured).
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server is listed under in the public server list. Unity rich
+      text is accepted, and a verified server appears on the list only with the
+      vendor's verification steps.
+    type: string
+    required: true
+    default: Gamekeeper SCP:SL server
+    group: Server
+    file: { path: config/config_gameplay.txt, format: kvp, key: server_name }
+    validation:
+      min_length: 1
+      max_length: 120
+      pattern: '^[^\x00\r\n]+$'
+  - key: player_list_title
+    label: Player list title
+    description: >-
+      Title shown in the in-game player list. `default` reuses the server name.
+    type: string
+    default: default
+    group: Server
+    file: { path: config/config_gameplay.txt, format: kvp, key: player_list_title }
+    validation:
+      max_length: 120
+      pattern: '^[^\x00\r\n]*$'
+  - key: max_players
+    label: Player limit
+    description: >-
+      Maximum number of players connected at once. The vendor's own guidance
+      keeps a public server at 60 or below.
+    type: int
+    default: 20
+    group: Server
+    file: { path: config/config_gameplay.txt, format: kvp, key: max_players }
+    validation: { min: 1, max: 60 }
+  - key: server_tickrate
+    label: Server tickrate
+    description: >-
+      Simulation ticks per second. 60 is the game's own value; a higher rate
+      costs CPU and is not what the public server list expects.
+    type: int
+    default: 60
+    group: Server
+    file: { path: config/config_gameplay.txt, format: kvp, key: server_tickrate }
+    validation: { min: 30, max: 120 }
+  - key: server_ip
+    label: Public IP
+    description: >-
+      Address the server publishes to the server list. `default` asks the server
+      to detect it; on a host whose detection resolves to IPv6 the legacy list
+      rejects the entry ("provided IPv6"), so an operator on such a host sets
+      the public IPv4 address here.
+    type: string
+    default: default
+    group: Server
+    file: { path: config/config_gameplay.txt, format: kvp, key: server_ip }
+    validation:
+      max_length: 64
+      pattern: '^[0-9A-Za-z.:_\-]*$'
+  - key: contact_email
+    label: Contact email
+    description: >-
+      Contact address shown with the server's public listing and required by
+      the vendor's verification. `default` leaves it unset.
+    type: string
+    default: default
+    group: Server
+    file: { path: config/config_gameplay.txt, format: kvp, key: contact_email }
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+  - key: use_reserved_slots
+    label: Use reserved slots
+    description: >-
+      Let players with a reserved slot join through the reserved limit even
+      when the server is full.
+    type: bool
+    default: true
+    group: Server
+    file: { path: config/config_gameplay.txt, format: kvp, key: use_reserved_slots }
+  - key: online_mode
+    label: Online mode
+    description: >-
+      Connect to the central servers. Turning it off disables UserID bans,
+      reserved slots, the whitelist and remote-admin authentication, so it is
+      only for a private test server.
+    type: bool
+    default: true
+    group: Server
+    file: { path: config/config_gameplay.txt, format: kvp, key: online_mode }
+
+  - key: enable_query
+    label: Enable admin query
+    description: >-
+      Start the TCP admin query socket. It binds the game port, so the panel's
+      TCP entry is the same number as the game's UDP one. The query refuses to
+      start without a password of at least 8 characters.
+    type: bool
+    default: false
+    group: Network
+    file: { path: config/config_gameplay.txt, format: kvp, key: enable_query }
+  - key: query_administrator_password
+    label: Query password
+    description: >-
+      Password the admin query socket requires, at least 8 characters. It is
+      stored in plain text in config_gameplay.txt on the host, so the panel
+      keeps it as a secret it writes and never reads back. Leave it empty while
+      the query is off.
+    type: string
+    secret: true
+    group: Network
+    file:
+      path: config/config_gameplay.txt
+      format: kvp
+      key: query_administrator_password
+      write_only: true
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Allow players on the same team to damage each other. The game's own
+      default is off; the multiplier below scales the damage when it is on.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: config/config_gameplay.txt, format: kvp, key: friendly_fire }
+  - key: friendly_fire_multiplier
+    label: Friendly fire multiplier
+    description: >-
+      Damage multiplier applied between teammates, as a decimal (0.4 is the
+      game's own value). Only read while friendly fire is on.
+    type: decimal
+    default: 0.4
+    group: Gameplay
+    file: { path: config/config_gameplay.txt, format: kvp, key: friendly_fire_multiplier }
+    validation: { min: 0, max: 10 }
+  - key: auto_round_restart_time
+    label: Round restart delay
+    description: >-
+      Seconds a finished round waits before the next one starts.
+    type: int
+    default: 10
+    group: Gameplay
+    file: { path: config/config_gameplay.txt, format: kvp, key: auto_round_restart_time }
+    validation: { min: 0, max: 600 }
+  - key: warhead_tminus_start_duration
+    label: Warhead countdown
+    description: >-
+      Seconds the warhead countdown runs before detonation. The game's own
+      value is 90; a longer countdown gives the facility more time to evacuate.
+    type: int
+    default: 90
+    group: Gameplay
+    file: { path: config/config_gameplay.txt, format: kvp, key: warhead_tminus_start_duration }
+    validation: { min: 10, max: 600 }
+  - key: intercom_cooldown
+    label: Intercom cooldown
+    description: >-
+      Seconds an intercom user has to wait before speaking again.
+    type: int
+    default: 120
+    group: Gameplay
+    file: { path: config/config_gameplay.txt, format: kvp, key: intercom_cooldown }
+    validation: { min: 0, max: 600 }
+  - key: intercom_max_speech_time
+    label: Intercom speech limit
+    description: >-
+      Seconds one intercom broadcast may last before the game cuts it off.
+    type: int
+    default: 20
+    group: Gameplay
+    file: { path: config/config_gameplay.txt, format: kvp, key: intercom_max_speech_time }
+    validation: { min: 1, max: 120 }
+  - key: disable_decontamination
+    label: Disable decontamination
+    description: >-
+      Stop the light containment zone decontamination sequence. Off is the
+      game's own behaviour; turning it on removes the time pressure from the
+      early round.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: config/config_gameplay.txt, format: kvp, key: disable_decontamination }
+  - key: keep_items_after_escaping
+    label: Keep items after escaping
+    description: >-
+      Keep a player's inventory when they escape. Off strips it, which is a
+      harder version of the game's own rule.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: config/config_gameplay.txt, format: kvp, key: keep_items_after_escaping }
+  - key: map_seed
+    label: Map seed
+    description: >-
+      Seed the facility layout is generated from. -1 picks a random seed for
+      each round; any other number makes the layout repeatable.
+    type: int
+    default: -1
+    group: Gameplay
+    file: { path: config/config_gameplay.txt, format: kvp, key: map_seed }
+    validation: { min: -1, max: 2147483647 }
+
+  - key: afk_time
+    label: AFK timeout
+    description: >-
+      Seconds a player may stand still before being marked AFK. Only acted on
+      when the AFK check below is enabled.
+    type: int
+    default: 90
+    group: AFK
+    file: { path: config/config_gameplay.txt, format: kvp, key: afk_time }
+    validation: { min: 0, max: 3600 }
+  - key: constantly_check_afk
+    label: Check for AFK players
+    description: >-
+      Mark and act on idle players continuously. Off is the game's own default,
+      in which the AFK timer is only consulted when a slot is needed.
+    type: bool
+    default: false
+    group: AFK
+    file: { path: config/config_gameplay.txt, format: kvp, key: constantly_check_afk }
+  - key: afk_kick_message
+    label: AFK kick message
+    description: >-
+      Message shown to a player moved for inactivity. `AFK` is the game's own
+      text; a longer message explains why they were moved.
+    type: string
+    default: AFK
+    group: AFK
+    file: { path: config/config_gameplay.txt, format: kvp, key: afk_kick_message }
+    validation:
+      max_length: 120
+      pattern: '^[^\x00\r\n]*$'

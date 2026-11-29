@@ -1,0 +1,507 @@
+schema: 1
+id: reign-of-kings
+name: "Reign Of Kings"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/344760/Reign_of_Kings/
+description: >-
+  Reign Of Kings' dedicated server (free Steam Tool 381690 beside game 344760)
+  under the panel's Wine lane on Linux and natively on Windows. The Tool's one
+  Windows depot carries the Unity player ROK.exe and its Configuration/ tree; the
+  player runs with -batchmode -nographics, and the vendor recipe still runs it
+  under Xvfb, so the runtime declaration carries the display and the supervisor
+  seats it. Every setting is one single-quoted `key = 'value'` line in
+  Configuration/ServerSettings.cfg, which the module edits in place with the
+  `quoted` format: the game's own comments, the vendor's section headings and
+  any key the module does not declare keep their bytes. The RCON switch and its
+  password live in Configuration/ConsoleSettings.cfg, which the module creates
+  from its declarations. Two builds are offered at creation: the stock server,
+  and the same server with Oxide 2.0.3867 unpacked over it from the release's
+  own tag and a measured SHA-256.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 381690's content depot 381691 carries an x86_64 Windows Unity player
+    only (Steam reports oslist windows) and the app borrows no Linux depot.
+    There is no arm64 build, no arm64 Windows host in the estate, and an arm64
+    Linux host would need Wine plus an x86_64 emulation layer such as box64
+    under a build that was never tested that way. No arm64 platform is claimed.
+
+# App 381690 is "Reign Of Kings Dedicated Server", type Tool, freetodownload 1,
+# so an anonymous SteamCMD login installs it beside game 344760.
+# api.steamcmd.net/v1/info/381690 read 2026-11-21: content depot 381691 (public,
+# oslist windows) is 2,881,053,041 bytes and the app lists no borrowed library
+# depot, so a Windows install measures 2,881,053,041 bytes - a host needs about
+# 4.3 GB free by the 1.5x rule. The Tool's own metadata names `Server.exe` as
+# its launch executable; the community recipe installs the same depot and starts
+# ROK.exe from its root, which is the file the depot carries and the one this
+# module names.
+steam:
+  app_id: 381690
+  install_dir: .
+
+# Two builds, chosen at creation and stored on the instance: the stock server
+# (the default) and the same server with Oxide over it. The vendor exposes Oxide
+# as an `InstalluMod` checkbox its update stages consult, which a module cannot
+# express — no step is conditional — while the schema's create-time build choice
+# is exactly "one title, two trees". The stock build carries the plan this
+# module shipped before Oxide existed, so an instance that picks nothing gets no
+# Oxide file, and a variant the operator chose is stored rather than re-decided
+# at every update.
+variants:
+  - id: stock
+    name: Stock server
+    default: true
+    description: >-
+      The depot's own files. The game runs without Oxide and every setting in
+      Configuration/ works; choose this unless a plugin needs the loader.
+    runtime: { kind: wine, platforms: [linux-amd64] }
+    install:
+      - { type: steamcmd, force_platform: windows }
+    update:
+      - { type: steamcmd, validate: true, force_platform: windows }
+
+  # Oxide 2.0.3867 is the newest release of OxideMod/Oxide.ReignOfKings, and the
+  # only other one the project ever published besides 2.0.3860. The URL names
+  # the tag itself (`.../releases/download/2.0.3867/Oxide.ReignOfKings.zip`) and
+  # no moving alias, so it cannot change under the pin; GitHub publishes no
+  # digest for this asset, so the pin is the tag plus the bytes measured from
+  # the downloaded file on 2026-11-21: 11,939,101 bytes,
+  # SHA-256 6c35c623fa9ee412945f61a32e8196091b40d56bfe9f8376d3d8e6243b72c6c8.
+  #
+  # The archive is the whole mod: 37 members, all below ROK_Data/Managed/, the
+  # patched Assembly-CSharp.dll and the other managed assemblies the loader
+  # replaces plus Oxide's own DLLs. It carries no Oxide.Compiler.exe and no
+  # oxide/ directory — the vendor's removal step deletes those from the titles
+  # that have them, and both names match nothing here. Extracting it into the
+  # instance root reproduces the vendor's own unpack exactly, and it overwrites
+  # the depot's copies of the files it carries, which is why the update plan
+  # re-extracts after SteamCMD's validate rather than trust it to survive.
+  - id: oxide
+    name: Oxide 2.0.3867
+    description: >-
+      The stock server with Oxide's 2.0.3867 release unpacked over it, fetched
+      from the pinned GitHub tag. Needs no extra account and no extra host
+      tooling. Plugins are the operator's to add below the directory the loader
+      creates at its first start.
+    notes: >-
+      The archive replaces ROK_Data/Managed/Assembly-CSharp.dll with its patched
+      copy. The build is chosen when the instance is created: the panel does not
+      switch an instance between builds, so returning to stock means a new
+      instance.
+    runtime: { kind: wine, platforms: [linux-amd64] }
+    install:
+      - { type: steamcmd, force_platform: windows }
+      - type: download
+        url: https://github.com/OxideMod/Oxide.ReignOfKings/releases/download/2.0.3867/Oxide.ReignOfKings.zip
+        path: .dist/Oxide.ReignOfKings.zip
+        sha256: 6c35c623fa9ee412945f61a32e8196091b40d56bfe9f8376d3d8e6243b72c6c8
+      - type: extract
+        archive: .dist/Oxide.ReignOfKings.zip
+        path: "."
+        remove_archive: true
+    # SteamCMD's validate restores the depot's copy of every assembly the mod
+    # replaced, so the fetch and the extract run again after it: without them
+    # an updated instance would still say Oxide and start the stock player. The
+    # vendor's order is the mirror of this one — it deletes the mod, then runs
+    # SteamCMD — and both end with the last writer matching the chosen build.
+    update:
+      - { type: steamcmd, validate: true, force_platform: windows }
+      - type: download
+        url: https://github.com/OxideMod/Oxide.ReignOfKings/releases/download/2.0.3867/Oxide.ReignOfKings.zip
+        path: .dist/Oxide.ReignOfKings.zip
+        sha256: 6c35c623fa9ee412945f61a32e8196091b40d56bfe9f8376d3d8e6243b72c6c8
+      - type: extract
+        archive: .dist/Oxide.ReignOfKings.zip
+        path: "."
+        remove_archive: true
+
+# The player is a Windows Unity build, so both hosts install the Windows depot
+# and Linux starts it through the panel's Wine wrapper. The vendor recipe wraps
+# the same program in xvfb-run even though the launch line passes -nographics,
+# so the runtime declaration carries the display; the supervisor seats the X
+# server and sets DISPLAY without a wrapper owning the process. This block is
+# the declaration both builds name, so it carries no platform scope — each
+# variant's runtime says where the build needs Wine.
+runtimes:
+  - kind: wine
+    display: xvfb
+
+runtime:
+  executable: ROK.exe
+  windows_executable: ROK.exe
+  working_dir: .
+  env:
+    # Steamworks registers the server as the game, not as the Tool that carries
+    # the depot. The community template sets the same id.
+    SteamAppId: "344760"
+    # The engine renders one frame through Direct3D before it honours
+    # -nographics; the vendor template pins Wine's own DLL overrides off and
+    # silences the debug channel.
+    WINEDEBUG: "-all"
+  args:
+    - -batchmode
+    - -nographics
+    - -silent-crashes
+  stop:
+    # The engine exits on the panel's SIGTERM; the vendor's own quit string is an
+    # RCON command, and a stop that has to dial RCON before every restart is a
+    # second failure mode. The world is saved by the player on its own interval.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # The vendor declares two numbers, each opened on both protocols. A port
+  # declaration names one protocol, so each number is declared once and the
+  # page records the other half the player opens itself: 7350 carries the game
+  # socket and Unity's ping socket, 27015 carries Steam authentication and
+  # RCON. The allocation is written into both file keys that name a number.
+  - { key: game, label: Game and ping (UDP and TCP), default: 7350, protocol: udp }
+  - { key: auth, label: Steam auth and RCON (TCP and UDP), default: 27015, protocol: tcp }
+
+# The player prints this once Unity's engine is up; it is the community
+# template's ready expression. The world load follows it, so the gate proves the
+# engine started, not that the world accepts players.
+health:
+  type: none
+  log_pattern: '^Initialize engine version:'
+  ready_timeout: 10m
+
+console:
+  # The vendor's own admin method is Source RCON on the auth port, with the
+  # password and port it writes into Configuration/ConsoleSettings.cfg.
+  mode: rcon
+  rcon:
+    port_key: auth
+    password_variable: rcon_password
+
+backup:
+  # The world slots the settings name, and the two files that decide how they
+  # are read. Editor state is not part of a restore.
+  include:
+    - Saves
+    - Configuration
+  exclude:
+    - Saves/Logs
+
+variable_groups:
+  - name: Network
+  - name: Server
+  - name: Administration
+  - name: World
+  - name: Rules
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The interface the player's sockets bind to, written to bindIP. 0.0.0.0 is
+      every interface, which is what a host with one address wants.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    validation:
+      max_length: 45
+      pattern: '^[0-9A-Fa-f:.]{7,45}$'
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: bindIP }
+  - key: game_socket
+    label: Game port
+    description: >-
+      The socket the world listens on, written to portNumber. The same number is
+      written to pingPort, because the vendor's template allocates one number for
+      both.
+    type: int
+    group: Network
+    port: game
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: portNumber }
+  - key: ping_socket
+    label: Ping port
+    description: >-
+      The socket Unity's ping probe answers on, written to pingPort. The game
+      opens it on the same number as the game socket, so the panel allocates one
+      number and writes it to both keys.
+    type: int
+    group: Network
+    port: game
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: pingPort }
+  - key: auth_socket
+    label: Auth port
+    description: >-
+      Steam authentication's socket, written to steamAuthPort.
+    type: int
+    group: Network
+    port: auth
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: steamAuthPort }
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server advertises, written to serverName. Single quotes are
+      refused: the file's reader ends the value at the next quote and the syntax
+      has no escape.
+    type: string
+    required: true
+    default: "Reign Of Kings Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: "^[^'\\x00\\r\\n]+$"
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: serverName }
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must type to join, written to password. Empty leaves
+      the server open, which the shipped file spells ''. The panel masks the
+      field and never echoes the stored value.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: "^[^'\\x00\\r\\n]*$"
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: password, write_only: true }
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once, written to maxPlayers. The
+      vendor's default is 30.
+    type: int
+    default: 30
+    group: Server
+    validation: { min: 1, max: 100 }
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: maxPlayers }
+  - key: is_private
+    label: Hide from the server list
+    description: >-
+      Whether the server is hidden from the lobby, written to isPrivate. The
+      game spells the value True or False, so the field is a two-option select
+      rather than a boolean: a boolean would be written lowercase.
+    type: select
+    default: "False"
+    options: ["False", "True"]
+    group: Server
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: isPrivate }
+  - key: greeting
+    label: Join greeting
+    description: >-
+      The message a joining player sees, written to greeting. Empty disables it,
+      which the shipped file spells ''.
+    type: string
+    group: Server
+    validation:
+      max_length: 256
+      pattern: "^[^'\\x00\\r\\n]*$"
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: greeting }
+  - key: restart_time
+    label: Restart interval
+    description: >-
+      Minutes between the server's own restarts, written to restartTime. 0
+      disables the timer, which is the shipped value.
+    type: int
+    default: 0
+    group: Server
+    validation: { min: 0, max: 10080 }
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: restartTime }
+  - key: time_between_joins
+    label: Seconds between joins
+    description: >-
+      The delay between two players finishing their join, written to
+      timeBetweenPlayerJoin. The shipped value is 10.
+    type: int
+    default: 10
+    group: Server
+    validation: { min: 0, max: 300 }
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: timeBetweenPlayerJoin }
+  - key: target_framerate
+    label: Target frame rate
+    description: >-
+      The frame rate the server aims for, written to targetFrameRate. The
+      shipped value is 60.
+    type: int
+    default: 60
+    group: Server
+    validation: { min: 1, max: 240 }
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: targetFrameRate }
+  - key: enable_commands
+    label: Enable the console commands
+    description: >-
+      Whether the player's own console commands are accepted, written to
+      enableCommands.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Server
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: enableCommands }
+
+  # ---------------------------------------------------------------------------
+  # Administration
+  # ---------------------------------------------------------------------------
+  - key: rcon_enabled
+    label: Enable RCON
+    description: >-
+      Whether the player's RCON listener is switched on, written to enableRCon
+      in Configuration/ConsoleSettings.cfg. The panel's console uses the same
+      listener, so turning it off leaves a server with no remote console.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Administration
+    file: { path: Configuration/ConsoleSettings.cfg, format: quoted, key: enableRCon }
+  - key: rcon_port
+    label: RCON port
+    description: >-
+      The RCON listener's socket, written to rConPort. The vendor's template
+      allocates the auth port for it, so the panel writes the one allocation to
+      both keys.
+    type: int
+    group: Administration
+    port: auth
+    file: { path: Configuration/ConsoleSettings.cfg, format: quoted, key: rConPort }
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      The password the panel's console logs in with, written to rConPassword.
+      RCON is required for the console, so the field is required and has no
+      default; it is stored as a password and never echoed.
+    type: password
+    required: true
+    group: Administration
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: "^[^'\\x00\\r\\n]+$"
+    file: { path: Configuration/ConsoleSettings.cfg, format: quoted, key: rConPassword, write_only: true }
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: level_name
+    label: Level
+    description: >-
+      The terrain the server loads, written to levelName. CrownLand is the
+      default map; StormWall is the second one the vendor lists.
+    type: select
+    default: CrownLand
+    options: [CrownLand, StormWall]
+    group: World
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: levelName }
+  - key: world_slot
+    label: World slot
+    description: >-
+      The save slot the world is stored in, written to worldSlot. -1 is the
+      shipped value and makes the server choose a slot; a number from 0 up pins
+      one slot, and two servers must not share it.
+    type: int
+    default: -1
+    group: World
+    validation: { min: -1, max: 100 }
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: worldSlot }
+  - key: save_location
+    label: Save directory
+    description: >-
+      Where the world slots live, written to saveLocation. The path is resolved
+      against the instance directory, so the shipped Saves/ keeps every world
+      inside the instance and inside the backup.
+    type: string
+    default: "Saves/"
+    group: World
+    validation:
+      max_length: 128
+      pattern: "^[^'\\x00\\r\\n]+$"
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: saveLocation }
+  - key: allow_saving
+    label: Allow saving
+    description: >-
+      Whether the player may write its world, written to allowSaving. Turning it
+      off discards everything a session changes.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: World
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: allowSaving }
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: enable_ping_limit
+    label: Enforce a ping ceiling
+    description: >-
+      Whether players above the ping ceiling are refused, written to
+      enablePingLimit.
+    type: select
+    default: "False"
+    options: ["False", "True"]
+    group: Rules
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: enablePingLimit }
+  - key: ping_limit
+    label: Ping ceiling (ms)
+    description: >-
+      The ping a player may not exceed while the ceiling is enforced, written to
+      pingLimit.
+    type: int
+    default: 200
+    group: Rules
+    validation: { min: 1, max: 2000 }
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: pingLimit }
+  - key: fly_detection
+    label: Fly detection
+    description: >-
+      Whether the server reports players who fly, written to flyDetection.
+    type: select
+    default: "False"
+    options: ["False", "True"]
+    group: Rules
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: flyDetection }
+  - key: enable_decay
+    label: Structures decay
+    description: >-
+      Whether player structures decay over time, written to decay.
+    type: select
+    default: "False"
+    options: ["False", "True"]
+    group: Rules
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: decay }
+  - key: block_decay
+    label: Minutes before a block decays
+    description: >-
+      The decay timer for a placed block, written to blockDecay. -1 leaves it to
+      the game's own default.
+    type: int
+    default: -1
+    group: Rules
+    validation: { min: -1, max: 525600 }
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: blockDecay }
+  - key: prefab_decay
+    label: Minutes before a prefab decays
+    description: >-
+      The decay timer for a prefab, written to prefabDecay. -1 leaves it to the
+      game's own default.
+    type: int
+    default: -1
+    group: Rules
+    validation: { min: -1, max: 525600 }
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: prefabDecay }
+  - key: crest_siege
+    label: Allow crest sieges
+    description: >-
+      Whether a guild crest can be destroyed in a siege, written to crestSiege.
+    type: select
+    default: "False"
+    options: ["False", "True"]
+    group: Rules
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: crestSiege }
+  - key: block_collapsing
+    label: Structure collapse
+    description: >-
+      Whether unsupported structures collapse, written to blockCollapsing.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Rules
+    file: { path: Configuration/ServerSettings.cfg, format: quoted, key: blockCollapsing }

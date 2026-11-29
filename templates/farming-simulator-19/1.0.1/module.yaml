@@ -1,0 +1,263 @@
+schema: 1
+id: farming-simulator-19
+name: Farming Simulator 19
+version: 1.0.1
+homepage: https://www.farming-simulator.com/
+description: >-
+  Farming Simulator 19 ships its server inside the game: dedicatedServer.exe
+  sits beside the game programs in the install and is a launcher, not the farm.
+  It answers on a web interface and starts the game process when someone presses
+  its START button, so this module starts the launcher and the panel's readiness
+  is that web interface answering — pressing START is the operator's click, in
+  the GIANTS page the launcher serves, because the panel has no step that posts
+  a form to a page it did not write. The game is Windows-only on every store that
+  sells it, does not appear on Steam as a server application, and its own
+  download is a product-key lookup against GIANTS' portal that returns a disc
+  image needing an Inno Setup extraction, so the module declares no install plan
+  and runs the game tree the operator installs into the instance. The panel owns
+  the launcher's own configuration file: the web interface's ports, its TLS
+  switch and the administrator login are bound key by key, so the number the
+  panel opened is the number the page answers on. Each dedicated server also
+  needs its own Farming Simulator 19 licence, activated once in the game's own
+  dialog.
+platforms: [windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam publishes app 787860 as windows,macos only, and the depots carry a
+    Linux build under neither name. GIANTS' own dedicated-server download is a
+    Windows installer. The two ways to reach another CPU architecture are both
+    unclaimed: an arm64 Windows host would have to run the x86_64 build through
+    the operating system's emulation, and an arm64 Linux host would need Proton
+    plus an x86_64 emulation layer beneath it, which no runtime in this tree
+    provisions for a build that also opens a graphics device.
+
+# Where the facts come from.
+#
+# Seed: the community template set `farming-simulator-19` (MIT), read at commit
+# 93c2d1da8aeb7e482b41f6d66f67ecaadbf38cd0 (2026-11-17T11:54:51Z) with
+# tools/amp-seed, which records the executable, the working directory, the
+# launch flags, the three port numbers and the update stages as facts. That set
+# is a Proton install of the Windows game image, taken from GIANTS' portal with a
+# product key. Its text, labels and field grouping are not used here: every key
+# below was authored against GIANTS' own dedicated-server documentation and the
+# launcher's own configuration file, and the page in docs/games/ records which
+# statements are documented and which are not yet observed.
+
+# No steam block, and an install plan that fetches nothing — that is the finding
+# rather than an omission:
+#
+#   * There is no dedicated-server application on Steam. The search index holds
+#     one FS19 entry (787860, the game) and its oslist is windows,macos, so
+#     SteamCMD has no server app to ask for and nothing a Linux host could run
+#     natively. app 787860 is a paid game; SteamCMD's anonymous login installs
+#     free Tools, not a game somebody has to own.
+#   * GIANTS distributes the server as part of the game install. Their dedicated
+#     server documentation says to install the game, activate it, and launch
+#     dedicatedServer.exe from that install. The download their portal serves to
+#     a product key is an ISO9660 image holding an Inno Setup installer — a POST
+#     with a session cookie, an image to mount, then a Windows setup program —
+#     and the step vocabulary here is steamcmd, mkdir, download, extract, redirect
+#     and run: none of it can post a key to a form or read a disc image.
+#
+# The operator installs the game (Steam, Epic or the GIANTS image) into game/.
+# Everything this module can do without the licensed tree is declared below.
+
+install:
+  # The layout the module's paths assume. The game tree is not fetched, so the
+  # directories are what an install can create.
+  - { type: mkdir, path: game }
+  - { type: mkdir, path: profile }
+  # The game resolves its user data through the shell's Documents folder —
+  # %USERPROFILE%\Documents\My Games\FarmingSimulator2019 — and that is where the
+  # saves, the mods it loads and the launcher's log land. A junction into the
+  # instance puts all three where the backup reaches them and keeps two instances
+  # on one host from writing the same profile. The step is idempotent: an update
+  # reruns it.
+  - type: redirect
+    path: profile
+    known_folder: documents
+    subpath: My Games/FarmingSimulator2019
+    platforms: [windows-amd64]
+update:
+  # No game files to refresh — the operator's own store updates them — so an
+  # update only repairs the one thing this module owns.
+  - type: redirect
+    path: profile
+    known_folder: documents
+    subpath: My Games/FarmingSimulator2019
+    platforms: [windows-amd64]
+
+runtime:
+  # The launcher. It is a console program that serves the web interface and
+  # starts FarmingSimulator2019Game.exe when its START button is pressed; the
+  # panel supervises the launcher and the game runs as its child. A Windows job
+  # object owns the tree, so a stop that has to end the launcher ends the farm
+  # with it.
+  windows_executable: dedicatedServer.exe
+  # The launcher reads and writes dedicatedServer.xml beside its own executable
+  # and resolves the game programs relative to it, so the game tree is both the
+  # working directory and the place the settings file lives.
+  working_dir: game
+  stop:
+    # The launcher installs no shutdown handler and the game is a child of it.
+    # On Windows the panel delivers the stop as a console break to the process
+    # group; the timeout is what bounds a launcher that has stopped answering,
+    # after which the panel terminates the tree. A stop is not the web
+    # interface's STOP button: the game saves when that button stops it, and a
+    # stopped process loses everything since the last autosave. The page says so.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The launcher's three documented numbers: the web interface on TCP 8080, its
+  # TLS listener on TCP 8443 (off until it is switched on) and game traffic on
+  # UDP 10823. The first two are carried into dedicatedServer.xml by the
+  # variables below; the game port is chosen in the web interface, in the server
+  # settings the launcher writes for the farm, and this module does not bind that
+  # file (see the page).
+  - { key: web, label: Web interface, default: 8080, protocol: tcp }
+  - { key: web_tls, label: Web interface over TLS, default: 8443, protocol: tcp }
+  - { key: game, label: Game, default: 10823, protocol: udp }
+
+console:
+  # The launcher reads nothing from standard input: what it prints is the two
+  # URLs it serves. The farm's console belongs to the game process the launcher
+  # starts, and the web interface is where its commands are typed, so a stdin box
+  # on this process would send lines nobody reads.
+  mode: none
+
+mods:
+  # The server ships no mod loader: there is no plugin directory this panel
+  # deploys into, no ordered file to edit and no store it can fetch from. Mods
+  # are zip archives the game loads from mods/ inside its profile
+  # (profile/mods through the redirect), and which of them a farm loads is chosen
+  # in the launcher's web interface — the choice is written into the farm's own
+  # settings file, which this module does not bind. A store here would offer
+  # downloads the panel could not make the game load.
+  loader: none
+
+health:
+  # The launcher's own web interface is the only thing that answers on TCP, and
+  # an answer from it is exactly what this module claims: the launcher is up and
+  # the operator can reach the START button. It is not a claim that the farm is
+  # running — no probe can see that, because the game port is UDP and answers
+  # nothing — and the page states the difference. /index.html is the page the
+  # launcher serves and answers without a login, which is what a readiness probe
+  # is allowed to touch.
+  type: http
+  port_key: web
+  path: /index.html
+  interval: 10s
+  timeout: 5s
+  # A cold start on a machine with no graphics device loads the launcher's
+  # templates and starts its web server; the measured starts in the community
+  # images take seconds, and the allowance covers a loaded host.
+  ready_timeout: 120s
+
+backup:
+  # The profile is the whole farm: savegame* directories, the mods the server
+  # loads, the launcher's logs and the server settings it writes. The launcher's
+  # own configuration file is small and holds the administrator login, so it is
+  # included too; the game tree is not, because store content comes back with a
+  # store update and a backup of it would be ten gigabytes of files that never
+  # change.
+  include:
+    - profile
+    - game/dedicatedServer.xml
+
+variable_groups:
+  - name: Web interface
+  - name: Administrator
+
+variables:
+  # Both ports are port-carrying: the panel allocates the number, opens it, and
+  # writes it into the launcher's file, so the page's field is read-only and
+  # there is never a second authority for the number the launcher binds.
+  - key: web_listen_port
+    label: Web interface port
+    description: >-
+      The port the launcher's web interface answers on. The panel allocates it,
+      opens it, and writes it into the webserver element, so the address the
+      panel shows and the address the launcher serves are one number.
+    type: int
+    group: Web interface
+    port: web
+    file:
+      path: game/dedicatedServer.xml
+      format: xml
+      section: server/webserver
+      key: port
+  - key: tls_enabled
+    label: Serve the web interface over TLS
+    description: >-
+      Switches the launcher's second listener on. It serves a self-signed
+      certificate generated for the machine at first start, which every browser
+      warns about, so this module starts it off and leaves the choice to the
+      operator: turn it on when the interface is reached from outside the host's
+      own network.
+    type: bool
+    default: false
+    group: Web interface
+    file:
+      path: game/dedicatedServer.xml
+      format: xml
+      section: server/webserver/tls
+      key: active
+  - key: tls_listen_port
+    label: TLS port
+    description: >-
+      The port the TLS listener answers on, allocated by the panel like the plain
+      one. It is opened whether or not TLS is switched on, so turning it on later
+      needs no firewall change.
+    type: int
+    group: Web interface
+    port: web_tls
+    file:
+      path: game/dedicatedServer.xml
+      format: xml
+      section: server/webserver/tls
+      key: port
+
+  - key: admin_username
+    label: Administrator account
+    description: >-
+      The account the launcher's login page accepts. GIANTS' documentation names
+      the generated default admin; setting it here makes the panel the place the
+      login is chosen rather than a file the operator edits by hand.
+    type: string
+    required: true
+    default: admin
+    group: Administrator
+    validation:
+      min_length: 1
+      pattern: '^[^<>&\x00\r\n]+$'
+    file:
+      path: game/dedicatedServer.xml
+      format: xml
+      section: server/webserver/initial_admin
+      key: username
+      target: element
+  - key: admin_passphrase
+    label: Administrator passphrase
+    description: >-
+      The passphrase for that account, and the only credential the web interface
+      asks for before it will start or stop a farm. The launcher generates a
+      random one into its file at first start; this module replaces it with the
+      value the operator sets, and writes it again on every start so the two
+      cannot drift. It is stored in the launcher's file in clear text, which is
+      why the panel treats it as a secret and never shows it back.
+    type: password
+    required: true
+    secret: true
+    group: Administrator
+    validation:
+      min_length: 1
+      pattern: '^[^<>&\x00\r\n]+$'
+    file:
+      path: game/dedicatedServer.xml
+      format: xml
+      section: server/webserver/initial_admin
+      key: passphrase
+      target: element
+      write_only: true

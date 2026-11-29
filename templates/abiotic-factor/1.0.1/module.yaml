@@ -1,0 +1,622 @@
+schema: 1
+id: abiotic-factor
+name: Abiotic Factor
+version: 1.0.1
+description: >-
+  Abiotic Factor dedicated server (SteamCMD app 2857200). Deep Field Games ships
+  the server for Windows only, so this module deploys on Windows hosts. Identity,
+  ports and the mod.io mod list are launch arguments; the gameplay rules the game
+  calls Sandbox Settings live in one ini file under AbioticFactor/Saved, which
+  this module reads and writes key by key. Readiness is the session-creation line
+  the server prints once the world is up, because the process runs for a minute
+  or more before it can accept players.
+platforms: [windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    There is no Linux server to run on an arm64 host: Deep Field Games ships the
+    server for Windows only, and the community route is Wine on x86_64. Nothing
+    was attempted under box64 or an arm64 Windows host, and the module declares
+    no Linux platform at all.
+
+# The depot carries only Windows binaries (Steam reports the app as oslist
+# windows), so there is no Linux build to run natively. Linux reaches this game
+# only through Wine on a forced Windows download, which is the follow-up card
+# for runtime provisioning, not this manifest. See docs/games/abiotic-factor.md.
+steam:
+  app_id: 2857200
+  install_dir: .
+
+runtime:
+  windows_executable: AbioticFactor/Binaries/Win64/AbioticFactorServer-Win64-Shipping.exe
+  # The six conditional flags below render to nothing when they are off, and an
+  # empty argv entry must not be passed: this module opts into dropping it.
+  omit_empty_args: true
+  args:
+    # Unreal writes its log to console only when asked; without -stdout the
+    # panel's console stays empty and the readiness line below never arrives.
+    - -stdout
+    - -FullStdOutLogOutput
+    # The developer's own start line recommends this: it keeps the server on
+    # spare CPU threads instead of the default audio thread.
+    - -useperfthreads
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    - "-SteamServerName={{ .server_name }}"
+    - "-MaxServerPlayers={{ .max_players }}"
+    - "-WorldSaveName={{ .world_name }}"
+    # One stable settings file instead of a copy per world, so the settings page
+    # keeps working when the operator starts a new world. The override path is
+    # read relative to AbioticFactor/Saved.
+    - "-SandboxIniPath=Config/WindowsServer/SandboxSettings.ini"
+    # An empty password is the game's own "not set" state: no join password, no
+    # admin password. The two mod arguments cannot stay when empty: the runtime
+    # proof found that the server reads an empty -Mods= as taking the next argv
+    # entry (-ModioToken=) as a mod id and refuses to boot, so both are
+    # conditional and vanish when their value is empty.
+    - "-ServerPassword={{ .server_password }}"
+    - "-AdminPassword={{ .admin_password }}"
+    - "{{ if .mods }}-Mods={{ .mods }}{{ end }}"
+    - "{{ if .modio_token }}-ModioToken={{ .modio_token }}{{ end }}"
+    - "-ModInstallTimeout={{ .mod_install_timeout }}"
+    # Conditional arguments: an argument that renders to nothing is left out
+    # of the launch line, which is how a switch flag is expressed, and how a
+    # value flag whose absent state is the game's default is expressed.
+    - "{{ if .lan_only }}-LANOnly{{ end }}"
+    - "{{ if .use_local_ips }}-UseLocalIPs{{ end }}"
+    - "{{ if ne .platform_limit \"crossplay\" }}-PlatformLimited={{ .platform_limit }}{{ end }}"
+    - "{{ if .override_mod_warnings }}-OverrideModWarnings{{ end }}"
+    - "{{ if .sideload_mods }}-SideloadMods{{ end }}"
+    - "{{ if .disable_async_loading_thread }}-DisableAsyncLoadingThread{{ end }}"
+  env:
+    # The server is a Steam application: it initialises Steam anonymously, so it
+    # needs the client app id rather than the dedicated-server tool id.
+    SteamAppId: "427410"
+  stop:
+    # This build has no deliverable graceful stop. Measured on Windows 10
+    # 19044: the shipping server is a GUI-subsystem program (PE subsystem 2),
+    # so it has no console; a console control event cannot reach it —
+    # AttachConsole answers ERROR_INVALID_HANDLE, and GenerateConsoleCtrlEvent
+    # cannot address a process group with CTRL_C at all — and the build does
+    # not read its stdin either. SIGKILL is the honest declaration: the stop
+    # is the Job Object kill, and the timeout only bounds how long the panel
+    # waits to see the process disappear. See docs/games/abiotic-factor.md
+    # "Runtime proof on Windows" §4.
+    signal: SIGKILL
+    timeout: 30s
+  ready_delay: 5s
+
+ports:
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: Network
+  - name: World
+  - name: Enemies
+  - name: Survival
+  - name: Player
+
+variables:
+  # Argument-backed: the server reads these from its command line.
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server is listed under in the in-game browser.
+    type: string
+    required: true
+    default: Facility Server
+    group: Server
+    flag: -SteamServerName
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many scientists may be connected at once. The game supports up to 24,
+      and shows every joining player a warning above 6.
+    type: int
+    default: 6
+    group: Server
+    flag: -MaxServerPlayers
+    validation:
+      min: 1
+      max: 24
+  - key: world_name
+    label: World
+    description: >-
+      Save folder to load, created on first start when it does not exist. It is
+      a directory name, so path separators are refused.
+    type: string
+    required: true
+    default: Cascade
+    group: Server
+    flag: -WorldSaveName
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$'
+  - key: server_password
+    label: Join password
+    description: >-
+      Password players must enter to join. Leave empty for a server anyone on
+      your platform can join.
+    type: password
+    group: Server
+    flag: -ServerPassword
+  - key: admin_password
+    label: Admin password
+    description: >-
+      A player who types this in game becomes a whitelisted admin. It is
+      separate from the join password. Leave empty and admins can only be added
+      by Steam id in Admin.ini.
+    type: password
+    group: Server
+    flag: -AdminPassword
+  - key: mods
+    label: Mods
+    description: >-
+      mod.io mod ids the server loads, separated by semicolons, from
+      https://mod.io/g/abiotic-factor. The server downloads them on start; a
+      dependency that is not listed is fetched too when a mod.io token is set.
+    type: string
+    default: ""
+    group: Server
+    flag: -Mods
+    validation:
+      max_length: 512
+      pattern: '^([0-9]+(;[0-9]+)*)?$'
+  - key: modio_token
+    label: mod.io token
+    description: >-
+      Personal access token from https://mod.io/me/access. With a token the
+      server keeps downloaded mods between starts; without one it downloads
+      them again every start.
+    type: password
+    group: Server
+    flag: -ModioToken
+  - key: mod_install_timeout
+    label: Mod download timeout
+    description: >-
+      How long the server waits for its mod downloads before it gives up
+      starting.
+    type: int
+    default: 900
+    group: Server
+    flag: -ModInstallTimeout
+    unit: seconds
+    validation:
+      min: 30
+      max: 3600
+  # Conditional arguments: each of these is passed only when its setting is on
+  # (or, for the platform limit, when it is not the game's default), because an
+  # argument that renders to nothing is left out of the launch line.
+  - key: platform_limit
+    label: Crossplay
+    description: >-
+      Crossplay lets Steam, Playstation and Xbox players share one server.
+      Limiting the server to one platform refuses the others' players. The game
+      has no spelling for "crossplay": that state is the flag being absent.
+    type: select
+    options: [crossplay, PC, Playstation, Xbox]
+    default: crossplay
+    group: Network
+    flag: -PlatformLimited
+  - key: lan_only
+    label: LAN only
+    description: >-
+      Advertise the server to the local network only, which uses UDP 14001.
+      Players outside the network cannot find it in the server browser.
+    type: bool
+    default: false
+    group: Network
+    flag: -LANOnly
+  - key: use_local_ips
+    label: Bind local addresses
+    description: >-
+      Also bind the host's local IP addresses. A troubleshooting step for a
+      client that cannot reach the server on the LAN; it can stop internet
+      joins from working, so turn it back off if they do.
+    type: bool
+    default: false
+    group: Network
+    flag: -UseLocalIPs
+  - key: override_mod_warnings
+    label: Ignore mod warnings
+    description: >-
+      Start even when the log reports a modding problem that would otherwise
+      stop the server. Only for a mod list the operator knows is sound.
+    type: bool
+    default: false
+    group: Server
+    flag: -OverrideModWarnings
+  - key: sideload_mods
+    label: Mount sideloaded mods
+    description: >-
+      Mount mods already on disk instead of downloading them from mod.io, for a
+      provider that stages mods itself. The Mods list still has to name them.
+    type: bool
+    default: false
+    group: Server
+    flag: -SideloadMods
+  - key: disable_async_loading_thread
+    label: Load levels synchronously
+    description: >-
+      Pause the server to load a level instead of loading it in the background.
+      The developer's documentation stopped recommending it after community
+      feedback.
+    type: bool
+    default: false
+    group: Server
+    flag: -DisableAsyncLoadingThread
+
+  # File-backed: SandboxSettings.ini, section [SandboxSettings].
+  - key: game_difficulty
+    label: Difficulty
+    description: >-
+      1 is Normal, 2 is Hard, 3 is Apocalyptic. A harder setting also overrides
+      the game's automatic difficulty scaling for larger groups.
+    type: int
+    default: 1
+    group: World
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: GameDifficulty }
+    validation:
+      min: 1
+      max: 3
+  - key: hardcore_mode
+    label: Hardcore mode
+    description: >-
+      One life per character, and the world difficulty is forced to Apocalyptic.
+      Admins can revive a dead scientist.
+    type: bool
+    default: false
+    group: World
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: HardcoreMode }
+  - key: loot_respawn_enabled
+    label: Resources respawn
+    description: >-
+      Resources reappear around the facility over time. Furniture is not
+      respawned.
+    type: bool
+    default: false
+    group: World
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: LootRespawnEnabled }
+  - key: power_sockets_off_at_night
+    label: Power off at night
+    description: >-
+      The facility loses power sockets at night, so batteries matter. Turning
+      this off makes the game considerably easier.
+    type: bool
+    default: true
+    group: World
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: PowerSocketsOffAtNight }
+  - key: day_night_cycle_state
+    label: Day and night cycle
+    description: >-
+      0 keeps the normal cycle, 1 holds the world in day, 2 holds it in night.
+      Time still passes; some resources only appear in one phase.
+    type: int
+    default: 0
+    group: World
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: DayNightCycleState }
+    validation:
+      min: 0
+      max: 2
+  - key: day_night_cycle_speed
+    label: Cycle speed
+    description: >-
+      How fast clock time passes, between 0.1 and 3. It does not change
+      respawn or other cooldowns.
+    type: decimal
+    default: 1.0
+    group: World
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: DayNightCycleSpeedMultiplier }
+    validation:
+      min: 0.1
+      max: 3
+  - key: weather_frequency
+    label: Weather frequency
+    description: >-
+      1 is never, 2 infrequent, 3 normal, 4 frequent, 5 daily. Weather events
+      still need the world's progression to unlock them.
+    type: int
+    default: 3
+    group: World
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: WeatherFrequency }
+    validation:
+      min: 1
+      max: 5
+  - key: sink_refill_rate
+    label: Sink refill rate
+    description: >-
+      How quickly sinks refill with drinkable water, between 0 and 10. Zero
+      stops them refilling altogether.
+    type: decimal
+    default: 1.0
+    group: World
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: SinkRefillRate }
+    validation:
+      min: 0
+      max: 10
+  - key: food_spoil_speed
+    label: Food spoilage speed
+    description: >-
+      How fast food decays, between 0 and 2. Zero stops spoilage entirely and 2
+      makes it twice as fast.
+    type: decimal
+    default: 1.0
+    group: World
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: FoodSpoilSpeedMultiplier }
+    validation:
+      min: 0
+      max: 2
+  - key: refrigeration_effectiveness
+    label: Refrigeration effectiveness
+    description: >-
+      How well fridges preserve food, and how well hot items stay hot, between 0
+      and 2.
+    type: decimal
+    default: 1.0
+    group: World
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: RefrigerationEffectivenessMultiplier }
+    validation:
+      min: 0
+      max: 2
+  - key: structural_support_limit
+    label: Structural support limit
+    description: >-
+      How many deployables may be stacked on one another before the game stops
+      you. Zero removes the limit.
+    type: int
+    default: 5
+    group: World
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: StructuralSupportLimit }
+    validation:
+      min: 0
+      max: 100
+
+  - key: enemy_spawn_rate
+    label: Respawn rate
+    description: >-
+      How often enemies respawn, between 0.5 and 3. Higher values mean shorter
+      respawn timers.
+    type: decimal
+    default: 1.0
+    group: Enemies
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: EnemySpawnRate }
+    validation:
+      min: 0.5
+      max: 3
+  - key: enemy_health_multiplier
+    label: Enemy health
+    description: >-
+      Multiplier on every enemy's health, between 0.75 and 3.
+    type: decimal
+    default: 1.0
+    group: Enemies
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: EnemyHealthMultiplier }
+    validation:
+      min: 0.75
+      max: 3
+  - key: enemy_player_damage_multiplier
+    label: Enemy damage to players
+    description: >-
+      Multiplier on the damage enemies deal, between 0.25 and 3. Lower is
+      friendlier.
+    type: decimal
+    default: 1.0
+    group: Enemies
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: EnemyPlayerDamageMultiplier }
+    validation:
+      min: 0.25
+      max: 3
+  - key: damage_to_allies_multiplier
+    label: Damage to other players
+    description: >-
+      How much damage players deal to each other, as a fraction of normal
+      damage, between 0 and 3. 0.5 is the default; 1.0 or more turns on real
+      PvP.
+    type: decimal
+    default: 0.5
+    group: Enemies
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: DamageToAlliesMultiplier }
+    validation:
+      min: 0
+      max: 3
+
+  - key: hunger_speed_multiplier
+    label: Hunger speed
+    description: >-
+      How fast hunger rises, between 0 and 2. Higher means eating more often.
+    type: decimal
+    default: 1.0
+    group: Survival
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: HungerSpeedMultiplier }
+    validation:
+      min: 0
+      max: 2
+  - key: thirst_speed_multiplier
+    label: Thirst speed
+    description: >-
+      How fast thirst rises, between 0 and 2.
+    type: decimal
+    default: 1.0
+    group: Survival
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: ThirstSpeedMultiplier }
+    validation:
+      min: 0
+      max: 2
+  - key: fatigue_speed_multiplier
+    label: Fatigue speed
+    description: >-
+      How fast fatigue rises, between 0 and 2. Higher means sleeping more often.
+    type: decimal
+    default: 1.0
+    group: Survival
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: FatigueSpeedMultiplier }
+    validation:
+      min: 0
+      max: 2
+  - key: continence_speed_multiplier
+    label: Continence speed
+    description: >-
+      How fast the continence meter drains, between 0 and 2. Higher means more
+      toilet trips.
+    type: decimal
+    default: 1.0
+    group: Survival
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: ContinenceSpeedMultiplier }
+    validation:
+      min: 0
+      max: 2
+
+  - key: player_xp_gain_multiplier
+    label: XP gain
+    description: >-
+      Multiplier on skill and experience gain, between 0 and 3. Zero stops
+      characters levelling up.
+    type: decimal
+    default: 1.0
+    group: Player
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: PlayerXPGainMultiplier }
+    validation:
+      min: 0
+      max: 3
+  - key: item_stack_size_multiplier
+    label: Stack size
+    description: >-
+      Multiplier on how tall a stack may be in one inventory slot, between 1 and
+      30. Items that do not stack are unaffected.
+    type: decimal
+    default: 1.0
+    group: Player
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: ItemStackSizeMultiplier }
+    validation:
+      min: 1
+      max: 30
+  - key: item_weight_multiplier
+    label: Item weight
+    description: >-
+      Multiplier on how heavy items are, between 0 and 5. Below 1 makes carrying
+      easier.
+    type: decimal
+    default: 1.0
+    group: Player
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: ItemWeightMultiplier }
+    validation:
+      min: 0
+      max: 5
+  - key: item_durability_multiplier
+    label: Item durability
+    description: >-
+      Multiplier on item durability, between 0 and 10. Below 1 breaks gear
+      faster.
+    type: decimal
+    default: 1.0
+    group: Player
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: ItemDurabilityMultiplier }
+    validation:
+      min: 0
+      max: 10
+  - key: death_penalties
+    label: Death penalties
+    description: >-
+      0 keeps everything, 1 keeps equipped items and the hotbar, 2 keeps the
+      hotbar, 3 keeps equipped items, 4 loses everything, 5 destroys everything.
+      Applies on death and on using Unstick.
+    type: int
+    default: 1
+    group: Player
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: DeathPenalties }
+    validation:
+      min: 0
+      max: 5
+  - key: base_inventory_size
+    label: Base inventory size
+    description: >-
+      Slots a character has before equipping a backpack, up to 42.
+    type: int
+    default: 12
+    group: Player
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: BaseInventorySize }
+    validation:
+      min: 0
+      max: 42
+  - key: allow_transmog
+    label: Allow transmog
+    description: >-
+      Let players reskin armour to look like other armour.
+    type: bool
+    default: true
+    group: Player
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: AllowTransmog }
+  - key: show_death_messages
+    label: Death messages
+    description: >-
+      Announce in chat when a scientist is killed, and by what.
+    type: bool
+    default: true
+    group: Player
+    file: { path: AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini, format: ini, section: SandboxSettings, key: ShowDeathMessages }
+
+install:
+  - { type: steamcmd }
+  # The settings file's directory, so a first save has somewhere to land even
+  # before the server has written its own defaults.
+  - { type: mkdir, path: AbioticFactor/Saved/Config/WindowsServer }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  mode: stdin
+
+backup:
+  include:
+    - AbioticFactor/Saved/SaveGames
+    - AbioticFactor/Saved/Config
+  exclude:
+    - AbioticFactor/Saved/Logs
+
+health:
+  # No query protocol to poll: the server answers no A2S on its query port, and
+  # the game's own documentation offers no status endpoint. The console line is
+  # the readiness signal, and it is printed after the session is created, which
+  # is when the server can accept a join.
+  type: none
+  log_pattern: 'LogOnlineSession: Display: OSS: Session creation completed'
+  # Measured on a Windows host: this line fired 8.4 s and 6.3 s after start, and
+  # a first start did not generate a world (Saved/SaveGames/Server/ held only
+  # Admin.ini) — the world is created when a player joins. The fifteen-minute
+  # window is headroom for a cold start, not a world-generation wait.
+  ready_timeout: 15m
+
+# No Steam Workshop and no loader directory: Abiotic Factor mods are mod.io ids
+# the server downloads itself from the launch line. The ordered list is the
+# `mods` variable, which is what the Mods view edits: mode argument says the
+# list reaches the game as a launch flag rather than as a file, and the panel
+# stores it on the instance so the next start passes it.
+#
+# The store is the game's mod.io catalogue, addressed by mod.io's own game id
+# (13105). It is not the Steam app id: mod.io issues its own numbering, and the
+# two are unrelated. 13105 was read from the game's own mod.io page, whose key
+# art is served at thumb.modcdn.io/games/<md5(id)[:4]>/<id>/ — md5("13105")
+# begins b9b3, which is the shard the page names, so the id and the page agree.
+# The panel needs a matching `modio` source (the game id and the API key mod.io
+# issues) before the store answers; a declared store with no configured source
+# is shown as not configured, never silently searched elsewhere.
+workshop:
+  enabled: false
+
+mods:
+  loader: none
+  sources:
+    - provider: modio
+      game_id: 13105
+  activation:
+    mode: argument
+    variable: mods
+    separator: ";"

@@ -1,0 +1,553 @@
+schema: 1
+id: sons-of-the-forest
+name: "Sons Of The Forest"
+version: 1.0.1
+homepage: https://store.steampowered.com/app/1326470/Sons_Of_The_Forest/
+description: >-
+  Sons Of The Forest's dedicated server (free Steam Tool 2465200 beside game
+  1326470). Endnight ships one 64-bit Windows Unity player,
+  SonsOfTheForestDS.exe at the depot root, so the panel runs it natively on
+  Windows and under Wine on Linux with the X display the player opens even in
+  its dedicated mode. The server reads saves/dedicatedserver.cfg, a JSON object
+  with the bind address, the three sockets, the join password, the player cap,
+  the save slot and the world's rules. The sockets also travel on the launch
+  line, so the module writes each allocation into that file and passes the same
+  number in argv, and the save directory stays inside the instance through
+  -userdatapath. Readiness is the player's own "Dedicated server loaded." line;
+  the "[Self-Tests] Please restart the server." line is a failure, not a ready
+  signal.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 2465200's content depot 2465201 carries an x86_64 Windows PE player and
+    nothing else, and the borrowed Steam library depots are x86_64 too. There is
+    no arm64 server build, no arm64 Windows host in the estate, and an arm64
+    Linux host would need Wine plus an x86_64 emulation layer such as box64
+    under a build that was never tested that way. No arm64 platform is claimed.
+
+# App 2465200 is "Sons Of The Forest Dedicated Server", type Tool, parent game
+# 1326470, freetodownload 1, so an anonymous SteamCMD login installs it.
+# api.steamcmd.net/v1/info/2465200 read 2026-11-19: content depot 2465201 is
+# 3,425,287,354 bytes and the borrowed Windows library depot 1004 is
+# 67,863,136, so a Windows install measures 3,493,150,490 bytes and a host needs
+# about 5.2 GB free by the 1.5x rule.
+steam:
+  app_id: 2465200
+  install_dir: .
+install:
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# The depot is the Windows player, so both steps force the platform: the
+# module-level default would take the host's platform and install no server on
+# Linux. Wine is the host's own package (the panel probes `wine --version` and
+# refuses a start without it); the display is seated by the supervisor, not by
+# an argv wrapper, because a wrapper would own the process the panel signals.
+# The community template wraps the same binary in `/usr/bin/xvfb-run`; this
+# module names the player instead and declares the display it needs.
+runtimes:
+  - kind: wine
+    display: xvfb
+    platforms: [linux-amd64]
+
+runtime:
+  executable: SonsOfTheForestDS.exe
+  windows_executable: SonsOfTheForestDS.exe
+  working_dir: .
+  args:
+    # The player takes its settings as dotted switches. The ports and the bind
+    # address are written here as well as into the JSON file because the build
+    # applies the launch line after the file: one allocation, two sinks, so the
+    # file and the sockets cannot disagree.
+    - "-dedicatedserver.IpAddress"
+    - "{{ .bind_address }}"
+    - "-dedicatedserver.GamePort"
+    - "{{ .server_port }}"
+    - "-dedicatedserver.QueryPort"
+    - "{{ .steam_query_port }}"
+    - "-dedicatedserver.BlobSyncPort"
+    - "{{ .blob_sync_port }}"
+    # The saves the game writes: without this switch the player resolves them
+    # against the OS user profile, outside the instance and outside every
+    # backup. The settings file lives in the same directory.
+    - "-userdatapath"
+    - "{{ .install_dir }}/saves"
+  stop:
+    # A Unity player takes the panel's stop as a console close under Wine and
+    # on Windows; SIGTERM is the portable signal, and the panel follows it with
+    # `wineserver -k` for the instance prefix. The save is written on the
+    # interval the file names, so a stop is not a save.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number each, all UDP, none derived from another. The blob-sync socket is
+  # the host-to-client save transfer the player opens beside the game port; it
+  # is not optional and it is not 9700 by convention alone, it is the value the
+  # shipped settings file carries.
+  - { key: game, label: Game, default: 8766, protocol: udp }
+  - { key: query, label: Steam query, default: 27016, protocol: udp }
+  - { key: blob, label: Blob sync, default: 9700, protocol: udp }
+
+# Readiness is a console line, not a socket: the query port answers before the
+# world exists. The player prints the line this matches once the world is up;
+# its own next line, "[Self-Tests] Please restart the server.", means the build
+# refused the world, which is why that line is not part of the pattern.
+health:
+  type: none
+  log_pattern: '^(?:#DSL )?Dedicated server loaded\.'
+  ready_timeout: 10m
+
+console:
+  # The player reads console commands on standard input (the community
+  # template's admin method is STDIO), so the panel's console has a transport.
+  mode: stdin
+
+backup:
+  # The world, its save slots and the settings they ran under. Logs are not part
+  # of a restore.
+  include:
+    - saves
+  exclude:
+    - saves/Logs
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Enemies
+  - name: Performance
+  - name: Network
+
+variables:
+  # ---------------------------------------------------------------------------
+  # The launch line and the file's identity keys
+  # ---------------------------------------------------------------------------
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The interface the server's sockets bind to, passed as
+      -dedicatedserver.IpAddress and written to IpAddress. 0.0.0.0 is every
+      interface, which is what a host with one address wants; a machine with
+      several can name the one its forwarding points at.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    validation:
+      max_length: 45
+      pattern: '^[0-9A-Fa-f:.]{7,45}$'
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      key: IpAddress
+  - key: server_port
+    label: Game port
+    description: >-
+      The game socket the panel allocates for this instance, written to GamePort
+      and passed as -dedicatedserver.GamePort.
+    type: int
+    group: Network
+    port: game
+    file: { path: saves/dedicatedserver.cfg, format: json, key: GamePort }
+  - key: steam_query_port
+    label: Steam query port
+    description: >-
+      The Steam query socket, written to QueryPort and passed as
+      -dedicatedserver.QueryPort.
+    type: int
+    group: Network
+    port: query
+    file: { path: saves/dedicatedserver.cfg, format: json, key: QueryPort }
+  - key: blob_sync_port
+    label: Blob sync port
+    description: >-
+      The save-transfer socket, written to BlobSyncPort and passed as
+      -dedicatedserver.BlobSyncPort.
+    type: int
+    group: Network
+    port: blob
+    file: { path: saves/dedicatedserver.cfg, format: json, key: BlobSyncPort }
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the session advertises and the server browser lists, written to
+      ServerName.
+    type: string
+    required: true
+    default: "Sons Of The Forest Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 60
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      key: ServerName
+  - key: game_password
+    label: Join password
+    description: >-
+      The password a player needs to join, written to Password. Empty leaves the
+      session open. The value is stored in the settings file on the host that
+      runs the game and is redacted from previews and logs.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      key: Password
+      write_only: true
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many survivors may be in the session at once, written to MaxPlayers.
+      The game's co-op ceiling is eight.
+    type: int
+    default: 8
+    group: Server
+    validation:
+      min: 1
+      max: 8
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      key: MaxPlayers
+  - key: save_slot
+    label: Save slot
+    description: >-
+      The slot the world is stored under, written to SaveSlot. Two instances may
+      share one install directory, so two servers must not share a slot.
+    type: int
+    default: 1
+    group: Server
+    validation:
+      min: 1
+      max: 100
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      key: SaveSlot
+  - key: save_mode
+    label: Start a new world
+    description: >-
+      Whether the first start creates a world in the slot or continues the one
+      already there, written to SaveMode. New overwrites the slot's world;
+      Continue keeps it.
+    type: select
+    default: Continue
+    options: [Continue, New]
+    group: Server
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      key: SaveMode
+  - key: save_interval
+    label: Auto-save interval
+    description: >-
+      Seconds between automatic saves, written to SaveInterval. The game's own
+      default is 600.
+    type: int
+    default: 600
+    group: Server
+    validation:
+      min: 0
+      max: 86400
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      key: SaveInterval
+  - key: lan_only
+    label: LAN only
+    description: >-
+      Keep the session off Steam's public list, written to LanOnly. A LAN-only
+      server still accepts a direct connection from the same network.
+    type: bool
+    default: false
+    group: Server
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      key: LanOnly
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: game_mode
+    label: Game mode
+    description: >-
+      The world's difficulty preset, written to GameMode. Custom keeps the
+      individual rules below; the four named presets replace them with the
+      build's own values, which is why the rules are only read in Custom.
+    type: select
+    default: Normal
+    options: ["Normal", "Hard", "Hard Survival", "Peaceful", "Custom"]
+    group: World
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      key: GameMode
+  - key: tree_regrowth
+    label: Trees regrow
+    description: >-
+      Whether felled trees grow back, written to GameSettings' Gameplay.TreeRegrowth
+      member. The game ships it on.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: GameSettings
+      key: Gameplay.TreeRegrowth
+  - key: structure_damage
+    label: Structures take damage
+    description: >-
+      Whether built structures can be destroyed, written to GameSettings'
+      Structure.Damage member. The game ships it on; turning it off makes every
+      base permanent.
+    type: bool
+    default: true
+    group: World
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: GameSettings
+      key: Structure.Damage
+  - key: starting_season
+    label: Starting season
+    description: >-
+      The season the world starts in, written to the custom rules' StartingSeason
+      member. Only read when the game mode is Custom.
+    type: select
+    default: Summer
+    options: [Spring, Summer, Autumn, Winter]
+    group: World
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: CustomGameModeSettings
+      key: GameSetting.Environment.StartingSeason
+  - key: season_length
+    label: Season length
+    description: >-
+      How long each season lasts, written to the custom rules' SeasonLength
+      member. Only read when the game mode is Custom.
+    type: select
+    default: Default
+    options: [Short, Default, Long, Realistic]
+    group: World
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: CustomGameModeSettings
+      key: GameSetting.Environment.SeasonLength
+  - key: day_length
+    label: Day length
+    description: >-
+      How long a day lasts, written to the custom rules' DayLength member. Only
+      read when the game mode is Custom.
+    type: select
+    default: Default
+    options: [Short, Default, Long, Realistic]
+    group: World
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: CustomGameModeSettings
+      key: GameSetting.Environment.DayLength
+  - key: precipitation_frequency
+    label: Rain and snow
+    description: >-
+      How often precipitation falls, written to the custom rules'
+      PrecipitationFrequency member. Only read when the game mode is Custom.
+    type: select
+    default: Default
+    options: [Low, Default, High]
+    group: World
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: CustomGameModeSettings
+      key: GameSetting.Environment.PrecipitationFrequency
+  - key: consumable_effects
+    label: Consumable effects
+    description: >-
+      How strongly food and drink affect the player, written to the custom
+      rules' ConsumableEffects member. Only read when the game mode is Custom.
+    type: select
+    default: Normal
+    options: [Normal, Hard]
+    group: World
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: CustomGameModeSettings
+      key: GameSetting.Survival.ConsumableEffects
+  - key: player_stats_damage
+    label: Player stat damage
+    description: >-
+      Whether hunger, thirst and fatigue hurt the player, written to the custom
+      rules' PlayerStatsDamage member. Only read when the game mode is Custom.
+    type: select
+    default: Normal
+    options: [Off, Normal, Hard]
+    group: World
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: CustomGameModeSettings
+      key: GameSetting.Survival.PlayerStatsDamage
+  - key: cold_penalties
+    label: Cold penalties
+    description: >-
+      Whether cold drains the player, written to the custom rules'
+      ColdPenalties member. Only read when the game mode is Custom.
+    type: select
+    default: Normal
+    options: [Off, Normal, Hard]
+    group: World
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: CustomGameModeSettings
+      key: GameSetting.Survival.ColdPenalties
+
+  # ---------------------------------------------------------------------------
+  # Enemies
+  # ---------------------------------------------------------------------------
+  - key: enemy_spawn
+    label: Spawn enemies
+    description: >-
+      Whether the world spawns cannibals and mutants, written to the custom
+      rules' EnemySpawn member. Only read when the game mode is Custom.
+    type: bool
+    default: true
+    group: Enemies
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: CustomGameModeSettings
+      key: GameSetting.Vail.EnemySpawn
+  - key: enemy_health
+    label: Enemy health
+    description: >-
+      How much punishment an enemy takes, written to the custom rules'
+      EnemyHealth member. Only read when the game mode is Custom.
+    type: select
+    default: Normal
+    options: [Low, Normal, High]
+    group: Enemies
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: CustomGameModeSettings
+      key: GameSetting.Vail.EnemyHealth
+  - key: enemy_damage
+    label: Enemy damage
+    description: >-
+      How hard an enemy hits, written to the custom rules' EnemyDamage member.
+      Only read when the game mode is Custom.
+    type: select
+    default: Normal
+    options: [Low, Normal, High]
+    group: Enemies
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: CustomGameModeSettings
+      key: GameSetting.Vail.EnemyDamage
+  - key: enemy_armour
+    label: Enemy armour
+    description: >-
+      How much damage an enemy shrugs off, written to the custom rules'
+      EnemyArmour member. Only read when the game mode is Custom.
+    type: select
+    default: Normal
+    options: [Low, Normal, High]
+    group: Enemies
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: CustomGameModeSettings
+      key: GameSetting.Vail.EnemyArmour
+  - key: enemy_aggression
+    label: Enemy aggression
+    description: >-
+      How readily enemies attack, written to the custom rules' EnemyAggression
+      member. Only read when the game mode is Custom.
+    type: select
+    default: Normal
+    options: [Low, Normal, High]
+    group: Enemies
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: CustomGameModeSettings
+      key: GameSetting.Vail.EnemyAggression
+  - key: animal_spawn_rate
+    label: Animal spawn rate
+    description: >-
+      How many animals the world carries, written to the custom rules'
+      AnimalSpawnRate member. Only read when the game mode is Custom.
+    type: select
+    default: Normal
+    options: [Low, Normal, High]
+    group: Enemies
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      section: CustomGameModeSettings
+      key: GameSetting.Vail.AnimalSpawnRate
+
+  # ---------------------------------------------------------------------------
+  # Performance
+  # ---------------------------------------------------------------------------
+  - key: idle_target_framerate
+    label: Idle frame rate
+    description: >-
+      The frame rate the server holds when nobody is connected, written to
+      IdleTargetFramerate. The game's default is 5.
+    type: int
+    default: 5
+    group: Performance
+    validation:
+      min: 1
+      max: 240
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      key: IdleTargetFramerate
+  - key: active_target_framerate
+    label: Active frame rate
+    description: >-
+      The frame rate the server holds while players are connected, written to
+      ActiveTargetFramerate. The game's default is 60.
+    type: int
+    default: 60
+    group: Performance
+    validation:
+      min: 1
+      max: 240
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      key: ActiveTargetFramerate
+  - key: log_files_enabled
+    label: Write log files
+    description: >-
+      Whether the server writes its log to disk as well as to standard output,
+      written to LogFilesEnabled. The panel reads standard output either way.
+    type: bool
+    default: true
+    group: Performance
+    file:
+      path: saves/dedicatedserver.cfg
+      format: json
+      key: LogFilesEnabled

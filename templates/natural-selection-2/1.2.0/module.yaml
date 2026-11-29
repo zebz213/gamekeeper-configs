@@ -1,0 +1,683 @@
+schema: 1
+id: natural-selection-2
+name: "Natural Selection 2"
+version: 1.2.0
+homepage: https://naturalselection2.com/
+description: >-
+  Natural Selection 2 dedicated server, the free Steam Tool app 4940 beside the
+  game app 4920. SteamCMD stages one tree at the instance root: the engine in
+  x64/ (server_linux or Server.exe), the game content in ns2/, and the Steam
+  runtime the Linux binary links against in steam-runtime/, which the install
+  plan unpacks with the vendor's own setup.sh once. The launch line carries
+  everything the operator names — server name, player and spectator slots,
+  password, starting map — because those are command-line options and the
+  engine rewrites its JSON settings document on every start without them. That
+  document, "Natural Selection 2/ServerConfig.json", is where the gameplay
+  settings live: rookie mode, auto team balance, the end-round unbalance
+  timings, the AFK kick, the voting toggles and the load limits, all bound here
+  and all confirmed present in the file this build 345 server generates.
+  Readiness is the Steam query reply on the game port plus one, and the panel's
+  console is the engine's own standard input, which answers sv_status, sv_say
+  and the rest of its admin commands.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 4940's depots hold x86-64 builds only: depot 4922 carries the Windows
+    PE tree (Server.exe and the Spark DLLs) and the Linux ELF tree
+    (x64/server_linux and the .so files), and the borrowed Steamworks depots
+    1004-1006 are per-architecture x86/i386/x86-64 libraries with no arm64
+    member. No arm64 Windows or Linux host is in the estate, and neither lane
+    has been run under an emulation layer, so this module claims no arm64
+    platform.
+
+# App 4940 is "Natural Selection 2 Dedicated Server", type Tool, beside game
+# 4920. Read from api.steamcmd.net/v1/info/4940 on 2026-11-18: public build
+# 26753148; depot 4922 is the shared content (3,761,644,210 bytes) and 1006 the
+# borrowed Linux library depot of app 1007 (111,284,048), so the SteamCMD
+# install measures 3,872,928,258 bytes. The install on CT 201 measured 3.7 GiB
+# before the runtime and 4.9 GiB after it: steam-runtime/setup.sh unpacks a
+# 1.2 GiB runtime tree of its own, so a host needs about 7.5 GB free by the
+# 1.5x rule rather than the 5.8 GB the Steam figure alone suggests.
+steam:
+  app_id: 4940
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 4940 }
+  # The engine writes its log into -logdir and downloads workshop items into
+  # -modstorage, and the bound settings document needs its directory to exist
+  # before the panel creates the file in it.
+  - { type: mkdir, path: "Natural Selection 2/logs" }
+  - { type: mkdir, path: "Natural Selection 2/workshop" }
+  # The Linux binary is linked against the Steam runtime the depot ships as a
+  # skeleton; this is the vendor's own script that populates it. Measured on CT
+  # 201: it downloads two tarballs from media.steampowered.com and ends with
+  # "Update complete!", after which steam-runtime/runtime is a link to
+  # runtime-release. Run it after every reinstall, which is why it is also in
+  # the update plan. The Windows build does not use it.
+  - type: run
+    path: steam-runtime/setup.sh
+    args: ["--host=amd64", "--target=amd64", "--release", "--auto-update"]
+    working_dir: "."
+    timeout: 15m
+    platforms: [linux-amd64]
+update:
+  - { type: steamcmd, app_id: 4940, validate: true }
+  - type: run
+    path: steam-runtime/setup.sh
+    args: ["--host=amd64", "--target=amd64", "--release", "--auto-update"]
+    working_dir: "."
+    timeout: 15m
+    platforms: [linux-amd64]
+
+runtime:
+  # The depot's own binary names, measured in the installed tree: x64/ holds
+  # server_linux (ELF) and Server.exe (PE) beside the Spark libraries.
+  executable: x64/server_linux
+  windows_executable: x64/Server.exe
+  # The engine resolves "Natural Selection 2" and the launch line's relative
+  # paths against the directory it starts in, which is the install root.
+  working_dir: .
+  env:
+    # The server authenticates to Steam as the game, not as the Tool it was
+    # installed from; the client matches on the same id. Measured: the engine
+    # logs "Setting breakpad minidump AppID = 4920" and A2S reports the app id
+    # 0x1338 (4920) rather than 4940.
+    SteamAppId: "4920"
+    # The vendor's launcher exports these three before it starts the engine;
+    # steam-runtime/setup.sh writes the tree they point into.
+    STEAM_RUNTIME_HOST_ARCH: "amd64"
+    STEAM_RUNTIME_TARGET_ARCH: "amd64"
+    STEAM_RUNTIME_ROOT: "{{ .install_dir }}/steam-runtime/runtime/amd64"
+    # Do not add LD_LIBRARY_PATH, and do not copy AMP's
+    # LD_LIBRARY_PATH=<base>/linux64. Measured on this build: linux64/ carries
+    # an older libsteam_api.so than x64/libsteam_api.so, LD_LIBRARY_PATH wins
+    # over the binary's own $ORIGIN RUNPATH, and the server dies before
+    # printing a line with
+    #   x64/server_linux: symbol lookup error: x64/libSpark_Network.so:
+    #   undefined symbol: SteamInternal_GameServer_Init_V2
+    # The linker finds what it needs through RUNPATH ($ORIGIN, $ORIGIN/../linux64)
+    # as soon as LD_LIBRARY_PATH is left alone.
+  # The engine calls dlopen("steamclient.so") and then
+  # $HOME/.steam/sdk64/steamclient.so before it registers with Steam. Without
+  # it the log says "SteamGameServer_Init call failed" / "Couldn't connect to
+  # Steam", the query port is never bound — so an A2S readiness gate can never
+  # pass — and the engine prints nothing to standard output. The game's own
+  # documentation tells the operator to link SteamCMD's copy; the panel now
+  # carries that as module data instead of a host step: the link is created at
+  # install and again before every start, in the instance root (the directory the
+  # panel gives the process as $HOME, which is what the engine expands the path
+  # against), from the SteamCMD this module already installs, and never over a
+  # file the panel did not create. The Linux binary is the only one that loads it;
+  # Server.exe uses the Steam DLL the depot ships beside it.
+  host_links:
+    - source_tool: steamcmd
+      source_path: linux64/steamclient.so
+      home_path: .steam/sdk64/steamclient.so
+      platforms: [linux-amd64]
+  args:
+    # The operator settings live in a rendered options file the engine loads
+    # with -file: one option per line, the command line's own format. Measured
+    # on this build: the file works on Linux (the wiki's note that -file "does
+    # not work with a Linux server" is stale), and a file carrying -port,
+    # -name, -password, -limit, -speclimit and -map started the server with all
+    # six in force.
+    #
+    # The file is also the only way to make the join password optional. An
+    # empty argv element after -password is not "no password": measured, the
+    # engine answers
+    #   Error: Invalid command line (Expected value for option 'password')
+    #   Error: Command line rejected, server is starting with default settings
+    # and then runs on its own defaults — the name, cap and map are silently
+    # gone. The renderer keeps every declared argument, so a pair cannot be
+    # omitted from an argument list, while a rendered file can leave the line
+    # out. The paths stay on the command line, where a space needs no quoting
+    # rule and a Windows backslash cannot meet the file parser's escapes.
+    - "-file"
+    - "{{ .install_dir }}/ns2server.txt"
+    - "-config_path"
+    - "{{ .install_dir }}/Natural Selection 2"
+    # Where the engine writes log-Server.txt, the only place its full log goes.
+    - "-logdir"
+    - "{{ .install_dir }}/Natural Selection 2/logs"
+    # Workshop items land here instead of in the Steam client's user directory.
+    - "-modstorage"
+    - "{{ .install_dir }}/Natural Selection 2/workshop"
+  stop:
+    # Measured on CT 201: SIGTERM to the server process prints
+    # "Received a shutdown signal, shutting down the server" in log-Server.txt
+    # and exits within a second, releasing both sockets. The engine forks a
+    # child that owns the sockets and the 630 MB of RSS, so the signal has to
+    # reach the process group — the panel signals the group, and the parent and
+    # child die with it. Signalling only the parent leaves the child serving.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # Measured with ss on a running server: the game socket is UDP on the
+  # allocated port and Steam's query socket is UDP one above it. The second is
+  # only bound once the Steam client library loads — without it the server
+  # never talks to Steam and nothing listens on the query port.
+  - { key: game, label: Game traffic, protocol: udp, default: 27015 }
+  - { key: query, label: Steam query (game port + 1), protocol: udp, default: 27016 }
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Balance
+  - name: Administration
+  - name: Voting
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server. These five are launch options: the engine takes them as arguments
+  # and keeps no member for them in ServerConfig.json. The `flag` field tells
+  # the settings form which argument each one becomes; the runtime args above
+  # are where the flag is actually written.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the browser, passed as -name in the launch
+      options file. Many operators append the CPU model and clock, because the
+      name is what tells players how a server will perform.
+    type: string
+    required: true
+    default: "Natural Selection 2 Server"
+    group: Server
+    flag: "-name"
+    validation:
+      min_length: 1
+      max_length: 96
+      # The value is quoted inside the engine's options file, so a double
+      # quote or a backslash would end or mangle it.
+      pattern: '^[^"\\\x00\r\n]+$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect, passed as -password in the launch
+      options file. Empty leaves the server public, and the line is then left
+      out entirely. It is not the web-admin password and it is stored nowhere in
+      ServerConfig.json; it lives in the instance's options file, which the
+      panel writes 0640 on the host.
+    type: password
+    group: Server
+    flag: "-password"
+    validation:
+      max_length: 64
+      pattern: '^[^"\\\x00\r\n]*$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, passed as -limit. The game's own documentation
+      gives 24 as the ceiling for a standard game; a probe with -limit 32 was
+      accepted and reported back by the query reply, so the launch line can
+      carry more, but this field keeps to the documented set.
+    type: int
+    default: 24
+    group: Server
+    flag: "-limit"
+    validation: { min: 1, max: 24 }
+
+  - key: spectator_limit
+    label: Spectator slots
+    description: >-
+      Spectator slots on top of the player slots, passed as -speclimit. Zero
+      admits no spectators. Measured: the number appears in the server's own
+      tag string, where -speclimit 3 changed the field from 0 to 3.
+    type: int
+    default: 0
+    group: Server
+    flag: "-speclimit"
+    validation: { min: 0, max: 24 }
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as -map. The list is the seventeen
+      levels the depot ships in ns2/maps; a workshop map joins the rotation
+      through MapCycle.json instead. Unset, the engine starts on ns2_summit.
+    type: select
+    default: ns2_summit
+    group: Server
+    flag: "-map"
+    options:
+      - ns2_ayumi
+      - ns2_biodome
+      - ns2_caged
+      - ns2_derelict
+      - ns2_descent
+      - ns2_docking
+      - ns2_eclipse
+      - ns2_kodiak
+      - ns2_metro
+      - ns2_mineshaft
+      - ns2_origin
+      - ns2_refinery
+      - ns2_summit
+      - ns2_tanith
+      - ns2_tram
+      - ns2_unearthed
+      - ns2_veil
+
+  # ---------------------------------------------------------------------------
+  # Gameplay. Every key from here down is one member of
+  # "Natural Selection 2/ServerConfig.json". The key set, the types and the
+  # defaults are the engine's own lua/ServerConfig.lua defaultConfig as shipped
+  # in build 345.4677, and the file this server wrote on its first start
+  # carries every one of them. A save rewrites only the members the operator
+  # edited; the tags array, the end_round_on_team_unbalance float and every
+  # member this module does not declare are kept as the engine wrote them.
+  # ---------------------------------------------------------------------------
+  - key: rookie_only
+    label: Rookie-only server
+    description: >-
+      Restricts the server to rookie players and fills both teams with bots
+      (settings.rookie_only). Measured: switching it on makes the engine add
+      the rookie_only marker to the tag string it publishes to Steam.
+    type: bool
+    default: false
+    group: Gameplay
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: rookie_only
+
+  - key: rookie_only_bots
+    label: Rookie bots
+    description: >-
+      Bots a rookie-only server keeps on the field
+      (settings.rookie_only_bots). Ignored while rookie-only is off.
+    type: int
+    default: 12
+    group: Gameplay
+    validation: { min: 0, max: 24 }
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: rookie_only_bots
+
+  - key: filler_bots
+    label: Filler bots
+    description: >-
+      Bots the server adds to fill a team that is short of players
+      (settings.filler_bots). Zero keeps the server human-only between rounds.
+    type: int
+    default: 12
+    group: Gameplay
+    validation: { min: 0, max: 24 }
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: filler_bots
+
+  - key: force_even_teams_on_join
+    label: Force even teams on join
+    description: >-
+      Sends a joining player to the smaller team rather than letting them pick
+      (settings.force_even_teams_on_join).
+    type: bool
+    default: true
+    group: Gameplay
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: force_even_teams_on_join
+
+  - key: alltalk
+    label: All talk
+    description: >-
+      Lets both teams read each other's voice and text chat
+      (settings.alltalk). Off keeps team chat to the team.
+    type: bool
+    default: false
+    group: Gameplay
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: alltalk
+
+  - key: pregame_alltalk
+    label: All talk before the round
+    description: >-
+      All talk during the ready room and the pre-game, then team chat once the
+      round starts (settings.pregamealltalk).
+    type: bool
+    default: false
+    group: Gameplay
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: pregamealltalk
+
+  - key: hive_ranking
+    label: Hive skill ranking
+    description: >-
+      Asks the server to take part in NS2's hive skill ranking
+      (settings.hiveranking). Off makes the server unranked: players keep their
+      hive skill but no match is recorded.
+    type: bool
+    default: true
+    group: Gameplay
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: hiveranking
+
+  # ---------------------------------------------------------------------------
+  # Balance
+  # ---------------------------------------------------------------------------
+  - key: auto_team_balance_enabled
+    label: Automatic team balance
+    description: >-
+      Holds a player who dies on the fuller team out of the round until the
+      teams even out, instead of switching anyone
+      (settings.auto_team_balance.enabled). The three keys below only apply
+      while this is on.
+    type: bool
+    default: true
+    group: Balance
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings.auto_team_balance
+      key: enabled
+
+  - key: auto_team_balance_size
+    label: Balance trigger (players)
+    description: >-
+      Players of difference the server tolerates before balancing starts
+      (settings.auto_team_balance.enabled_on_unbalance_amount). With 2, ten
+      players against eight triggers it.
+    type: int
+    default: 2
+    group: Balance
+    validation: { min: 0, max: 24 }
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings.auto_team_balance
+      key: enabled_on_unbalance_amount
+
+  - key: auto_team_balance_delay
+    label: Balance delay (seconds)
+    description: >-
+      Seconds the imbalance must last before balancing switches on
+      (settings.auto_team_balance.enabled_after_seconds), so a player joining or
+      switching in that window is not counted. Zero balances at once.
+    type: int
+    default: 10
+    group: Balance
+    validation: { min: 0, max: 600 }
+    unit: seconds
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings.auto_team_balance
+      key: enabled_after_seconds
+
+  - key: end_round_check_after
+    label: Round-end unbalance check (seconds)
+    description: >-
+      Seconds between the checks that end a round on team imbalance
+      (settings.end_round_on_team_unbalance_check_after_time). The threshold
+      itself, end_round_on_team_unbalance, is a decimal and stays in the file.
+    type: int
+    default: 300
+    group: Balance
+    validation: { min: 30, max: 3600 }
+    unit: seconds
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: end_round_on_team_unbalance_check_after_time
+
+  - key: end_round_after_warning
+    label: Round-end warning (seconds)
+    description: >-
+      Seconds between the warning that a round is about to end on imbalance and
+      the end of the round
+      (settings.end_round_on_team_unbalance_after_warning_time).
+    type: int
+    default: 30
+    group: Balance
+    validation: { min: 0, max: 600 }
+    unit: seconds
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: end_round_on_team_unbalance_after_warning_time
+
+  # ---------------------------------------------------------------------------
+  # Administration
+  # ---------------------------------------------------------------------------
+  - key: auto_kick_afk_time
+    label: AFK kick (seconds)
+    description: >-
+      Seconds a player may sit out before the server kicks them
+      (settings.auto_kick_afk_time). The engine's own floor is 30; a lower value
+      is replaced with 30 and a warning is logged. Measured: the start log
+      prints "Server-Setting: AFK auto-kick time: <value>" from this key.
+    type: int
+    default: 300
+    group: Administration
+    validation: { min: 30, max: 3600 }
+    unit: seconds
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: auto_kick_afk_time
+
+  - key: consistency_enabled
+    label: Consistency checking
+    description: >-
+      Makes the server verify client game files against ConsistencyConfig.json
+      and refuse a client whose files differ (settings.consistency_enabled).
+      Turning it off lets modified clients join, which is what a server running
+      unlisted client mods needs.
+    type: bool
+    default: true
+    group: Administration
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: consistency_enabled
+
+  - key: quickplay_ready
+    label: Quick play
+    description: >-
+      Marks the server available for the game's quick play matchmaking
+      (settings.quickplay_ready). Off keeps it out of quick play while it stays
+      in the browser.
+    type: bool
+    default: true
+    group: Administration
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: quickplay_ready
+
+  - key: load_timeout
+    label: Join load timeout (seconds)
+    description: >-
+      Seconds a client may spend loading before the server drops it
+      (settings.load_timeout). Raised for servers whose players still stream
+      the map.
+    type: int
+    default: 900
+    group: Administration
+    validation: { min: 0, max: 3600 }
+    unit: seconds
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: load_timeout
+
+  - key: load_reclaim_time
+    label: Loading-player reclaim (seconds)
+    description: >-
+      Seconds a loading client may hold a slot on a full server before a
+      newcomer may take it (settings.load_reclaim_time). Zero never reclaims.
+    type: int
+    default: 180
+    group: Administration
+    validation: { min: 0, max: 3600 }
+    unit: seconds
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: load_reclaim_time
+
+  - key: target_build
+    label: Server build
+    description: >-
+      Which game build the server runs (settings.target_build): auto follows the
+      live build, 344 and 345 pin one. The depot ships builds/build_344.zip for
+      the pinned case, and build 345 is the current live build (measured: the
+      log names "Build 345.4677").
+    type: select
+    default: auto
+    group: Administration
+    options: [auto, "344", "345"]
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings
+      key: target_build
+
+  # ---------------------------------------------------------------------------
+  # Voting
+  # ---------------------------------------------------------------------------
+  - key: vote_kick_player
+    label: Vote kick
+    description: >-
+      Lets players start a vote to kick a player (settings.voting.votekickplayer).
+      The ban length that follows a successful vote is
+      settings.voting.votekick_bantime, in minutes, which stays in the file.
+    type: bool
+    default: true
+    group: Voting
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings.voting
+      key: votekickplayer
+
+  - key: vote_change_map
+    label: Vote change map
+    description: >-
+      Lets players vote to move to another map
+      (settings.voting.votechangemap).
+    type: bool
+    default: true
+    group: Voting
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings.voting
+      key: votechangemap
+
+  - key: vote_reset_game
+    label: Vote reset round
+    description: >-
+      Lets players vote to reset the round (settings.voting.voteresetgame).
+    type: bool
+    default: true
+    group: Voting
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings.voting
+      key: voteresetgame
+
+  - key: vote_force_even_teams
+    label: Vote to even the teams
+    description: >-
+      Lets players vote to force the teams even
+      (settings.voting.votingforceeventeams).
+    type: bool
+    default: true
+    group: Voting
+    file:
+      path: Natural Selection 2/ServerConfig.json
+      format: json
+      section: settings.voting
+      key: votingforceeventeams
+
+# The engine's own options file, rendered from the settings page and passed as
+# -file. One option per line in the command line's own format, with C++ style
+# comments allowed. Measured on build 345.4677: a file carrying -port, -name,
+# -password, -limit, -speclimit and -map started the server with every value in
+# force, and a file without the -password line started a public server with no
+# complaint. Rendered rather than bound, because the bindings have no shape for
+# an optional pair and the engine takes these as options rather than settings.
+config:
+  - path: ns2server.txt
+    mode: "0640"
+    template: |
+      // Rendered by Gamekeeper from the instance's settings on every start.
+      // The engine reads it with -file; later command-line options win.
+      -port {{ .game_port }}
+      -name "{{ .server_name }}"
+      {{- if .join_password }}
+      -password "{{ .join_password }}"
+      {{- end }}
+      -limit {{ .max_players }}
+      -speclimit {{ .spectator_limit }}
+      -map {{ .start_map }}
+
+# Readiness is Steam's query reply on the game port plus one. Measured on CT
+# 201: the socket binds only after the engine reaches Steam (4.1 s in the fast
+# run, 10.7 s in another), the first packet is the challenge the panel's client
+# answers, and the info reply carries the server name from -name, the map and
+# the player cap. The engine's own log line ("Finished loading 'maps/<x>.level'")
+# is written to log-Server.txt and only reaches the process's standard output in
+# buffered chunks, so it is not a readiness signal a five-second poll can use.
+#
+# A host whose service account has no Steam client library cannot reach Steam at
+# all: nothing listens on the query port, so the gate times out and the start is
+# recorded as failed rather than reported ready while the server is invisible in
+# the browser. The host prerequisite is in the module page.
+health:
+  type: a2s
+  port_key: query
+  interval: 5s
+  timeout: 3s
+  ready_timeout: 3m
+
+queries:
+  - { type: a2s, port_key: query, timeout: 3s }
+
+console:
+  # Measured: the engine reads admin commands from standard input and answers on
+  # standard output ("Type a console command and press Enter to run it"). Sent
+  # over the process's stdin as one line each, sv_status printed the player
+  # list and sv_say broadcast "Chat All - Admin: …" to the server. Its log lines
+  # also reach standard output, in buffered chunks, so the panel's console
+  # shows the stream and offers command entry.
+  mode: stdin
+
+backup:
+  # The engine and the game content come back with app_update 4940. What an
+  # operator cannot get back is the configuration directory: the five JSON
+  # documents the engine writes, the workshop items it downloaded and the log
+  # that says why it stopped.
+  include:
+    - "Natural Selection 2"

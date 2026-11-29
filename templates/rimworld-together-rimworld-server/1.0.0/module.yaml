@@ -1,0 +1,229 @@
+schema: 1
+id: rimworld-together-rimworld-server
+name: "Rimworld Together - RimWorld Server"
+version: 1.0.0
+homepage: https://github.com/RimWorld-Together/Rimworld-Together
+description: >-
+  RimWorld Together's dedicated server, the server half of the RimWorld
+  multiplayer mod. It is a self-contained .NET program published as a single
+  file on the project's tagged GitHub releases; measured here, it starts with
+  its own bundled assemblies and reads no RimWorld installation, so the retail
+  game (Steam 294100) is a client requirement, not a server one. The first
+  start writes Configs/ and Assets/ beside the program, and the panel binds the
+  server identity, the socket, the player cap and the join password in
+  Configs/ServerConfig.json and Configs/PasswordConfig.json. The server is a
+  console program: readiness is its own "| Server launched" line, `quit` on
+  stdin stops it, and SIGTERM is the fallback.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The release also publishes Server-linux-arm64.zip, but this module claims
+    neither linux-arm64 nor an arm64 host: the panel's .NET provisioning and
+    the estate's test hosts are amd64, and nobody ran the arm64 build. Adding
+    the platform is a later card with a host to prove it on.
+
+# Read from the GitHub release API for RimWorld-Together/Rimworld-Together on
+# 2026-11-21: tag 26.11.2.1 (2026-11-02) publishes Server-linux-x64.zip
+# (31,672,798 bytes) and Server-win-x64.zip (31,763,053). Each archive holds one
+# self-contained file - RTServer (75,321,290 bytes) and RTServer.exe
+# (75,272,529) - and the zip stores it executable (-rwxr-xr-x), so no mode
+# declaration is needed. Measured on 2026-11-21 by running RTServer from the
+# extracted zip in an empty directory: it printed "Server launched", listened on
+# 0.0.0.0:25555, and wrote Assets/, Backups/, Configs/ and Logs/ with the full
+# default setting set. It links no RimWorld assembly and needs no game tree.
+install:
+  - type: download
+    url: "https://github.com/RimWorld-Together/Rimworld-Together/releases/download/26.11.2.1/Server-linux-x64.zip"
+    path: .dist/rtserver-linux.zip
+    sha256: "e865545d82025532251e43b03aee9cc596947664d2fd614d0e1984995bcc5ee1"
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/rtserver-linux.zip
+    path: .
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/RimWorld-Together/Rimworld-Together/releases/download/26.11.2.1/Server-win-x64.zip"
+    path: .dist/rtserver-windows.zip
+    sha256: "87bbf4e0fa3f37cf87a7f579bbd486040314d024311fb20086c638ea0a4accb7"
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/rtserver-windows.zip
+    path: .
+    platforms: [windows-amd64]
+  # The server creates these on a first start; creating them at install gives
+  # the bindings a place to write before that start and gives a backup a path.
+  - { type: mkdir, path: Configs }
+  - { type: mkdir, path: Assets }
+update:
+  - type: download
+    url: "https://github.com/RimWorld-Together/Rimworld-Together/releases/download/26.11.2.1/Server-linux-x64.zip"
+    path: .dist/rtserver-linux.zip
+    sha256: "e865545d82025532251e43b03aee9cc596947664d2fd614d0e1984995bcc5ee1"
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/rtserver-linux.zip
+    path: .
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://github.com/RimWorld-Together/Rimworld-Together/releases/download/26.11.2.1/Server-win-x64.zip"
+    path: .dist/rtserver-windows.zip
+    sha256: "87bbf4e0fa3f37cf87a7f579bbd486040314d024311fb20086c638ea0a4accb7"
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/rtserver-windows.zip
+    path: .
+    platforms: [windows-amd64]
+
+runtime:
+  executable: RTServer
+  windows_executable: RTServer.exe
+  working_dir: .
+  stop:
+    # The server's console lists quit as its exit command; the panel writes it
+    # to stdin and signals only if the process is still there.
+    command: "quit"
+    signal: SIGTERM
+    timeout: 45s
+
+ports:
+  # Configs/ServerConfig.json carries one TCP socket, Port, and the module
+  # writes the panel's allocation into it on create and every start.
+  - { key: game, label: Game, default: 25555, protocol: tcp }
+
+health:
+  # The measured line is "[14:03:53] | Server launched", written after the
+  # resource load; the timestamp prefixes it, so the pattern is not anchored.
+  type: none
+  log_pattern: '\| Server launched'
+  ready_timeout: 5m
+
+console:
+  mode: stdin
+
+backup:
+  # The world, its settlements and maps live under Assets/; Configs/ is the
+  # settings the panel binds and Backups/ is the server's own rotation.
+  include:
+    - Assets
+    - Configs
+    - Backups
+
+variable_groups:
+  - name: Server
+  - name: Network
+  - name: Access
+
+variables:
+  # ---- Configs/ServerConfig.json ----
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server browser shows, written to Name. The shipped file
+      calls a fresh server "RimWorld Together Server".
+    type: string
+    required: true
+    default: "RimWorld Together Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\r\n]+$'
+    file: { path: Configs/ServerConfig.json, format: json, key: Name }
+  - key: server_description
+    label: Description
+    description: >-
+      The description shown with the server in the public browser, written to
+      Description.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 250
+      pattern: '^[^\r\n]*$'
+    file: { path: Configs/ServerConfig.json, format: json, key: Description }
+  - key: discord_url
+    label: Discord invite
+    description: >-
+      The Discord invite the client shows for the server, written to
+      DiscordURL. Empty shows no link.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\r\n]*$'
+    file: { path: Configs/ServerConfig.json, format: json, key: DiscordURL }
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once, written to MaxPlayers. The
+      shipped value is 100.
+    type: int
+    default: 100
+    group: Server
+    validation: { min: 1, max: 100 }
+    file: { path: Configs/ServerConfig.json, format: json, key: MaxPlayers }
+  - key: server_port
+    label: Game port
+    description: >-
+      The TCP port the server binds, written to Port. The panel allocates it
+      and writes it into the file on create and on every start, so the number
+      the firewall lists, the number the conflict check reserved and the number
+      the server binds are one number.
+    type: int
+    port: game
+    group: Network
+    file: { path: Configs/ServerConfig.json, format: json, key: Port }
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The interface the server binds, written to IP. 0.0.0.0 is every
+      interface and is what a panel-managed host wants.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    validation:
+      max_length: 15
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+    file: { path: Configs/ServerConfig.json, format: json, key: IP }
+  - key: server_browser
+    label: List in the server browser
+    description: >-
+      Whether the server announces itself to the project's public browser,
+      written to EnableServerBrowser. Off keeps a private server out of it.
+    type: bool
+    default: true
+    group: Network
+    file: { path: Configs/ServerConfig.json, format: json, key: EnableServerBrowser }
+  - key: use_upnp
+    label: Use UPnP
+    description: >-
+      Whether the server asks the router to forward its port over UPnP, written
+      to UseUPnP. A host behind a forwarding rule of its own leaves it off.
+    type: bool
+    default: false
+    group: Network
+    file: { path: Configs/ServerConfig.json, format: json, key: UseUPnP }
+  - key: use_client_save
+    label: Let clients keep the save
+    description: >-
+      Whether the connected clients hold the authoritative save, written to
+      UseClientSave. The shipped value is on.
+    type: bool
+    default: true
+    group: Access
+    file: { path: Configs/ServerConfig.json, format: json, key: UseClientSave }
+  # ---- Configs/PasswordConfig.json ----
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player needs to join, written to Password. Empty leaves
+      the server open. The panel stores it encrypted and redacts it from
+      previews and responses; the server reads the file in the clear.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^\r\n]*$'
+    file: { path: Configs/PasswordConfig.json, format: json, key: Password, write_only: true }

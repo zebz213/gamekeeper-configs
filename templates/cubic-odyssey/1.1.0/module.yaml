@@ -1,0 +1,410 @@
+schema: 1
+id: cubic-odyssey
+name: Cubic Odyssey
+version: 1.1.0
+homepage: https://cubicodyssey.game/
+description: >-
+  Cubic Odyssey dedicated server (Steam app 3858450, a free Tool whose parent
+  game is 3400000). There is no Linux server in the depot, so the module claims
+  both amd64 platforms: the same Windows build runs natively on Windows and
+  under the panel's Wine wrapper on Linux. The shipped layout is a game root with
+  config/, data/, help/ and server/ inside it, and the executable resolves every
+  one of those from its own directory rather than from the working directory. The
+  server reads one block file, config/server_config.txt, holding the session
+  block m_server and the difficulty block m_difficulty; when the file is absent
+  it writes config/server_config.txt.sample and runs on its own defaults rather
+  than creating a live one. The panel binds the file's keys in the `blocks`
+  format, so a key the module does not declare and a hand edit both survive a
+  save; the file the build never creates is seeded once from this module's
+  template — the shape the game's own generator writes, type annotation and all —
+  and every save after that edits the file in place. Networking is Epic Online
+  Services: the allocated port is handed to the server on the command line and
+  written into the file, but it is not how players reach the instance — it
+  appears in the in-game server browser through EOS, and a separate lobby
+  service is what registers it.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports app 3858450 as oslist windows with one content depot (3858451)
+    carrying a 64-bit Windows build; the Linux depots on the app (1006) are the
+    Steam client libraries borrowed from app 1007, not game files. An arm64 host
+    would need Wine plus box64 under it, which nothing in this tree provides and
+    nothing was attempted under.
+
+# api.steamcmd.net/v1/info/3858450 read 2026-11-17 (change 40423383):
+# "Cubic Odyssey Dedicated Server (Beta Version)", type Tool, freetodownload 1,
+# parent 3400000, oslist windows, osarch 64, installdir "Cubic Odyssey Dedicated
+# Server". Content depot 3858451 holds 1,046,240,519 bytes; the Windows Steam
+# client libraries come from depot 1004 of app 1007 (67,863,136). An anonymous
+# install on the Windows GUI rig measured 1,114,132,380 bytes on disk, which is
+# that pair.
+steam:
+  app_id: 3858450
+  install_dir: .
+# The app has no Linux server depot, so a Linux host left to SteamCMD's own
+# default would install the Linux Steamworks redistributables and no game
+# content. Both steps name the platform: this module carries an explicit plan, so
+# `steam.force_platform` is refused and each step states it instead.
+install:
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# Wine on Linux only. The module names the Windows program once: the panel runs
+# `wine server/CubicOdysseyServer.exe …` with WINEPREFIX inside the instance, and
+# runs the program itself on Windows, so no launcher script is needed. Wine is
+# the host's package; the panel probes `wine --version` after an install and
+# before every start and refuses a host that lacks it.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # The server is the only executable the depot carries and sits in server/, one
+  # level under the game root, next to the config/, data/ and save_server/
+  # directories it writes. Measured: started from any working directory, it
+  # resolves those against the executable's own parent, so the working directory
+  # only decides where a stray relative write lands and is kept at the same level
+  # the vendor's own help file describes.
+  executable: server/CubicOdysseyServer.exe
+  windows_executable: server/CubicOdysseyServer.exe
+  working_dir: server
+  args:
+    # The five parameters help/server_manual.txt documents, in its own spelling.
+    # The player cap and the port are also file keys: one number written to the
+    # two places the build reads (the command line wins where both are present,
+    # per the manual's note that the file carries "the same settings").
+    - -MaxNumPlayers={{ .max_players }}
+    - -Port={{ .game_port }}
+    # help/server_manual.txt: "the maximum port to try to bind to starting from
+    # the port value". One allocated port means a range of one.
+    - -MaxPort={{ .game_port }}
+    - -Gamemode={{ .game_mode }}
+    - -Password={{ .server_password }}
+  env:
+    # The build initialises EOS with the parent game's Steam app id; without it
+    # the process prints its banner and exits before the game loop starts
+    # (measured on the Windows rig, v1.4.0.4.DEV).
+    SteamAppId: "3400000"
+  stop:
+    # The server owns an interactive console and reads stdin. Nothing in the
+    # build was observed to handle CTRL_BREAK, which is what this tree sends for
+    # SIGINT and SIGTERM on Windows, so the stop is the console close the vendor's
+    # own template uses, after a timeout long enough for a save to finish.
+    signal: SIGINT
+    timeout: 30s
+  # Assets load, the universe is generated on a first start and the console opens
+  # after that; measured at about 20 seconds on a fresh install with no save.
+  ready_delay: 20s
+
+ports:
+  # -Port binds the game port. Players normally arrive through EOS, so the
+  # socket is for a direct and LAN join and for a host that turns relaying off;
+  # it is declared because the build reads the value and writes it to the file.
+  - { key: game, label: Game port, default: 27015, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: Ports
+  - name: Difficulty
+
+variables:
+  # ---- session block (m_server) ----
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the instance is listed under in the in-game server browser. It
+      lives only in the configuration file; there is no command-line parameter
+      for it. The file stores it as a double-quoted token and has no escape the
+      build is known to read, so a name containing a double quote is refused
+      rather than written as an escape.
+    type: string
+    required: true
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_server, key: serverName }
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player types to join. The build reads it from the file and
+      from the command line, so the panel writes the same value to both; it is
+      stored in plain text in config/server_config.txt next to everything else.
+      The file's key is write-only: the form shows the store's value and a hand
+      edit to that line is corrected on the next save or start.
+    type: password
+    required: true
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_server, key: serverPassword, write_only: true }
+  - key: max_players
+    label: Player limit
+    description: >-
+      The player cap the server advertises and enforces. The shipped
+      configuration block sets 48, which is the value used here; the build
+      documents no higher bound, so 48 is the ceiling the panel offers.
+    type: int
+    default: 48
+    group: Server
+    validation: { min: 1, max: 48 }
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_server, key: maxPlayers }
+  - key: game_mode
+    label: Game mode
+    description: >-
+      Adventure is the story-driven mode; creative is the build-anything mode.
+      The value travels on the command line only: the configuration file's
+      gameMode key appears in help/server_manual.txt but is absent from the
+      sample this build writes, so the module does not write it to the file (a
+      hand-written line would be kept, because the format leaves every key it
+      does not declare alone).
+    type: select
+    options: ["adventure", "creative"]
+    default: adventure
+    group: Server
+  - key: private_server
+    label: Private server
+    description: >-
+      Keep the instance out of the public server browser. A private instance is
+      still reachable by whoever knows how to join it; this hides it from the
+      list rather than locking it.
+    type: select
+    options: ["FALSE", "TRUE"]
+    default: "FALSE"
+    group: Server
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_server, key: privateServer }
+  - key: allow_relaying
+    label: Allow relaying
+    description: >-
+      Let the lobby service relay player traffic, which is what makes a join work
+      without the instance's own port reaching the player. The configuration the
+      build writes for itself turns it off, so that value is kept here; with it
+      off, joining depends on the game port being reachable.
+    type: select
+    options: ["FALSE", "TRUE"]
+    default: "FALSE"
+    group: Server
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_server, key: allowRelaying }
+  - key: galaxy_seed
+    label: Galaxy seed
+    description: >-
+      The seed the galaxy is generated from. Zero means a random seed, and the
+      seed the server settled on is written back into this key, so a world can
+      be regenerated from the value the instance reports.
+    type: int
+    default: 0
+    group: Server
+    validation: { min: 0 }
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_server, key: galaxySeed }
+  - key: server_logging
+    label: Server logging
+    description: >-
+      Write the server's own log files. The console stream the panel shows comes
+      from standard output either way; this key controls the build's file
+      logging.
+    type: select
+    options: ["FALSE", "TRUE"]
+    default: "FALSE"
+    group: Server
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_server, key: enableLogging }
+  - key: crash_dumps
+    label: Crash dumps
+    description: >-
+      Have the server write a crash dump when it faults. Useful while a beta
+      build is being diagnosed; it costs disk space beside the instance.
+    type: select
+    options: ["FALSE", "TRUE"]
+    default: "FALSE"
+    group: Server
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_server, key: enableCrashDumps }
+
+  # ---- the allocated port, in the file's two keys ----
+  # The build reads its range as startingPort..endingPort and the panel allocates
+  # one port, so both keys hold the allocation. A variable that carries a port is
+  # written from the allocation on every save and start, which is what keeps the
+  # number in the file the number the firewall rule opened.
+  - key: starting_port
+    label: Game port (range start)
+    description: >-
+      The first port of the range the server may bind. The panel allocated it
+      for this instance and writes it into startingPort; it is shown read-only
+      because the allocation is the one authority, and the same number travels
+      on -Port and -MaxPort.
+    type: int
+    group: Ports
+    port: game
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_server, key: startingPort }
+  - key: ending_port
+    label: Game port (range end)
+    description: >-
+      The last port of the range the server may bind. One allocated port means a
+      range of one, so this key and startingPort hold the same number and the
+      panel keeps them equal.
+    type: int
+    group: Ports
+    port: game
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_server, key: endingPort }
+
+  # ---- difficulty block (m_difficulty) ----
+  # Every scale in this block is a multiplier on the game's own value, written
+  # bare as a decimal.
+  - key: damage_player_scale
+    label: Player damage taken
+    description: >-
+      Multiplier on damage players take. Below 1 is easier, above 1 is harder.
+    type: decimal
+    default: 1.0
+    group: Difficulty
+    validation: { min: 0 }
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_difficulty, key: damagePlayerScale }
+  - key: damage_pirate_scale
+    label: Damage against pirates
+    description: >-
+      Multiplier on damage dealt to pirate ships and crews.
+    type: decimal
+    default: 1.0
+    group: Difficulty
+    validation: { min: 0 }
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_difficulty, key: damagePirateScale }
+  - key: damage_creature_scale
+    label: Damage against creatures
+    description: >-
+      Multiplier on damage dealt to the galaxy's creatures.
+    type: decimal
+    default: 1.0
+    group: Difficulty
+    validation: { min: 0 }
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_difficulty, key: damageCreatureScale }
+  - key: damage_darkness_scale
+    label: Damage against the Red Darkness
+    description: >-
+      Multiplier on damage dealt to the Red Darkness, the game's hostile force.
+    type: decimal
+    default: 1.0
+    group: Difficulty
+    validation: { min: 0 }
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_difficulty, key: damageDarknessScale }
+  - key: damage_player_ship_scale
+    label: Damage against player ships
+    description: >-
+      Multiplier on damage dealt to player-owned ships.
+    type: decimal
+    default: 1.0
+    group: Difficulty
+    validation: { min: 0 }
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_difficulty, key: damagePlayerShipScale }
+  - key: damage_pirate_ship_scale
+    label: Damage against pirate ships
+    description: >-
+      Multiplier on damage dealt to pirate ships specifically, on top of the
+      pirate scale above.
+    type: decimal
+    default: 1.0
+    group: Difficulty
+    validation: { min: 0 }
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_difficulty, key: damagePirateShipScale }
+  - key: crafting_cost_scale
+    label: Crafting cost
+    description: >-
+      Multiplier on what crafting costs. Below 1 is cheaper, above 1 is dearer.
+    type: decimal
+    default: 1.0
+    group: Difficulty
+    validation: { min: 0 }
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_difficulty, key: craftingCostScale }
+  - key: trading_cost_scale
+    label: Trading cost
+    description: >-
+      Multiplier on the prices the game's traders charge.
+    type: decimal
+    default: 1.0
+    group: Difficulty
+    validation: { min: 0 }
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_difficulty, key: tradingCostScale }
+  - key: damage_gear_on_death
+    label: Damage gear on death
+    description: >-
+      Whether a player's equipment is damaged when they die.
+    type: select
+    options: ["false", "true"]
+    default: "true"
+    group: Difficulty
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_difficulty, key: damageGearOnDeath }
+  - key: lose_qbits_on_death
+    label: Lose qbits on death
+    description: >-
+      Whether a player drops their qbits — the game's currency — on death.
+    type: select
+    options: ["false", "true"]
+    default: "true"
+    group: Difficulty
+    file: { path: config/server_config.txt, format: blocks, section: GameParams/m_difficulty, key: loseQbitsOnDeath }
+
+# The build never creates the file it reads: started without it, it writes a
+# sample and runs on its own defaults. This entry is a seed — it is written only
+# where no file exists, and every save after that edits the file's keys in place,
+# so a key the module does not declare, a hand edit and the block order all
+# survive. The template is the shape the build's own generator writes, including
+# the type annotation on each inner block's header line, which no binding can
+# create; the line endings are LF, which the build was measured to accept.
+config:
+  - path: config/server_config.txt
+    mode: "0644"
+    only_if_missing: true
+    template: |
+      GameParams
+      {
+      	m_server ServerParams
+      	{
+      		startingPort {{ .game_port }}
+      		endingPort {{ .game_port }}
+      		serverName {{ .server_name | quote }}
+      		serverPassword {{ .server_password | quote }}
+      		maxPlayers {{ .max_players }}
+      		galaxySeed {{ .galaxy_seed }}
+      		allowRelaying {{ .allow_relaying }}
+      		privateServer {{ .private_server }}
+      		enableCrashDumps {{ .crash_dumps }}
+      		enableLogging {{ .server_logging }}
+      	}
+
+      	m_difficulty DifficultySettings
+      	{
+      		damagePlayerScale {{ .damage_player_scale }}
+      		damagePirateScale {{ .damage_pirate_scale }}
+      		damageCreatureScale {{ .damage_creature_scale }}
+      		damageDarknessScale {{ .damage_darkness_scale }}
+      		damagePlayerShipScale {{ .damage_player_ship_scale }}
+      		damagePirateShipScale {{ .damage_pirate_ship_scale }}
+      		craftingCostScale {{ .crafting_cost_scale }}
+      		tradingCostScale {{ .trading_cost_scale }}
+      		damageGearOnDeath {{ .damage_gear_on_death }}
+      		loseQbitsOnDeath {{ .lose_qbits_on_death }}
+      	}
+      }
+
+console:
+  # The server runs its own command prompt on stdin and prints the commands it
+  # knows when asked for help. Stdin is the panel's default mode; it is declared
+  # here because the console is the only way to reach the server at all.
+  mode: stdin
+
+health:
+  # The line the build prints once the assets are loaded and its command prompt
+  # is accepting input. The game port cannot be used for readiness: EOS carries
+  # player traffic, so a listening socket is not what a join needs.
+  type: none
+  log_pattern: 'Interactive prompt is now active\.$'
+  ready_timeout: 5m
+
+backup:
+  # save_server holds the world: meta.sav plus a directory per player and the
+  # economy, quest and blueprint state beside it. config/ is seeded once and
+  # then edited in place, so it holds the operator's choices and is worth
+  # keeping with the world.
+  include: [save_server, config]

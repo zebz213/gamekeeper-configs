@@ -1,0 +1,507 @@
+schema: 1
+id: the-isle-legacy
+name: "The Isle (Legacy)"
+version: 1.0.1
+homepage: https://store.steampowered.com/app/376210/The_Isle/
+description: >-
+  The Isle's legacy dedicated server (Steam app 412680, a free Tool beside the
+  game, 376210). Endnight's server is a 64-bit Windows Unreal Engine 4 shipping
+  build — the same app publishes an empty Linux depot, so every Linux recipe
+  runs it through Wine or Proton — and the panel does exactly that on Linux
+  while Windows runs it natively from the same launch line. The map and the game
+  mode are positional travel-URL options on that line; the game and query ports
+  are passed beside them; every other operator setting is a key in
+  TheIsle/Saved/Config/WindowsServer/Game.ini, which the server writes on its
+  first start and reads at every start. Players connect through the Steam server
+  list or by address.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 412680 publishes one content depot, 412681, which carries an x86_64
+    Windows PE and nothing else; depot 412682 is listed as linux and has no
+    published manifest at all. There is no arm64 server for this title. An
+    arm64 Linux host would need Wine plus an x86_64 emulation layer such as
+    box64, which was neither attempted nor claimed.
+
+# App 412680 is "The Isle Dedicated Server", type Tool, so an anonymous SteamCMD
+# login installs it. api.steamcmd.net/v1/info/412680 read 2026-11-18: the app's
+# branches are public, evrima and spiro0.11.59.04; depot 412681 (windows) is
+# 2,324,743,012 bytes and depot 412682 (linux) has no public manifest, so there
+# is no Linux build to install. This module is the legacy server on the public
+# branch - the Evrima rewrite is a separate app directory and a separate module.
+steam:
+  app_id: 412680
+  install_dir: .
+  # The depots are Windows-only: 412681 carries an x86_64 Windows PE and the
+  # linux depot 412682 has no published manifest. SteamCMD picks the host's
+  # platform unless it is told otherwise, so on a Linux host the plan would
+  # install an empty Linux tree. force_platform therefore lives on each step
+  # below, which is where an explicit plan applies it.
+install:
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# Wine on Linux only: the same Windows build runs natively on Windows, so the
+# panel adds no wrapper there. Wine itself is the host's package, not something
+# the panel downloads; it probes `wine --version` after an install and before
+# every start, and reports `apt install wine` when the host lacks it.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # The game ships no .bat and no launch helper: TheIsleServer-Win64-Shipping.exe
+  # under Binaries/Win64 is the server, and the vendor template and every
+  # community recipe start that binary directly. On Linux the panel prepends
+  # `wine` and sets WINEPREFIX inside the instance, so the module names the
+  # program and never a wrapper.
+  executable: TheIsle/Binaries/Win64/TheIsleServer-Win64-Shipping.exe
+  windows_executable: TheIsle/Binaries/Win64/TheIsleServer-Win64-Shipping.exe
+  working_dir: .
+  env:
+    # Steamworks registers the server as the game, not as the dedicated-server
+    # tool app. Steam's metadata for 412680 exists only to host the depots; the
+    # game the server advertises is 376210.
+    SteamAppId: "376210"
+  args:
+    # The first positional argument is the map and the travel URL in one token:
+    # UE4 splits it at the first `?`, so the map is everything before it and
+    # `game=` names the game mode. The vendor template writes it the same way.
+    # Splitting them into two argv entries would leave `?game=Survival` as a
+    # stray positional argument the engine ignores.
+    - "{{ .map }}?game={{ .game_mode }}"
+    # Both sockets. The panel allocates them per instance, and a server that
+    # took its ports from the ini instead would bind the same number on every
+    # instance on the host.
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    - "-MultiHome={{ .bind_address }}"
+    # Unreal's console switches: -stdout sends the log to the console the panel
+    # captures and -FullStdOutLogOutput keeps it unfiltered, which is what makes
+    # the console useful on a server whose log file lives under Saved/.
+    - "-stdout"
+    - "-FullStdOutLogOutput"
+  stop:
+    # Windows has no SIGTERM: the supervisor delivers a stop to a console
+    # process as CTRL_BREAK to its process group. On Linux the signal reaches
+    # the `wine` process, and the panel then runs `wineserver -k` for the
+    # instance prefix, because Wine's server daemonises outside the process
+    # group and would otherwise leave the game holding its ports. The game
+    # writes its world to Saved/ as it runs, so a stop is not a save and the
+    # timeout only bounds how long the process is given before it is killed.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # UDP only. The game's traffic is Unreal's net driver and Steam's A2S query,
+  # both UDP. The vendor template declares both protocols on both numbers; the
+  # game's own documentation names no TCP listener, so this module stands behind
+  # what it can prove and a host that wants the wider rule can still add it.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Steam query, default: 7778, protocol: udp }
+
+# No readiness probe. The query port answers A2S in a normal deployment, and a
+# first start spends minutes generating its world before the listener opens, but
+# nobody has watched this module's instance answer it — a probe that never
+# answered would hold a healthy server in starting for the whole timeout, and a
+# log pattern written from another server's output would fail a start that
+# works. A real install records one and the next card tightens this.
+health:
+  type: none
+
+console:
+  # Unreal's console. The shipping server reads commands on standard input and
+  # answers on standard output, which is the pipe the panel captures.
+  mode: stdin
+
+backup:
+  # The world, its player state and the settings it ran under all live under
+  # TheIsle/Saved. Logs and crash dumps are what a restore does not need.
+  include:
+    - TheIsle/Saved
+  exclude:
+    - TheIsle/Saved/Logs
+    - TheIsle/Saved/Crashes
+
+# No mods block: Steam's metadata for 412680 lists no Workshop depot, the server
+# ships no mod loader and its settings file has no ordered mod list. Files an
+# operator installs by hand are still visible in the Files tab.
+
+variable_groups:
+  - name: Server
+  - name: Rules
+  - name: AI
+  - name: World
+
+variables:
+  # Everything below is a key in TheIsle/Saved/Config/WindowsServer/Game.ini.
+  # The install creates the directory; the server writes the file on its first
+  # start and reads it at every start. The panel only ever writes the keys it
+  # declares here, so a hand edit, an admin line and a key this module does not
+  # expose all survive a save. UE writes section names with mixed case
+  # ([/Script/TheIsle.IGameSession]); the reader matches them without regard to
+  # case, and a fresh file gets the spelling declared here.
+
+  # ---------------------------------------------------------------------------
+  # Launch line
+  # ---------------------------------------------------------------------------
+  - key: map
+    label: Map
+    description: >-
+      The map the server loads, as Unreal's package path. Thenyaw Island is the
+      legacy map the game ships and the vendor's default; Gateway and the
+      developer test level are also installed with the server. A map the
+      instance does not have fails the start rather than falling back.
+    type: select
+    required: true
+    default: /Game/TheIsle/Maps/Thenyaw_Island/Thenyaw_Island
+    options:
+      - /Game/TheIsle/Maps/Thenyaw_Island/Thenyaw_Island
+      - /Game/TheIsle/Maps/Landscape3/Isle_V3
+      - /Game/TheIsle/Maps/Developer/DV_TestLevel
+    group: Server
+  - key: game_mode
+    label: Game mode
+    description: >-
+      Survival is the game proper; Sandbox spawns players with the whole
+      dinosaur roster and no growth. Passed as the travel URL's game= value on
+      the launch line.
+    type: select
+    required: true
+    default: Survival
+    options: ["Survival", "Sandbox"]
+    group: Server
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The address the server's sockets bind to, passed as -MultiHome on the
+      launch line. 0.0.0.0 is every interface, which is what a host with one
+      address wants; a machine with several can name the one its port
+      forwarding points at. This is the only setting the module sends as an
+      argument rather than into the settings file, because the game documents
+      it as a launch switch.
+    type: string
+    default: "0.0.0.0"
+    group: Server
+    validation:
+      max_length: 15
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server shows in the Steam server list. The game's own default
+      names the map; anything the operator sets here replaces it.
+    type: string
+    required: true
+    default: "The Isle Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 120
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: ServerName
+  - key: server_password
+    label: Server password
+    description: >-
+      The password a player must type to join. Empty means open. It is written
+      into the game's own settings file, so it is visible to anyone who can read
+      the instance directory; the panel redacts it from previews and logs.
+    type: password
+    group: Server
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: ServerPassword
+      write_only: true
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players the server accepts. The engine's own session limit, in
+      the engine section of the same file; it is not the AI population.
+    type: int
+    default: 50
+    group: Server
+    validation:
+      min: 1
+      max: 200
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/engine.gamesession
+      key: MaxPlayers
+  - key: discord
+    label: Discord invite
+    description: >-
+      An address the server shows in its information panel. Free text; empty
+      hides it.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 200
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: ServerDiscord
+  - key: allow_chat
+    label: Allow chat
+    description: >-
+      Whether players may use the in-game chat at all. Off silences local and
+      global chat for everyone; it does not hide the chat box.
+    type: bool
+    default: true
+    group: Server
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: bServerAllowChat
+  - key: global_chat
+    label: Global chat
+    description: >-
+      Whether a message reaches every player on the map or only those close
+      enough to hear it. Requires chat to be allowed.
+    type: bool
+    default: true
+    group: Server
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: bServerGlobalChat
+  - key: name_tags
+    label: Player name tags
+    description: >-
+      Whether players see each other's names floating over their dinosaurs.
+      Unreal's default is on; a survival server that wants identification to
+      matter turns it off.
+    type: bool
+    default: true
+    group: Server
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: bServerNameTags
+  - key: replay_recording
+    label: Replay recording
+    description: >-
+      Whether the server records Unreal replays of each session. Off saves the
+      disk the recordings would use; the demo files live under Saved/ and are
+      not part of the configured backup.
+    type: bool
+    default: true
+    group: Server
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: bServerAllowReplayRecording
+  - key: internal_database
+    label: Internal database
+    description: >-
+      Whether the server keeps its own player and world database under Saved/.
+      Off is for a server whose persistence lives somewhere else; a normal
+      deployment leaves it on, because the save depends on it.
+    type: bool
+    default: true
+    group: Server
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: ServerDatabase
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: growth
+    label: Dinosaur growth
+    description: >-
+      Whether dinosaurs grow through their life stages. Off is a sandbox for
+      players who want to test without ageing up.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: bServerGrowth
+  - key: nesting
+    label: Nesting
+    description: >-
+      Whether players may lay nests and hatch as a new generation.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: bServerNesting
+  - key: scent
+    label: Scent tracking
+    description: >-
+      Whether the scent system is available for tracking other creatures.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: bServerScent
+  - key: turn_in_place
+    label: Turn in place
+    description: >-
+      Whether a stationary dinosaur can turn on the spot. Off makes movement
+      commitments heavier, which some communities prefer.
+    type: bool
+    default: false
+    group: Rules
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: bServerAllowTurnInPlace
+  - key: fall_damage
+    label: Fall damage
+    description: >-
+      Whether falling hurts a dinosaur. Off is a common sandbox setting for
+      testing maps.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: bServerFallDamage
+  - key: respawn_time
+    label: Respawn interval (s)
+    description: >-
+      How long a player waits before respawning, in seconds. The game's own
+      default is 45.
+    type: int
+    default: 45
+    group: Rules
+    validation:
+      min: 0
+      max: 3600
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: ServerRespawnTime
+  - key: corpse_time
+    label: Corpse retention (min)
+    description: >-
+      How long a dead body stays in the world before it is cleaned up, in
+      minutes. Longer keeps scavenging viable and costs memory.
+    type: int
+    default: 10
+    group: Rules
+    validation:
+      min: 1
+      max: 240
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: ServerDeadBodyTime
+
+  # ---------------------------------------------------------------------------
+  # AI
+  # ---------------------------------------------------------------------------
+  - key: ai_enabled
+    label: AI dinosaurs
+    description: >-
+      Whether the server spawns its own AI dinosaurs. Off leaves an empty world
+      for a pure role-play server.
+    type: bool
+    default: true
+    group: AI
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: bServerAI
+  - key: ai_max
+    label: AI limit
+    description: >-
+      The most AI dinosaurs the server keeps alive at once. Each one costs
+      memory and a slice of the tick.
+    type: int
+    default: 100
+    group: AI
+    validation:
+      min: 0
+      max: 500
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: ServerAIMax
+  - key: ai_rate
+    label: AI spawn rate
+    description: >-
+      A multiplier on how often the server tries to spawn AI. Above 1 fills the
+      map faster, below 1 empties it.
+    type: string
+    default: "1.0"
+    group: AI
+    validation:
+      pattern: '^(0(\.[0-9]+)?|[1-9][0-9]?(\.[0-9]+)?|10(\.0+)?)$'
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamesession
+      key: ServerAIRate
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: day_length
+    label: Day length (min)
+    description: >-
+      How many real minutes one in-game day takes. The game's own default is 45.
+    type: int
+    default: 45
+    group: World
+    validation:
+      min: 10
+      max: 600
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamemode
+      key: ServerDayLength
+  - key: starting_time
+    label: Start hour
+    description: >-
+      The time of day a fresh world starts at, in in-game minutes past
+      midnight. 1350 is 22:30, the game's own default.
+    type: int
+    default: 1350
+    group: World
+    validation:
+      min: 0
+      max: 1439
+    file:
+      path: TheIsle/Saved/Config/WindowsServer/Game.ini
+      format: ini
+      section: /script/theisle.igamemode
+      key: ServerStartingTime

@@ -1,0 +1,644 @@
+schema: 1
+id: stormworks
+name: "Stormworks: Build and Rescue"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/573090/Stormworks_Build_and_Rescue/
+description: >-
+  Stormworks' dedicated server, server64.exe, ships inside the paid game
+  (573090) rather than in the free Tool 1247090, so the install takes the game's
+  Windows depot and the instance needs a Steam account that owns the game. The
+  program is a 64-bit Windows build, so the panel runs it natively on Windows and
+  under Wine with an Xvfb display on Linux. Everything the server does is one
+  XML document, server_config.xml, whose root element carries every rule as an
+  attribute: the socket, the world seed and starting island, the day cycle, the
+  physics and wildlife switches, and the damage and unlock rules. The module
+  edits that document attribute by attribute and passes only +server_dir on the
+  launch line.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Game 573090's depots are x86_64: 573091 is the Windows tree that carries
+    server64.exe and 573092 the macOS one. There is no arm64 build and no arm64
+    Windows host in the estate, and an arm64 Linux host would need Wine plus an
+    x86_64 emulation layer under a build that was never tested that way. No arm64
+    platform is claimed.
+
+# Game 573090 is "Stormworks: Build and Rescue", type Game, with no
+# freetodownload, so the install needs a Steam account that owns it (owner
+# decision 2026-11-21, t_07f4f7ba). api.steamcmd.net/v1/info/573090 read
+# 2026-11-21: depot 573091 (windows, 64-bit) is 2,224,579,480 bytes and the app
+# borrows no library depot. The free Tool 1247090 is not the server: its only
+# depot, 1247091, is 26,624 bytes and carries the Steamworks redistributables,
+# which is why the vendor template's own install names 573090.
+steam:
+  app_id: 573090
+  install_dir: 1247090
+install:
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# Both platforms run the same Windows program; the Linux lane wraps it with Wine
+# and seats the display its renderer opens, which is the vendor recipe's
+# xvfb-run without a wrapper of the module's own.
+runtimes:
+  - kind: wine
+    display: xvfb
+    platforms: [linux-amd64]
+
+runtime:
+  executable: 1247090/server64.exe
+  windows_executable: 1247090/server64.exe
+  working_dir: 1247090
+  env:
+    SteamAppId: "573090"
+    WINEDEBUG: "-all"
+  args:
+    # The server takes its data directory from the launch line and every rule
+    # from server_config.xml inside it. The vendor template passes the same one
+    # pair and lets the file carry the rest.
+    - "+server_dir"
+    - "./"
+  # The server closes on an OS close (the vendor's exit method), so the panel's
+  # signal is the same door.
+  stop:
+    signal: SIGTERM
+    timeout: 45s
+
+ports:
+  # The game socket and the query socket are two consecutive UDP ports; the
+  # vendor template declares the second as an offset of the first, and both are
+  # allocated independently here.
+  - { key: game, label: Game, default: 25564, protocol: udp }
+  - { key: query, label: Steam query, default: 25565, protocol: udp }
+
+health:
+  # The server prints its version banner once the world is loaded and the
+  # socket is up; that is the vendor template's ready expression.
+  type: none
+  log_pattern: '^Server\s+Version\s+:\s+v\d+\.\d+\.\d+$'
+  ready_timeout: 5m
+
+console:
+  # The server reads console commands on standard input (the vendor template's
+  # admin method is STDIO).
+  mode: stdin
+
+backup:
+  # The settings document and the save tree the server writes beside it. The
+  # save directory's name is the server's own and was not measured -- see the
+  # docs page.
+  include:
+    - 1247090/server_config.xml
+    - 1247090/saves
+
+variable_groups:
+  - name: Network
+  - name: World
+  - name: Gameplay
+  - name: Physics and map
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: game_socket
+    label: Game port
+    description: >-
+      The UDP socket the server binds, written to the `port` attribute of
+      server_config.xml.
+    type: int
+    group: Network
+    port: game
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: port }
+
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server lists itself under.
+    type: string
+    default: "Stormworks Server"
+    group: Network
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: name }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must give to connect. Empty leaves the server open.
+    type: password
+    group: Network
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: password, write_only: true }
+
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once. The vendor template's default
+      is 10 and the shipped document's is 32.
+    type: int
+    default: 10
+    group: Network
+    validation:
+      min: 1
+      max: 32
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: max_players }
+
+  - key: despawn_on_leave
+    label: Despawn players who leave
+    description: >-
+      Removes a player's character from the world when they disconnect instead
+      of leaving it standing.
+    type: bool
+    default: false
+    group: Network
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: despawn_on_leave }
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: save_name
+    label: Save name
+    description: >-
+      The save the server loads and writes. Changing it on a running world
+      starts a new one; the previous save stays on disk.
+    type: string
+    default: autosave_server
+    group: World
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_.-]+$'
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: save_name }
+
+  - key: seed
+    label: World seed
+    description: >-
+      The seed the world is generated from. Empty lets the server choose one.
+    type: string
+    default: "16657"
+    group: World
+    validation:
+      max_length: 32
+      pattern: '^[0-9]*$'
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: seed }
+
+  - key: base_island
+    label: Start island
+    description: >-
+      The island the world starts from. The list is the set of map files the
+      dedicated server ships, with the DLC maps named as such; a DLC map needs
+      the matching DLC switch below.
+    type: select
+    default: data/tiles/island12.xml
+    options:
+      - data/tiles/island12.xml
+      - data/tiles/island_24.xml
+      - data/tiles/island_15.xml
+      - data/tiles/island_25.xml
+      - data/tiles/island_29_playerbase_submarine.xml
+      - data/tiles/island_30_playerbase_boat.xml
+      - data/tiles/island_31_playerbase_combo.xml
+      - data/tiles/island_32_playerbase_heli.xml
+      - data/tiles/island_33_tile_32.xml
+      - data/tiles/island_33_tile_33.xml
+      - data/tiles/island_33_tile_end.xml
+      - data/tiles/island_34_military.xml
+      - data/tiles/island_43_multiplayer_base.xml
+      - data/tiles/mega_island_2_6.xml
+      - data/tiles/mega_island_9_8.xml
+      - data/tiles/mega_island_12_6.xml
+      - data/tiles/mega_island_15_2.xml
+      - data/tiles/oil_rig_playerbase.xml
+      - data/tiles/test_tile.xml
+      - data/tiles/arctic_island_playerbase.xml
+      - data/tiles/arctic_tile_12_oilrig.xml
+      - data/tiles/arctic_tile_22.xml
+      - data/tiles/arid_island_5_14.xml
+      - data/tiles/arid_island_6_7.xml
+      - data/tiles/arid_island_7_5.xml
+      - data/tiles/arid_island_8_15.xml
+      - data/tiles/arid_island_11_14.xml
+      - data/tiles/arid_island_12_10.xml
+      - data/tiles/arid_island_19_11.xml
+      - data/tiles/arid_island_19_12.xml
+      - data/tiles/arid_island_24_3.xml
+      - data/tiles/arid_island_26_14.xml
+    group: World
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: base_island }
+
+  - key: starting_currency
+    label: Starting currency
+    description: >-
+      The money each player starts with.
+    type: int
+    default: 20000
+    group: World
+    validation:
+      min: 0
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: starting_currency }
+
+  - key: settings_menu
+    label: Players may open the settings menu
+    description: >-
+      Lets players open the server's settings menu inside the game.
+    type: bool
+    default: false
+    group: World
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: settings_menu }
+
+  - key: settings_menu_lock
+    label: Lock the settings menu
+    description: >-
+      Keeps the settings menu locked to the host when it is enabled.
+    type: bool
+    default: false
+    group: World
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: settings_menu_lock }
+
+  - key: dlc_weapons
+    label: Enable the Search & Destroy DLC
+    description: >-
+      Loads the Search & Destroy DLC content. The server needs the DLC on its
+      account and the map must be one of the DLC maps.
+    type: bool
+    default: false
+    group: World
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: dlc_weapons }
+
+  - key: dlc_arid
+    label: Enable the Industrial Frontier DLC
+    description: >-
+      Loads the Industrial Frontier (Arid) DLC content. The server needs the DLC
+      on its account and the map must be one of the Arid maps.
+    type: bool
+    default: false
+    group: World
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: dlc_arid }
+
+  - key: day_night_length
+    label: Day and night length
+    description: >-
+      How long one full day cycle takes, in the units the server counts. The
+      vendor template offers 1 to 120 in steps of ten with 60 as its default.
+    type: select
+    default: "60"
+    options: ["1", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100", "110", "120"]
+    group: World
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: day_night_length }
+
+  - key: sunrise
+    label: Sunrise
+    description: >-
+      The point in the day cycle at which the sun rises, as a fraction of the
+      cycle. The shipped document writes 0.25.
+    type: decimal
+    default: 0.25
+    group: World
+    validation:
+      min: 0
+      max: 1
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: sunrise }
+
+  - key: sunset
+    label: Sunset
+    description: >-
+      The point in the day cycle at which the sun sets, as a fraction of the
+      cycle. The shipped document writes 0.791.
+    type: decimal
+    default: 0.791
+    group: World
+    validation:
+      min: 0
+      max: 1
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: sunset }
+
+  - key: override_time
+    label: Freeze the time of day
+    description: >-
+      Keeps the world at the time the cycle was at when the server started.
+    type: bool
+    default: false
+    group: World
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: override_time }
+
+  - key: override_weather
+    label: Freeze the weather
+    description: >-
+      Keeps the weather the world started with.
+    type: bool
+    default: false
+    group: World
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: override_weather }
+
+  - key: override_wind
+    label: Freeze the wind direction
+    description: >-
+      Keeps the wind direction the world started with.
+    type: bool
+    default: false
+    group: World
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: override_wind }
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  # ---------------------------------------------------------------------------
+  - key: vehicle_damage
+    label: Vehicle damage
+    description: >-
+      Lets vehicles take damage from collisions, weapons and the sea.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: vehicle_damage }
+
+  - key: engine_overheating
+    label: Engine overheating
+    description: >-
+      Lets engines overheat and fail when they are run without cooling.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: engine_overheating }
+
+  - key: player_damage
+    label: Player damage
+    description: >-
+      Lets players be hurt, by each other and by the world.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: player_damage }
+
+  - key: npc_damage
+    label: NPC damage
+    description: >-
+      Lets non-player characters take damage.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: npc_damage }
+
+  - key: aggressive_animals
+    label: Aggressive animals
+    description: >-
+      Spawns the animals that attack players.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: aggressive_animals }
+
+  - key: sea_monsters
+    label: Sea monsters
+    description: >-
+      Spawns the sea creatures that attack boats and players.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: sea_monsters }
+
+  - key: lightning
+    label: Lightning
+    description: >-
+      Lets storms strike lightning, which can start fires and damage vehicles.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: lightning }
+
+  - key: infinite_resources
+    label: Infinite resources
+    description: >-
+      Gives every player unlimited materials, which turns the server into a
+      sandbox.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: infinite_resources }
+
+  - key: infinite_batteries
+    label: Infinite batteries
+    description: >-
+      Gives every player unlimited batteries.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: infinite_batteries }
+
+  - key: infinite_fuel
+    label: Infinite fuel
+    description: >-
+      Gives every player unlimited fuel.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: infinite_fuel }
+
+  - key: infinite_ammo
+    label: Infinite ammo
+    description: >-
+      Gives every player unlimited ammunition.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: infinite_ammo }
+
+  - key: ceasefire
+    label: Ceasefire
+    description: >-
+      Stops players from damaging each other's vehicles and structures.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: ceasefire }
+
+  - key: unlock_components
+    label: Unlock all components
+    description: >-
+      Makes every component available in the build menu without research.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: unlock_components }
+
+  - key: unlock_all_islands
+    label: Unlock all islands
+    description: >-
+      Makes every island reachable from the start instead of unlocking them as
+      the players find them.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: unlock_all_islands }
+
+  # ---------------------------------------------------------------------------
+  # Physics and map
+  # ---------------------------------------------------------------------------
+  - key: physics_timestep
+    label: Physics timestep
+    description: >-
+      How often the server steps physics. Auto is the shipped default; a fixed
+      value costs host CPU and buys stability for large vehicles.
+    type: select
+    default: "0"
+    options: ["0", "60", "120", "180"]
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: physics_timestep }
+
+  - key: wildlife_enabled
+    label: Wildlife
+    description: >-
+      Spawns the passive wildlife the world is populated with.
+    type: bool
+    default: true
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: wildlife_enabled }
+
+  - key: fish_spawn_rate
+    label: Fish spawn rate
+    description: >-
+      How many fish the world spawns: none, low, medium or high.
+    type: select
+    default: "1"
+    options: ["0", "1", "2", "3"]
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: fish_spawn_rate }
+
+  - key: map_show_players
+    label: Show players on the map
+    description: >-
+      Draws every player on the map screen.
+    type: bool
+    default: true
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: map_show_players }
+
+  - key: map_show_vehicles
+    label: Show vehicles on the map
+    description: >-
+      Draws every vehicle on the map screen.
+    type: bool
+    default: true
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: map_show_vehicles }
+
+  - key: show_3d_waypoints
+    label: 3D waypoints
+    description: >-
+      Draws waypoints in the world instead of only on the map.
+    type: bool
+    default: false
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: show_3d_waypoints }
+
+  - key: third_person
+    label: Third-person player camera
+    description: >-
+      Lets players use the third-person camera on foot.
+    type: bool
+    default: true
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: third_person }
+
+  - key: third_person_vehicle
+    label: Third-person vehicle camera
+    description: >-
+      Lets players use the third-person camera in vehicles.
+    type: bool
+    default: true
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: third_person_vehicle }
+
+  - key: show_name_plates
+    label: Name plates
+    description: >-
+      Draws a player's name above their character.
+    type: bool
+    default: false
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: show_name_plates }
+
+  - key: no_clip
+    label: No-clip camera
+    description: >-
+      Lets players detach the camera and fly through the world.
+    type: bool
+    default: false
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: no_clip }
+
+  - key: photo_mode
+    label: Photo mode
+    description: >-
+      Lets players use the game's photo mode on the server.
+    type: bool
+    default: true
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: photo_mode }
+
+  - key: map_teleport
+    label: Map teleport
+    description: >-
+      Lets players teleport by clicking the map.
+    type: bool
+    default: false
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: map_teleport }
+
+  - key: fast_travel
+    label: Fast travel
+    description: >-
+      Lets players fast-travel between discovered locations.
+    type: bool
+    default: false
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: fast_travel }
+
+  - key: teleport_vehicle
+    label: Teleport vehicles
+    description: >-
+      Lets a player teleport a vehicle they are piloting.
+    type: bool
+    default: false
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: teleport_vehicle }
+
+  - key: vehicle_spawn
+    label: Vehicle spawning
+    description: >-
+      Lets players spawn vehicles from the map screen.
+    type: bool
+    default: true
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: vehicle_spawn }
+
+  - key: respawning
+    label: Respawning
+    description: >-
+      Lets a player respawn after dying.
+    type: bool
+    default: true
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: respawning }
+
+  - key: cleanup_vehicle
+    label: Clean up vehicles on the map
+    description: >-
+      Removes vehicles left unattended on the map.
+    type: bool
+    default: false
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: cleanup_vehicle }
+
+  - key: clear_fow
+    label: Clear the fog of war
+    description: >-
+      Shows the whole map from the start instead of revealing it as players
+      explore.
+    type: bool
+    default: true
+    group: Physics and map
+    file: { path: 1247090/server_config.xml, format: xml, section: server_data, key: clear_fow }

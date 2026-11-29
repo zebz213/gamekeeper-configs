@@ -1,0 +1,248 @@
+schema: 1
+id: wurm-unlimited
+name: "Wurm Unlimited"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/366220/Wurm_Unlimited/
+description: >-
+  Wurm Unlimited's dedicated server (Steam Tool 402370) on linux-amd64 and
+  windows-amd64. The depot carries a native launcher per platform,
+  402370/WurmServerLauncher and WurmServerLauncher.exe, beside its own Java
+  runtime, so no host Java is needed and the panel starts the launcher itself.
+  The launcher opens a JavaFX window even in server mode, so the module declares
+  a module-level Xvfb display for the Linux lane instead of wrapping the program
+  in xvfb-run. Every setting is one launch argument the launcher reads --
+  address, the two sockets, the world directory, the passwords and the session
+  rules -- because the server has no configuration file of its own beyond the
+  LaunchConfig.ini the launcher writes; the world lives under dist/<mode> and is
+  backed up with it.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Tool 402370's depots are x86_64 only: 402371 carries the shared content and
+    402372/402373 (windows) and 402374/402375 (linux) the per-platform trees.
+    There is no arm64 launcher and no arm64 Windows host in the estate, and an
+    arm64 Linux host would need an x86_64 emulation layer for both the launcher
+    and its bundled JRE. No arm64 platform is claimed.
+
+# App 402370 is "Wurm Unlimited Dedicated Server", type Tool, freetodownload 1,
+# so an anonymous SteamCMD login installs it; game 366220 is the client and is
+# never needed. api.steamcmd.net/v1/info/402370 read 2026-11-21: the Linux depots
+# are 402371 (229,523,349), 402374 (223,692,460) and 402375 (217,905,561) plus
+# the borrowed Steam Linux library depot 1006 (111,284,048), so a Linux install
+# measures 782,405,418 bytes; the Windows depots 402371/402372/402373 plus 1004
+# measure 654,456,477. The catalogue carries the larger, Linux number.
+steam:
+  app_id: 402370
+  install_dir: 402370
+install:
+  - { type: steamcmd }
+update:
+  - { type: steamcmd, validate: true }
+
+# The launcher opens a JavaFX window before it prints its ready line, which is
+# why the catalogue held this title back until a module-level display landed.
+# The panel starts one X server per instance on linux-amd64 and sets DISPLAY;
+# the module names the launcher itself, so a stop signals the launcher.
+display: xvfb
+
+runtime:
+  executable: 402370/WurmServerLauncher
+  windows_executable: 402370/WurmServerLauncher.exe
+  working_dir: 402370
+  env:
+    # The launcher resolves its native libraries and its JRE from its own
+    # directory; Steam's client libraries are registered under the client app.
+    LD_LIBRARY_PATH: "./linux64"
+    SteamAppId: "366220"
+  args:
+    # The launcher's own parameter grammar is name="value" on one line, and
+    # every setting below is one of those pairs. The two sockets are the
+    # panel's allocations, so they are never stored as settings of their own.
+    - 'ip="{{ .bind_address }}"'
+    - 'externalport="{{ .server_port }}"'
+    - 'queryport="{{ .query_port }}"'
+    - 'servername="{{ .server_name }}"'
+    - 'adminpwd="{{ .admin_password }}"'
+    - 'maxplayers="{{ .max_players }}"'
+    # dist/Adventure and dist/Creative are the two game modes the depot ships.
+    # The launcher copies the chosen directory into a live world on first start.
+    - 'start="{{ .world }}"'
+    - 'epicsettings="{{ .epic_settings }}"'
+    - 'pvp="{{ .pvp }}"'
+    - 'loginserver="{{ .login_server }}"'
+    - 'homeserver="{{ .home_server }}"'
+    # Two optional pairs: the launcher treats an absent pair as its default, so
+    # an empty server password and an empty home kingdom are dropped rather than
+    # sent as "". homekingdom only means anything on a home server.
+    - '{{ if .home_kingdom }}homekingdom="{{ .home_kingdom }}"{{ end }}'
+    - '{{ if .server_password }}serverpassword="{{ .server_password }}"{{ end }}'
+  # The launcher saves on its own shutdown hook; a signal is enough, and the
+  # grace period is the vendor's own 30-second exit timeout with headroom.
+  stop:
+    signal: SIGTERM
+    timeout: 60s
+  # An empty optional pair renders to nothing and is dropped from the launch
+  # line rather than passed as an empty argument.
+  omit_empty_args: true
+
+ports:
+  # The client connects over TCP on the client port; the Steam query socket is
+  # UDP. The vendor template declares the same two, with the same defaults.
+  - { key: server, label: Client port, default: 3724, protocol: tcp }
+  - { key: query, label: Steam query, default: 27016, protocol: udp }
+
+health:
+  # The launcher prints this line once the server is up and accepting logins.
+  # A first start also generates the world, so the gate waits fifteen minutes.
+  type: none
+  log_pattern: '^Wurm Server launcher finished at.+$'
+  ready_timeout: 15m
+
+console:
+  # The launcher's console is its standard input (the vendor template's admin
+  # method is STDIO), which is also where its own stop word would be typed.
+  mode: stdin
+
+backup:
+  # The live world tree and the mods the launcher loads. A world directory the
+  # operator created outside dist/ is their own path and is not covered.
+  include:
+    - 402370/dist
+    - 402370/mods
+
+variable_groups:
+  - name: Network
+  - name: Server
+  - name: World
+  - name: Passwords
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: bind_address
+    label: Bind address
+    description: >-
+      Address the launcher binds. 0.0.0.0 listens on every interface; a specific
+      address limits the server to one network card.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    validation:
+      pattern: '^(\d{1,3}\.){3}\d{1,3}$'
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server shows in the client's server list.
+    type: string
+    default: "Wurm Unlimited Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n"]+$'
+
+  - key: max_players
+    label: Player limit
+    description: >-
+      The most players allowed on the server at once, overriding the in-game
+      limit an admin can set. The launcher's own default is 100.
+    type: int
+    default: 100
+    group: Server
+    validation:
+      min: 1
+      max: 1000
+
+  - key: epic_settings
+    label: Epic settings
+    description: >-
+      Follows Wurm Online's epic rules, such as its skill curve, instead of the
+      standard Wurm Unlimited rules. Mostly relevant to a PvP map.
+    type: bool
+    default: false
+    group: Server
+
+  - key: pvp
+    label: Player versus player
+    description: >-
+      Lets players attack each other. Off gives a player-versus-environment
+      server.
+    type: bool
+    default: false
+    group: Server
+
+  - key: login_server
+    label: Act as the login server
+    description: >-
+      Makes this server the one players log in to. Turn it off only when another
+      server in the cluster is the login server.
+    type: bool
+    default: true
+    group: Server
+
+  - key: home_server
+    label: Home server
+    description: >-
+      Marks a server that belongs to a single kingdom. A home kingdom id is
+      required on a home server.
+    type: bool
+    default: false
+    group: Server
+
+  - key: home_kingdom
+    label: Home kingdom id
+    description: >-
+      The kingdom this home server belongs to. Left empty on a server that is
+      not a home server.
+    type: int
+    group: Server
+    validation:
+      min: 0
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: world
+    label: Game mode
+    description: >-
+      The world directory the launcher starts from. Adventure is the survival
+      rule set and Creative the building one; the depot ships both as templates
+      and the launcher creates the live world from the chosen one on its first
+      start. A custom world directory is not offered here -- a typo in a free
+      text field would stop the server from starting.
+    type: select
+    default: dist/Adventure
+    options:
+      - dist/Adventure
+      - dist/Creative
+    group: World
+
+  # ---------------------------------------------------------------------------
+  # Passwords
+  # ---------------------------------------------------------------------------
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player must give to connect. Empty leaves the server open
+      to anyone, and the launcher's argument is then left off the launch line.
+    type: password
+    group: Passwords
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password that unlocks in-game admin commands -- skill gain, field
+      growth and the other gameplay switches. It has no default because the
+      password reaches the process table as a launch argument; choose one when
+      the instance is created.
+    type: password
+    required: true
+    group: Passwords
+    validation:
+      min_length: 8

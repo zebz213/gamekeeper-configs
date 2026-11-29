@@ -1,0 +1,575 @@
+schema: 1
+id: day-of-dragons
+name: "Day of Dragons"
+version: 1.1.0
+homepage: https://store.steampowered.com/app/1088090/Day_of_Dragons/
+description: >-
+  Day of Dragons dedicated server (SteamCMD app 1088320, a free Tool; the game
+  is app 1088090). Beawesome Games ships an Unreal server natively for Linux and
+  Windows. The server reads its settings from a directory named after the
+  platform it was built for, so every binding names the file the running host
+  reads: LinuxServer for the binary in Dragons/Binaries/Linux, WindowsServer for
+  the one in Dragons/Binaries/Win64. SteamCMD stages the game under Dragons/, the launch line takes
+  the game and query ports and the advertised name, and every operator setting
+  lives in that Game.ini under one section header
+  that the game's own guide says to enter exactly. The server starts, writes its
+  world into Saved/SaveGames and takes console commands on standard input.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports the application as two x86_64 depots plus the Linux Steam
+    client libraries, with no arm64 architecture and no arm64 binary in either
+    depot. Nothing was attempted with box64 or an emulation layer, and the
+    module claims no platform it was not rendered for.
+
+# App 1088320 is "Day of Dragons - Dedicated Server", freetodownload=1, so an
+# anonymous SteamCMD login installs it. api.steamcmd.net/v1/info/1088320 read
+# 2026-11-18 (change 39831681, public build 24007360): depot 1088322 is the
+# Linux content (2,579,948,613 bytes), depot 1006 the Linux Steam client
+# libraries borrowed from app 1007 (111,284,048), depot 1088321 the Windows
+# content (2,517,293,820) and depot 1004 the Windows client libraries
+# (67,863,136). A Linux install is 2,691,232,661 bytes and a Windows one
+# 2,585,156,956; only one platform's pair is staged per host.
+#
+# SteamCMD's force_install_dir is the instance root, so the game's Dragons/ tree
+# lands directly under it. The community AMP template's "1088320/" prefix is
+# AMP's per-app subdirectory, not SteamCMD's layout, and this module does not
+# carry it.
+steam:
+  app_id: 1088320
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 1088320 }
+update:
+  - { type: steamcmd, app_id: 1088320, validate: true }
+
+runtime:
+  # The depot also ships a DragonsServer.sh launcher at the install root and
+  # Steam's own launch entry names it. It is the Unreal launcher script that
+  # starts the binary below, and this module runs the binary itself for the same
+  # reason the community AMP template and LinuxGSM's dodrserver do: a shell
+  # wrapper between the panel and the server makes the stop signal a question
+  # about which process answered it. The Linux binary is the program; the
+  # launcher only adds the path and an argument this module passes explicitly.
+  executable: Dragons/Binaries/Linux/DragonsServer-Linux-Shipping
+  # The Windows depot carries the same engine under Win64; the community
+  # template's App.ExecutableWin names DragonsServer-Win64-Shipping.exe.
+  windows_executable: Dragons/Binaries/Win64/DragonsServer-Win64-Shipping.exe
+  # Unreal resolves its Saved/ directory from the executable's own location, so
+  # the working directory does not decide where Game.ini lives and the instance
+  # root is what the server is started from by hand.
+  working_dir: .
+  env:
+    # The depot keeps the shared Unreal and Steam libraries in linux64/ at the
+    # install root, one level above Dragons/. A Linux loader does not search
+    # there, so the path is exported; it is absolute so it does not depend on
+    # the working directory.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64"
+    # The client application the server registers as. Steam's app metadata lists
+    # the dedicated server under its own id, and the game's clients browse by the
+    # game's id; the community template sets the same variable.
+    SteamAppId: "1088090"
+  args:
+    # The game port. The server binds it and registers it with Steam; players
+    # join through the server browser, which needs no address here.
+    - "-Port={{ .game_port }}"
+    # The port Steam's A2S queries arrive on. The game can also be told this in
+    # Engine.ini ([OnlineSubsystemSteam] GameServerQueryPort), and the developer's
+    # own answer to a hosting question is this launch flag, so the allocation is
+    # passed once and the ini is left out of the module.
+    - "-QueryPort={{ .query_port }}"
+    # The name the server advertises, as one argv entry so a name with spaces
+    # survives. The game reads it from the command line; a hosting panel that
+    # writes it into Game.ini instead would be writing a key the game does not
+    # document.
+    - "-SteamServerName={{ .server_name }}"
+    # Unreal's own switches: -log opens the log the server keeps under
+    # Dragons/Saved/Logs, and -stdout sends the log to the console the panel
+    # captures. Together they are what makes the readiness line below reach the
+    # panel; LinuxGSM starts the server with -log and the community template with
+    # -stdout.
+    - "-log"
+    - "-stdout"
+  stop:
+    # The Unreal server turns an interrupt into its own shutdown request, which
+    # is the stop LinuxGSM's dodrserver performs (its stopmode 2 is Ctrl+C). A
+    # world save is written on the way out, so the timeout leaves room for it;
+    # the runtime sends SIGKILL only if it outlasts it.
+    signal: SIGINT
+    timeout: 60s
+  ready_delay: 10s
+
+ports:
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+
+# Readiness is the game's own match-state line, the transition the community
+# template's ready regex matches as well. Piped through -stdout it is the line
+# that says the streaming levels have loaded and the session accepts players.
+# No probe is declared: the query port answers A2S in a normal deployment, but
+# nobody has watched this module's instance do it, and a probe that never
+# answers would hold a healthy server in starting (the reason ARK: Survival
+# Evolved declares its log line and no probe at the same tier).
+health:
+  type: none
+  log_pattern: 'Match State Changed from WaitingToStart to InProgress'
+  ready_timeout: 10m
+
+console:
+  # The server's standard input is its console: the community template declares
+  # HasWriteableConsole and the STDIO admin method, and its exit command is
+  # "stop", which is a console command rather than a signal. The runtime attaches
+  # a pseudo-terminal to a stdin console, so the panel's console behaves like a
+  # terminal there.
+  mode: stdin
+
+backup:
+  # A restore that matters is the world plus the settings it ran under, and both
+  # live under Dragons/Saved. The logs and crash dumps are the parts a restore
+  # does not need, and the game rewrites them anyway.
+  include:
+    - Dragons/Saved
+  exclude:
+    - Dragons/Saved/Logs
+    - Dragons/Saved/Crashes
+
+# No mods block. Day of Dragons has no Steam Workshop (its store categories list
+# none), the dedicated server ships no loader and the game's own settings file
+# has no ordered mod list, so there is no store to offer and no order to manage.
+# A server owner who installs game files by hand still sees them in the Files tab.
+
+variable_groups:
+  - name: Server
+  - name: Schedule
+  - name: Growth and eggs
+  - name: Clans and groups
+  - name: Rules and chat
+  - name: Network
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server advertises in Day of Dragons' own server browser.
+      Passed as -SteamServerName on the launch line because the game reads it
+      there; the settings file carries no key for it.
+    type: string
+    required: true
+    default: "Day of Dragons Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: server_type
+    label: Server ruleset
+    description: >-
+      The game's four server types, written as the number iServerType holds:
+      0 is PvP, 1 is PvE (no player against player combat at all, and no
+      Elemental faction), 2 is DvE (only the Elemental faction fights) and 3 is
+      CvC (faction and clan combat only). The number decides the rules of the
+      whole world, so a change takes effect with the next restart.
+    type: select
+    default: "0"
+    options: ["0", "1", "2", "3"]
+    group: Server
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: iServerType }
+
+  - key: map
+    label: Map
+    description: >-
+      The level the server loads, by the name the game knows it as. The game's
+      own guide lists SV_Forest, the Forgotten Forest survival map, and test, a
+      deathmatch map that carries a PvP arena. A map a later build adds is
+      written the same way, by its own name.
+    type: string
+    required: true
+    default: SV_Forest
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_]+$'
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: sMap }
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      Text the server shows on the character-select screen. It is written to
+      sServerMOTD exactly as typed, and the game's own guide wraps the value in
+      double quotes while a hosting panel seen in 2026 writes it bare; type the
+      quotes yourself if your build shows none without them.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: sServerMOTD }
+
+  - key: discord_url
+    label: Discord invite
+    description: >-
+      A link to the community's Discord server, written to sServerDiscord. The
+      game's guide asks for the full address including https:// and wrapped in
+      double quotes; the value is written exactly as typed.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^(|https?://[^\s"]+)$'
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: sServerDiscord }
+
+  - key: admin_password
+    label: Admin panel password
+    description: >-
+      Password an administrator must type after /admin to open the server's
+      admin panel. Empty, the game lets anyone with admin rights open it, which
+      is its own default. It is not a join password: this game has none. The
+      file holds it in clear text on the host that runs the server, and the
+      panel masks the field and writes it without reading it back.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: sServerPassword, write_only: true }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may be connected at once, written to iMaxPlayers. The
+      game's own default is 100 and its guide recommends no more than that for
+      performance; the guide's documented range is 1-200, and a hosting provider
+      reports that patch 1.2.17 raised the hard limit to 300.
+    type: int
+    default: 100
+    group: Server
+    validation:
+      min: 1
+      max: 200
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: iMaxPlayers }
+
+  # ---------------------------------------------------------------------------
+  # Schedule
+  # ---------------------------------------------------------------------------
+  - key: autosave_seconds
+    label: Autosave interval
+    description: >-
+      Seconds between the server's automatic world saves, written to
+      iAutoSaveSeconds. The game's own default is 300, and its guide allows 60
+      to 3600; a shorter interval costs disk writes and a longer one loses more
+      play in a crash.
+    type: int
+    default: 300
+    unit: seconds
+    group: Schedule
+    validation:
+      min: 60
+      max: 3600
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: iAutoSaveSeconds }
+
+  - key: corpse_despawn_seconds
+    label: Corpses stay for
+    description: >-
+      Seconds a dead dragon's body remains on the server before it despawns,
+      written to iCorpseDespawnTime. The game's own default is 300 and its guide
+      allows 60 to 1500; keeping it short frees server resources on a busy
+      world.
+    type: int
+    default: 300
+    unit: seconds
+    group: Schedule
+    validation:
+      min: 60
+      max: 1500
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: iCorpseDespawnTime }
+
+  - key: restart_hour
+    label: Daily restart hour (UTC)
+    description: >-
+      Hour of the day, in UTC, at which the server starts its automatic shutdown
+      and comes back: the number is written to iDailyRestartHour, and 0, the
+      game's own default, turns the restart off. The game accepts 1 to 24, and
+      12 is noon and 24 midnight, so convert from your own timezone before
+      setting it.
+    type: int
+    default: 0
+    group: Schedule
+    validation:
+      min: 0
+      max: 24
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: iDailyRestartHour }
+
+  # ---------------------------------------------------------------------------
+  # Growth and eggs
+  # ---------------------------------------------------------------------------
+  - key: growth_rate
+    label: Growth speed
+    description: >-
+      Written to iGrowthRateMultiplier: 0 is half normal growth, 1 is the game's
+      own rate, 2 is one and a half times and 3 is double. It has no effect while
+      growth is disabled below.
+    type: select
+    default: "1"
+    options: ["0", "1", "2", "3"]
+    group: Growth and eggs
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: iGrowthRateMultiplier }
+
+  - key: disable_growth
+    label: Disable growth
+    description: >-
+      Every dragon, including one hatched from an egg, starts adult-sized and
+      never grows, which is the setting a server for players who want to skip
+      the hatchling stage runs. Written to bDisableGrowth; off is the game's own
+      value.
+    type: bool
+    default: false
+    group: Growth and eggs
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bDisableGrowth }
+
+  - key: disable_nesting
+    label: Disable nesting
+    description: >-
+      Players cannot nest, so an egg cannot be laid for the skins and stat gains
+      nesting brings. Written to bDisableNesting; off is the game's own value.
+    type: bool
+    default: false
+    group: Growth and eggs
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bDisableNesting }
+
+  - key: normalized_egg_stats
+    label: Normalise egg stats
+    description: >-
+      Every egg spawns with the game's "E" stat grade instead of a random roll,
+      which removes the genetic advantage a freshly spawned egg can carry.
+      Written to bForceNormalizedEggStats; off is the game's own value.
+    type: bool
+    default: false
+    group: Growth and eggs
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bForceNormalizedEggStats }
+
+  # ---------------------------------------------------------------------------
+  # Clans and groups
+  # ---------------------------------------------------------------------------
+  - key: max_clans
+    label: Maximum clans
+    description: >-
+      How many clans may exist on the server, written to iMaxClans. The game's
+      own default is 255; 0 turns clan creation off, and a CvC server always
+      allows 255.
+    type: int
+    default: 255
+    group: Clans and groups
+    validation:
+      min: 0
+      max: 255
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: iMaxClans }
+
+  - key: max_clan_members
+    label: Maximum clan members
+    description: >-
+      How many players one clan may hold, written to iMaxClanMembers. The game's
+      own guide documents 10 to 1000 with 1000 as its default, and a clan over a
+      lowered limit is disbanded when the server starts; the community template's
+      field allows 8 to 1024 instead, which is a later build's clamp, so this
+      field follows the guide. Clan creation must not be turned off for this to
+      matter.
+    type: int
+    default: 1000
+    group: Clans and groups
+    validation:
+      min: 10
+      max: 1000
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: iMaxClanMembers }
+
+  - key: same_species_groups
+    label: Groups of one species only
+    description: >-
+      Only dragons of the same species may group together. Written to
+      bForceSameSpeciesGroups; off is the game's own value, and the game's guide
+      says the setting does not apply on a CvC server.
+    type: bool
+    default: false
+    group: Clans and groups
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bForceSameSpeciesGroups }
+
+  - key: group_damage
+    label: Group members can hurt each other
+    description: >-
+      Lets players in one group damage each other when PvP applies to them.
+      Written to bEnableGroupDamage; off is the game's own value.
+    type: bool
+    default: false
+    group: Clans and groups
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bEnableGroupDamage }
+
+  # ---------------------------------------------------------------------------
+  # Rules and chat
+  # ---------------------------------------------------------------------------
+  - key: roleplay
+    label: Roleplay server
+    description: >-
+      Tags the server as a roleplay server in the browser and turns on the
+      roleplay features the game has, such as custom names. Written to
+      bRoleplay; off is the game's own value.
+    type: bool
+    default: false
+    group: Rules and chat
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bRoleplay }
+
+  - key: flag_hatchling_killers
+    label: Flag hatchling killers
+    description: >-
+      Marks an adult or elder dragon that kills a hatchling with red glowing
+      eyes for twenty minutes, during which it cannot safe-log. Written to
+      bFlagHatchlingKillers; off is the game's own value, and the game's guide
+      says the option applies to PvP servers.
+    type: bool
+    default: false
+    group: Rules and chat
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bFlagHatchlingKillers }
+
+  - key: clan_tags_in_chat
+    label: Clan tags in chat
+    description: >-
+      Shows each speaker's clan tag in the chat box, so players can see who
+      belongs to which clan. Written to bChatShowClanTags; the game's guide
+      documents false as its default while its own example line reads True, so
+      the field follows the documented default.
+    type: bool
+    default: false
+    group: Rules and chat
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bChatShowClanTags }
+
+  - key: always_show_admin_tags
+    label: Always show admin tags
+    description: >-
+      Forces the admin tag above an administrator's dragon to be visible to
+      everyone, which is how a server makes its staff easy to find. Written to
+      bAlwaysShowAdminTags; off is the game's own value.
+    type: bool
+    default: false
+    group: Rules and chat
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bAlwaysShowAdminTags }
+
+  - key: always_show_player_tags
+    label: Always show player name tags
+    description: >-
+      Shows every player's name tag instead of only those of players in the same
+      group or clan. Written to bAlwaysShowPlayerTags; off is the game's own
+      value.
+    type: bool
+    default: false
+    group: Rules and chat
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bAlwaysShowPlayerTags }
+
+  - key: disable_global_chat
+    label: Disable global chat
+    description: >-
+      Stops every player who is not an administrator from using global chat, so
+      conversation stays local. Written to bDisableGlobalChat; off is the game's
+      own value.
+    type: bool
+    default: false
+    group: Rules and chat
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bDisableGlobalChat }
+
+  - key: disable_ai
+    label: Disable AI creatures
+    description: >-
+      Stops the server spawning AI-controlled creatures, leaving a world of
+      players only. Written to bDisableAI; off is the game's own value.
+    type: bool
+    default: false
+    group: Rules and chat
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bDisableAI }
+
+  - key: disable_desync_detection
+    label: Disable desync and hack checks
+    description: >-
+      Turns off the server's client desync and hack detection, which the game's
+      guide suggests for a private server whose players see frequent
+      disconnects, or a server that allows cheating. Written to bDisableDD; off
+      is the game's own value.
+    type: bool
+    default: false
+    group: Rules and chat
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bDisableDD }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: max_latency_ms
+    label: Maximum player latency
+    description: >-
+      Ping in milliseconds above which the server removes a player, written to
+      iMaxLatencyMS; 0, the game's own default, turns the check off. The game's
+      guide documents 120 to 800 for an active limit and clamps anything below
+      120 up to it, so 1 to 119 is accepted here and read as 120 by the game.
+    type: int
+    default: 0
+    group: Network
+    validation:
+      min: 0
+      max: 800
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: iMaxLatencyMS }
+
+  - key: latency_hard_cap
+    label: Kick on latency immediately
+    description: >-
+      Removes a player as soon as the latency limit is crossed instead of
+      letting the server's lag-spike detection decide, which the game's guide
+      recommends for a PvP server where cheating is a concern. Written to
+      bUseLatencyHardCap; off is the game's own value. It does nothing while the
+      latency limit above is 0.
+    type: bool
+    default: false
+    group: Network
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bUseLatencyHardCap }
+
+  - key: force_lan
+    label: LAN only
+    description: >-
+      Asks the server to host for the local network only, written to bForceLAN.
+      Off is the game's own value, and the game's own guide marks the option as
+      untested, so leave it off unless you are hosting for one LAN.
+    type: bool
+    default: false
+    group: Network
+    file: { path: Dragons/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: Dragons/Saved/Config/WindowsServer/Game.ini}, format: ini, section: /game/_dev/runtime/classes/dragonsgi.dragonsgi_c, key: bForceLAN }
+
+# Dragons/Saved/Config/LinuxServer/Game.ini is the file the game reads, and the
+# game writes it itself on the first start: an empty file, which the operator
+# fills in. The section header is the one the game's own guide says to enter
+# exactly — [/game/_dev/runtime/classes/dragonsgi.dragonsgi_c] — and the ini
+# reader matches section names without regard to case, so a header the game
+# capitalises differently is still found and edited rather than duplicated.
+# A save writes only the keys this module declares, so a hand-written comment,
+# an admin line, a ban line and every key the module does not expose survive.
+#
+# Not exposed, and why:
+#   sServerAdmins, sServerFriends, sServerBanned and sChatFilter are arrays
+#   written as one repeated key per entry. This schema binds one key per
+#   variable and edits the last declaration of a repeated key, so exposing them
+#   would rewrite one line and leave the rest — the repeated-key gap ARK:
+#   Survival Evolved records against G0. bUseFriendsList is therefore not
+#   exposed either: switching on a friends list with no way to write the list
+#   would lock every player out.
+#
+#   bDisablePVP is an older switch for the same idea iServerType now covers (a
+#   PvE server); exposing both would give the game two answers to one question.
+#   The current developer guide lists iServerType and does not list bDisablePVP.
+#
+#   iServerMaxPlayers, sServerBanList, bServerUseJoinList and sServerJoinList
+#   are the key names third-party hosting knowledge bases document from the
+#   game's first preview builds. The developer's own current guide uses
+#   iMaxPlayers, sServerBanned, bUseFriendsList and sServerFriends instead, so
+#   the module follows the guide.

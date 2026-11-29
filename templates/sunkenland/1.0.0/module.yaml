@@ -1,0 +1,237 @@
+schema: 1
+id: sunkenland
+name: "Sunkenland"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/2080690/Sunkenland/
+description: >-
+  Sunkenland's dedicated server (free Steam Tool 2667530 beside game 2080690)
+  under the panel's Wine lane on Linux. The Tool's only depot is a 64-bit
+  Windows Unity player, Sunkenland-DedicatedServer.exe, so the module forces the
+  Windows depot on both hosts and runs the program natively on Windows and
+  through Wine under a panel-seated Xvfb on Linux. The server ships no world and
+  keeps its saves below the Windows user profile, so the install links that
+  directory into the instance with the prefix redirect and unpacks the
+  publisher's default world archive into it; the world then behaves like any
+  other instance directory — it is browsed, backed up and deleted with the
+  instance while the game keeps its native path. There is no settings file:
+  every setting is an argument on the launch line, and the vendor's own template
+  binds no file either.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 2667530's content depot 2667531 carries the x86_64 Windows player only
+    and the app lists no borrowed Linux depot, so no arm64 build exists. An arm64
+    Windows host cannot run an x86_64 binary, and an arm64 Linux host would need
+    Wine plus an x86_64 emulation layer such as box64 under a build that was
+    never tested that way. No arm64 platform is claimed.
+
+# App 2667530 is "Sunkenland Dedicated Server", type Tool, freetodownload 1, so
+# an anonymous SteamCMD login installs it beside game 2080690.
+# api.steamcmd.net/v1/info/2667530 read 2026-11-21: content depot 2667531
+# (public) is 17,591,233,735 bytes and the app lists no borrowed library depot,
+# so a Windows install measures 17,591,233,735 bytes - a host needs about
+# 24.5 GB free by the 1.5x rule.
+steam:
+  app_id: 2667530
+  install_dir: .
+install:
+  - { type: steamcmd, force_platform: windows }
+  # The game reads its world below drive_c/users/<wine user>, a name only the
+  # panel can resolve. The step links that directory to <instance>/Worlds, so the
+  # saves are ordinary instance content. It runs on the Linux lane only; the
+  # Windows lane has no prefix because it runs the program natively.
+  - type: redirect
+    path: Worlds
+    wine_user_path: AppData/LocalLow/Vector3 Studio/Sunkenland/Worlds
+    platforms: [linux-amd64]
+  # The dedicated server ships no world, so the publisher's default archive is
+  # fetched and unpacked into the directory the redirect made. The redirect is
+  # first because the extract needs the directory to exist. The digest pins the
+  # 1,535-byte archive read on 2026-11-21; it carries one
+  # SunkenlandAMP~9280d1af-d354-4b43-adae-901a15bd5ec7/ directory holding
+  # World~0.json, WorldSetting.json and their .meta files.
+  - type: download
+    url: https://cdn-repo.c7rs.com/AMPTemplates/sunkenlandworld.zip
+    path: sunkenlandworld.zip
+    sha256: 6e4f81ca71e43a10906e190602c7fffb2e83d69dcb29aab3b5b2219eba5d6b51
+    platforms: [linux-amd64]
+  - type: extract
+    archive: sunkenlandworld.zip
+    path: Worlds
+    remove_archive: true
+    platforms: [linux-amd64]
+update:
+  # The world is not re-downloaded: an update that replaced it would reset the
+  # save the operator has been playing. The redirect is repeated because an
+  # update may run on a host where an earlier attempt did not finish it, and it
+  # is idempotent.
+  - { type: steamcmd, validate: true, force_platform: windows }
+  - type: redirect
+    path: Worlds
+    wine_user_path: AppData/LocalLow/Vector3 Studio/Sunkenland/Worlds
+    platforms: [linux-amd64]
+
+# A Windows Unity player: the vendor template runs it under xvfb-run even with
+# -nographics, so the runtime declaration carries the display and the supervisor
+# seats it. The module names the player itself and carries no wrapper.
+runtimes:
+  - kind: wine
+    display: xvfb
+    platforms: [linux-amd64]
+
+runtime:
+  executable: Sunkenland-DedicatedServer.exe
+  windows_executable: Sunkenland-DedicatedServer.exe
+  working_dir: .
+  # The password and the invisibility switch are omitted when their template
+  # renders to nothing, instead of reaching the player as empty argv entries.
+  omit_empty_args: true
+  env:
+    # Steamworks registers the server as the game, not as the Tool that carries
+    # the depot. The vendor template sets the same id.
+    SteamAppId: "2080690"
+  args:
+    - -nographics
+    - -batchmode
+    - -logFile
+    - ./server.log
+    - -port
+    - "{{ .game_port }}"
+    - -publicPort
+    - "{{ .game_port }}"
+    - -ip
+    - "{{ .bind_address }}"
+    - -worldGuid
+    - "{{ .world_guid }}"
+    - -region
+    - "{{ .region }}"
+    - -maxPlayerCapacity
+    - "{{ .max_players }}"
+    # The vendor's own template spells these two as optional: the password is
+    # omitted when empty (the switch and its value are separate argv entries,
+    # exactly as the vendor's parameter format emits them) and the invisibility
+    # switch is one bare flag. omit_empty_args drops each empty entry.
+    - "{{ if .join_password }}-password{{ end }}"
+    - "{{ if .join_password }}{{ .join_password }}{{ end }}"
+    - "{{ if .invisible }}-makeSessionInvisible{{ end }}"
+  # The player writes its readiness line to server.log, not to stdout, and the
+  # panel has no tail-the-log gate: a fixed delay is the honest statement that
+  # the process stays up. A 17.6 GB install and a first world load are why it is
+  # generous.
+  ready_delay: 120s
+  stop:
+    # The player takes the panel's stop as a console close or a signal; it has
+    # no documented quit command, so the signal is the whole stop.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # One UDP socket carries game and query traffic. The vendor's own endpoint
+  # format uses the same number, and the launch line writes it to -port and
+  # -publicPort.
+  - { key: game, label: Game, default: 27015, protocol: udp }
+
+health:
+  # No probe and no captured line: the server logs to ./server.log and the
+  # vendor's readiness expression is a line in that file, which this panel does
+  # not tail. runtime.ready_delay stands in for it.
+  type: none
+
+console:
+  # The vendor template marks the console unreadable/unwritable on both
+  # platforms and administers the server by tailing server.log.
+  mode: none
+
+backup:
+  # Worlds is the instance directory the redirect made; it holds every world the
+  # server writes.
+  include: [Worlds]
+
+variable_groups:
+  - name: Network
+  - name: Server
+  - name: World
+
+variables:
+  # Every variable is argument-backed. The vendor's metaconfig for this title is
+  # empty: it binds no settings file, so the module claims none and puts the
+  # values it exposes on the launch line.
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The interface the server binds, sent as -ip. 0.0.0.0 is every interface,
+      which is what a host with one address wants.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    validation:
+      max_length: 45
+      pattern: '^[0-9A-Fa-f:.]{7,45}$'
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must type to join, sent as -password. Empty omits
+      the switch and leaves the server open. The game allows at most eight
+      characters. The panel masks the field and never echoes the stored value.
+    type: password
+    group: Server
+    validation:
+      max_length: 8
+      pattern: '^[^\x00\r\n ]*$'
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once, sent as -maxPlayerCapacity. The
+      vendor's default is 3; Sunkenland's own co-op ceiling is small, and the
+      field allows 1 to 10.
+    type: int
+    default: 3
+    group: Server
+    validation: { min: 1, max: 10 }
+  - key: invisible
+    label: Hide from the session list
+    description: >-
+      Removes the server from other players' session list, sent as the bare
+      -makeSessionInvisible switch. A hidden server is joined by its Server ID
+      or a Steam friend invite.
+    type: bool
+    default: false
+    group: Server
+  - key: region
+    label: Region
+    description: >-
+      The region the server advertises, sent as -region. The game client must
+      have the same region selected to join correctly. The vendor template's
+      default is asia; us and usw are the two US entries.
+    type: select
+    default: asia
+    options: [asia, cn, jp, eu, sa, kr, us, usw]
+    group: Server
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: world_guid
+    label: World GUID
+    description: >-
+      The GUID of the world save to load, sent as -worldGuid. The value is the
+      part of the save directory's name after the ~ in Worlds, and the default
+      is the world the install archive carries. Changing it starts the server on
+      a world the instance does not have, so leave it alone unless a world was
+      copied in by hand.
+    type: string
+    required: true
+    default: "9280d1af-d354-4b43-adae-901a15bd5ec7"
+    group: World
+    validation:
+      min_length: 36
+      max_length: 36
+      pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'

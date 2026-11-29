@@ -1,0 +1,549 @@
+schema: 1
+id: stardew-valley
+name: "Stardew Valley"
+version: 1.0.0
+homepage: https://www.stardewvalley.net/
+description: >-
+  Stardew Valley's dedicated server is the game itself with SMAPI and the
+  DedicatedServer mod layered over it. The install takes the paid game's Linux
+  depot into server/, runs SMAPI's own installer against that tree and unpacks
+  the mod's release beside it; the launch line is SMAPI's launcher, which opens
+  an X window even in server mode, so the module carries `display: xvfb`
+  rather than a wrapper. The mod's `Mods/DedicatedServer/config.json` is the
+  whole settings surface: the farm it hosts and the socket, the co-op size, the
+  farm-creation options and the password-protection switches.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Game 413150 publishes one x86_64 Linux depot (413153) and an x86_64 Windows
+    one; SMAPI's installer ships an x86-64 apphost only. There is no arm64
+    build of the game, of SMAPI or of the DedicatedServer mod, and an arm64
+    host would have to emulate all three. No arm64 platform is claimed.
+
+# Game 413150 is "Stardew Valley", type Game, with no freetodownload, so the
+# install needs a Steam account that owns it (owner decision 2026-11-21,
+# t_07f4f7ba). api.steamcmd.net/v1/info/413150 read 2026-11-21: depot 413153 is
+# the Linux build, 708,901,690 bytes; 413151 is Windows and 413152 macOS. The
+# server is not a Steam Tool: it is the game plus SMAPI (Pathoschild) and
+# Chris82111's DedicatedServer mod, both from their own GitHub releases.
+steam:
+  app_id: 413150
+  install_dir: server
+install:
+  - { type: steamcmd }
+  # SMAPI 4.5.2's installer zip. One top directory ("SMAPI 4.5.2 installer/"),
+  # so the strip leaves internal/linux/SMAPI.Installer where the run step names
+  # it. The zip records a unix mode for the apphost, and the executable list
+  # states it anyway so the bit cannot depend on the reader's attribute support.
+  - type: download
+    url: https://github.com/Pathoschild/SMAPI/releases/download/4.5.2/SMAPI-4.5.2-installer.zip
+    path: .dist/SMAPI-4.5.2-installer.zip
+    sha256: dd01ddca7b566bfe0d3b3d2d03833496abc56c53da976241f2ab443f5484acc4
+  - type: extract
+    archive: .dist/SMAPI-4.5.2-installer.zip
+    path: smapi
+    strip_components: 1
+    executable: [internal/linux/SMAPI.Installer]
+  # SMAPI's installer is the Linux path: it unpacks internal/linux/install.dat
+  # into the game directory, replaces the game launcher with its own wrapper
+  # and copies the game's `Stardew Valley.deps.json` over
+  # `StardewModdingAPI.deps.json`, which is exactly the step the Windows recipe
+  # spells out by hand. Measured on 4.5.2: the flags are accepted as written and
+  # a directory without the game prints "That directory doesn't contain a
+  # Stardew Valley executable" and exits 0, so `until_file` is what makes a
+  # silent no-op fail instead of reporting a finished install.
+  - type: run
+    path: smapi/internal/linux/SMAPI.Installer
+    args: [--install, --game-path, "{{ .install_dir }}/server", --no-prompt]
+    until_file: server/StardewModdingAPI
+    timeout: 10m
+  # DedicatedServer mod v1.2.8: the zip unpacks to a DedicatedServer/ folder, so
+  # it lands inside server/Mods; the release's own config.json is fetched over
+  # the copy the zip carries, because the panel's bindings edit that file.
+  - type: download
+    url: https://github.com/Chris82111/SMAPIDedicatedServerMod/releases/download/v1.2.8/DedicatedServer.1.2.8.zip
+    path: .dist/DedicatedServer.1.2.8.zip
+    sha256: 90955b61ff101834ebffd329cb17646ebc224a80f987d1c90ab767959bd3e8fb
+  - type: extract
+    archive: .dist/DedicatedServer.1.2.8.zip
+    path: server/Mods
+    existing: replace
+  - type: download
+    url: https://github.com/Chris82111/SMAPIDedicatedServerMod/releases/download/v1.2.8/config.json
+    path: server/Mods/DedicatedServer/config.json
+    sha256: f19508b1903edcf606d406b7dda66deae768f2b5b438a5cf1a435b3f1233b3e5
+update:
+  # SteamCMD's validate restores the game's own launcher that SMAPI replaced, so
+  # the SMAPI installer, the mod and the release's config.json run again in that
+  # order — the vendor recipe's stage order, and the one the mod's README asks
+  # for ("do not just replace the DedicatedServer.dll").
+  - { type: steamcmd, validate: true }
+  - type: download
+    url: https://github.com/Pathoschild/SMAPI/releases/download/4.5.2/SMAPI-4.5.2-installer.zip
+    path: .dist/SMAPI-4.5.2-installer.zip
+    sha256: dd01ddca7b566bfe0d3b3d2d03833496abc56c53da976241f2ab443f5484acc4
+  - type: extract
+    archive: .dist/SMAPI-4.5.2-installer.zip
+    path: smapi
+    strip_components: 1
+    existing: replace
+    executable: [internal/linux/SMAPI.Installer]
+  - type: run
+    path: smapi/internal/linux/SMAPI.Installer
+    args: [--install, --game-path, "{{ .install_dir }}/server", --no-prompt]
+    until_file: server/StardewModdingAPI
+    timeout: 10m
+  - type: download
+    url: https://github.com/Chris82111/SMAPIDedicatedServerMod/releases/download/v1.2.8/DedicatedServer.1.2.8.zip
+    path: .dist/DedicatedServer.1.2.8.zip
+    sha256: 90955b61ff101834ebffd329cb17646ebc224a80f987d1c90ab767959bd3e8fb
+  - type: extract
+    archive: .dist/DedicatedServer.1.2.8.zip
+    path: server/Mods
+    existing: replace
+  - type: download
+    url: https://github.com/Chris82111/SMAPIDedicatedServerMod/releases/download/v1.2.8/config.json
+    path: server/Mods/DedicatedServer/config.json
+    sha256: f19508b1903edcf606d406b7dda66deae768f2b5b438a5cf1a435b3f1233b3e5
+
+# The program is native: SMAPI's launcher is the game's own apphost plus SMAPI,
+# and it opens an X window through MonoGame even in server mode, so the display
+# is the module-level field the vendor's `xvfb-run` stands for.
+display: xvfb
+runtime:
+  executable: server/StardewModdingAPI
+  working_dir: server
+  env:
+    # The vendor's headless environment, minus the two entries that name files
+    # and directories this install never creates (their `linux64` library path
+    # and the lavapipe ICD); see docs/games/stardew-valley.md.
+    SteamAppId: "413150"
+    SMAPI_USE_CURRENT_SHELL: "true"
+    SDL_AUDIODRIVER: "dummy"
+    GALLIUM_DRIVER: "llvmpipe"
+    MESA_GL_VERSION_OVERRIDE: "4.5COMPAT"
+    MESA_GLSL_VERSION_OVERRIDE: "450"
+    # The game's ApplicationData folder; without it the world lands in the
+    # service account's ~/.config/StardewValley, outside the instance and
+    # outside the backup.
+    XDG_CONFIG_HOME: "{{ .install_dir }}/server"
+  args: []
+  # The mod's README stops the server with Ctrl-C, which is SIGINT.
+  stop:
+    signal: SIGINT
+    timeout: 30s
+
+ports:
+  # One UDP socket. The mod's `Port` is null by default, which leaves the game's
+  # own 24642; the vendor template's single port is the same number written into
+  # that key, and the launch line names no port at all.
+  - { key: game, label: Game, default: 24642, protocol: udp }
+
+health:
+  # The vendor template's ready expression: the mod logs either the new farm it
+  # is creating or the farm it is hosting. A first start generates the world, so
+  # the wait is generous. Not measured on a live server in this batch.
+  type: none
+  log_pattern: '^\[DedicatedServer\] (Failed to find farm slot\. Creating new farm ".*" and hosting on co-op|Hosting .* on co-op)$'
+  ready_timeout: 15m
+
+console:
+  # SMAPI reads console lines on standard input; the mod's own commands are
+  # in-game chat messages rather than console lines.
+  mode: stdin
+
+backup:
+  # The world and the mod's config live under the game folder because
+  # XDG_CONFIG_HOME points there.
+  include:
+    - server/StardewValley
+    - server/Mods/DedicatedServer/config.json
+
+variable_groups:
+  - name: Server
+  - name: Farm
+  - name: Farmhands and host
+  - name: Password protection
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: farm_name
+    label: Farm name
+    description: >-
+      The farm that is loaded, or created when no save has that name. It has to
+      match the save's name exactly; the mod hosts that farm for co-op.
+    type: string
+    default: "Stardew"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 60
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: FarmName }
+
+  - key: listen_port
+    label: Game port
+    description: >-
+      The UDP socket the game hosts on, written to `Port`. The release ships
+      `null`, which leaves the game's own 24642.
+    type: int
+    group: Server
+    port: game
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: Port }
+
+  - key: player_limit
+    label: Player limit
+    description: >-
+      The maximum number of farmhouses that can be bought from Robin; the
+      release's minimum and default is 8, and every extra farmhouse is one more
+      player the farm can hold.
+    type: int
+    default: 8
+    group: Server
+    validation:
+      min: 8
+      max: 64
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: PlayerLimit }
+
+  - key: server_password
+    label: Server password
+    description: >-
+      The password players send to the ServerBot to log in. Empty leaves the
+      server without one; the release ships `null`, which makes every check
+      fail, so the panel always writes a value.
+    type: password
+    group: Server
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: Password, write_only: true }
+
+  # ---------------------------------------------------------------------------
+  # Farm
+  # ---------------------------------------------------------------------------
+  - key: starting_cabins
+    label: Starting cabins
+    description: >-
+      How many cabins the farm is created with. It only applies when the farm
+      does not exist yet, and the release allows 0 to 3.
+    type: int
+    default: 1
+    group: Farm
+    validation:
+      min: 0
+      max: 3
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: StartingCabins }
+
+  - key: cabin_layout
+    label: Cabin layout
+    description: >-
+      Where the starting cabins are placed: together near the farmhouse
+      (`nearby`) or spread over the farm (`separate`).
+    type: select
+    default: separate
+    options: [nearby, separate]
+    group: Farm
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: CabinLayout }
+
+  - key: profit_margin
+    label: Profit margin
+    description: >-
+      The farm's profit margin. `normal` sells for full price; the others cut
+      what everything sells for to that share.
+    type: select
+    default: normal
+    options: [normal, "75%", "50%", "25%"]
+    group: Farm
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: ProfitMargin }
+
+  - key: money_style
+    label: Money style
+    description: >-
+      Whether the farm's money is one shared purse or one per farmer.
+    type: select
+    default: shared
+    options: [shared, separate]
+    group: Farm
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: MoneyStyle }
+
+  - key: farm_type
+    label: Farm type
+    description: >-
+      The map the farm is created on. `mod` takes the id from a mod's log line
+      and is not editable here; the release's other eight are the shipped maps.
+    type: select
+    default: standard
+    options: [standard, riverland, forest, hilltop, wilderness, fourcorners, beach, meadowlands, mod]
+    group: Farm
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: FarmType }
+
+  - key: community_center_bundles
+    label: Community center bundles
+    description: >-
+      Whether the community center keeps the shipped bundles (`normal`) or the
+      remixed set.
+    type: select
+    default: normal
+    options: [normal, remixed]
+    group: Farm
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: CommunityCenterBundles }
+
+  - key: guarantee_year1_completable
+    label: Guarantee year one is completable
+    description: >-
+      Makes the community center completable in the first year; it only reaches
+      a farm that is created after the change.
+    type: bool
+    default: false
+    group: Farm
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: GuaranteeYear1Completable }
+
+  - key: mine_rewards
+    label: Mine rewards
+    description: >-
+      Whether the mines hand out the shipped rewards or the remixed ones.
+    type: select
+    default: normal
+    options: [normal, remixed]
+    group: Farm
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: MineRewards }
+
+  - key: spawn_monsters_on_farm_at_night
+    label: Monsters on the farm at night
+    description: >-
+      Spawns monsters on the farm after dark, the same switch the game offers
+      when a farm is created.
+    type: bool
+    default: false
+    group: Farm
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: SpawnMonstersOnFarmAtNight }
+
+  # ---------------------------------------------------------------------------
+  # Farmhands and host
+  # ---------------------------------------------------------------------------
+  - key: pet_breed
+    label: Pet breed
+    description: >-
+      The pet the automated host picks, from 0 (leftmost in the game's list) to
+      9; -1 takes no pet.
+    type: int
+    default: 0
+    group: Farmhands and host
+    validation:
+      min: -1
+      max: 9
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: PetBreed }
+
+  - key: pet_name
+    label: Pet name
+    description: >-
+      The name the host gives its pet. It only reaches a pet the host adopts.
+    type: string
+    default: "Stella"
+    group: Farmhands and host
+    validation:
+      max_length: 40
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: PetName }
+
+  - key: mushrooms_or_bats
+    label: "Cave: mushrooms or bats"
+    description: >-
+      Which cave the host chooses when Demetrius asks. The mod reads it without
+      regard to case.
+    type: select
+    default: Mushrooms
+    options: [Mushrooms, Bats]
+    group: Farmhands and host
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: MushroomsOrBats }
+
+  - key: move_build_permission
+    label: Farmhands may move buildings
+    description: >-
+      `off` disables moving buildings from the Carpenter's shop, `owned` allows
+      moving the buildings a farmhand bought and `on` allows moving any of them.
+      The mod sets it at every start.
+    type: select
+    default: off
+    options: [off, owned, on]
+    group: Farmhands and host
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: MoveBuildPermission }
+
+  - key: upgrade_house_level_based_on_farmhand
+    label: Upgrade the host house with the best farmhand
+    description: >-
+      Raises the host's farmhouse to the highest farmhouse level a farmhand has
+      reached.
+    type: bool
+    default: false
+    group: Farmhands and host
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: UpgradeHouseLevelBasedOnFarmhand }
+
+  - key: enable_crop_saver
+    label: Crop saver
+    description: >-
+      Gives a fully grown seasonal crop one more harvest instead of letting it
+      die on the season's first day.
+    type: bool
+    default: true
+    group: Farmhands and host
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: EnableCropSaver }
+
+  - key: purchase_joja_membership
+    label: Let the host buy the Joja membership
+    description: >-
+      Lets the automated host acquire the Joja membership for free when it is
+      offered, which commits the farm to the Joja route.
+    type: bool
+    default: false
+    group: Farmhands and host
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: PurchaseJojaMembership }
+
+  - key: try_activating_invite_code
+    label: Try the invite code on start
+    description: >-
+      Asks the game to activate an existing invite code when the server starts,
+      so the farm is reachable without a fresh code.
+    type: bool
+    default: true
+    group: Farmhands and host
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: "", key: TryActivatingInviteCode }
+
+  # ---------------------------------------------------------------------------
+  # Password protection: one switch per command, all on in the release
+  # ---------------------------------------------------------------------------
+  - key: protect_pause
+    label: Password for pause
+    description: Requires the server password to pause the game.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: Pause }
+
+  - key: protect_build
+    label: Password for build
+    description: Requires the server password to build a cabin through the bot.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: Build }
+
+  - key: protect_demolish
+    label: Password for demolish
+    description: Requires the server password to demolish a building.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: Demolish }
+
+  - key: protect_let_me_play
+    label: Password for let me play
+    description: Requires the server password to take over the host.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: LetMePlay }
+
+  - key: protect_take_over
+    label: Password for take over
+    description: Requires the server password to hand the host back.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: TakeOver }
+
+  - key: protect_safe_invite_code
+    label: Password for safe invite code
+    description: Requires the server password to write the invite code to a file.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: SafeInviteCode }
+
+  - key: protect_invite_code
+    label: Password for invite code
+    description: Requires the server password to print the invite code in chat.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: InviteCode }
+
+  - key: protect_force_invite_code
+    label: Password for force invite code
+    description: Requires the server password to force a new invite code by restarting the session.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: ForceInviteCode }
+
+  - key: protect_invisible
+    label: Password for invisible
+    description: Requires the server password to hide or show the host.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: Invisible }
+
+  - key: protect_sleep
+    label: Password for sleep
+    description: Requires the server password to send the host to bed.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: Sleep }
+
+  - key: protect_force_sleep
+    label: Password for force sleep
+    description: Requires the server password to end the day for every player.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: ForceSleep }
+
+  - key: protect_force_reset_day
+    label: Password for force reset day
+    description: Requires the server password to restart the current day for every player.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: ForceResetDay }
+
+  - key: protect_force_shutdown
+    label: Password for force shutdown
+    description: Requires the server password to start a new day and stop the server.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: ForceShutdown }
+
+  - key: protect_wallet
+    label: Password for wallet
+    description: Requires the server password to change the wallet mode.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: Wallet }
+
+  - key: protect_spawn_monster
+    label: Password for spawn monster
+    description: Requires the server password to toggle monsters on the farm.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: SpawnMonster }
+
+  - key: protect_move_build_permission
+    label: Password for move build permission
+    description: Requires the server password to change the building-move permission.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: MoveBuildPermission }
+
+  - key: protect_upgrade_house_level
+    label: Password for upgrade house level
+    description: Requires the server password to upgrade the host's farmhouse.
+    type: bool
+    default: true
+    group: Password protection
+    file: { path: server/Mods/DedicatedServer/config.json, format: json, section: PasswordProtected, key: UpgradeHouseLevelBasedOnFarmhand }

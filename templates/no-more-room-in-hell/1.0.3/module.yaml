@@ -1,0 +1,913 @@
+schema: 1
+id: no-more-room-in-hell
+name: "No More Room in Hell"
+version: 1.0.3
+homepage: https://www.nomoreroominhell.com/
+description: >-
+  No More Room in Hell dedicated server, the free Steam Tool app 317670 for the
+  game app 224260. SteamCMD writes the Source engine (srcds_linux and srcds.exe),
+  the shared Source content in hl2/ and platform/ and the game in nmrih/ into
+  the install root, and the server is started with -game nmrih so it reads
+  nmrih/cfg/server.cfg and nmrih/maps from there. This title is a Source 2013
+  mod with its own rules: a difficulty ruleset (casual, classic or nightmare)
+  that the engine applies on every map load, realism and hardcore-survival
+  switches, and a set of gameplay cvars the ruleset owns. Operator settings live
+  in nmrih/cfg/server.cfg, the console script the engine executes by itself at
+  start and at every map change; the panel writes the commands it declares into
+  that file and leaves every other line, comment and command alone.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Both server depots carry 32-bit x86 programs: the Linux engine is an i386
+    ELF (file(1): "ELF 32-bit LSB executable, Intel i386") and the Windows depot
+    a 32-bit srcds.exe. The application lists no arm64 depot and no card has
+    attempted the x86 server under an emulator.
+
+# App 317670 is "No More Room in Hell Dedicated Server", a free Tool for game
+# app 224260. api.steamcmd.net/v1/info/317670 read 2026-11-18 (public build
+# 24996675): depot 317673 is the shared content (5,227,549,702 bytes), 317672
+# and 317675 the Linux build (730,686,860 and 117,610,424), so a Linux install
+# measures 6,075,846,986 bytes. Measured on bootstrapduo (192.168.1.101) on
+# 2026-11-19: SteamCMD wrote 5.7 GB into the instance root in 1m0s and
+# reported "Success! App '317670' fully installed."; the tree holds
+# srcds_linux, srcds_run, nmrih/ with 34 maps, hl2/ and platform/. Only one
+# platform's binaries are staged per host.
+steam:
+  app_id: 317670
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 317670 }
+update:
+  - { type: steamcmd, app_id: 317670, validate: true }
+
+runtime:
+  # srcds_linux, not the depot's srcds_run wrapper: that script restarts a
+  # crashed engine itself, which would race the panel's own restart, and its
+  # only other job is exporting the library path, which is one variable below.
+  executable: srcds_linux
+  windows_executable: srcds.exe
+  # Both platforms resolve -game nmrih, nmrih/cfg/*.cfg and nmrih/maps against
+  # the directory the process starts in, which is where SteamCMD wrote the
+  # install.
+  working_dir: .
+  env:
+    # Measured on bootstrapduo (192.168.1.101) 2026-11-19: the engine opens libtier0_srv.so,
+    # libsteam_api.so and the rest from the install root and bin/, and a Linux
+    # loader searches neither on its own. The paths are absolute so the value
+    # does not depend on the working directory.
+    LD_LIBRARY_PATH: "{{ .install_dir }}:{{ .install_dir }}/bin"
+    # The Tool's engine opens its Steam session as the game, not as the Tool it
+    # was installed from: the measured log of a run with this set reports
+    # "Setting breakpad minidump AppID = 224260", then "Assigned anonymous
+    # gameserver Steam ID", and the engine's own Workshop logs on as 224260.
+    SteamAppId: "224260"
+  args:
+    # Keep the engine's console open. The panel's console is this process's
+    # standard input; measured: status, version, sv_difficulty, maxplayers,
+    # maps and changelevel written there all answered on standard output.
+    - "-console"
+    # The game folder. It names the directory the engine loads and whose cfg/
+    # it executes, so it cannot live inside that directory's config.
+    - "-game"
+    - "nmrih"
+    # The UDP port the game protocol and Steam's A2S queries arrive on, and the
+    # port -usercon opens for RCON over TCP.
+    - "-port"
+    - "{{ .game_port }}"
+    # The server's own client socket. Measured on bootstrapduo (192.168.1.101)
+    # 2026-11-19: this build ignores the -clientport spelling (the log read
+    # "ports 27415 SV / 27005 CL" and the socket stayed at its default) and
+    # honours the console command, so the value is passed with a + prefix;
+    # +clientport 27405 bound UDP 27405 and the log read
+    # "ports 27415 SV / 27405 CL".
+    - "+clientport"
+    - "{{ .client_port }}"
+    # The SourceTV port. The engine binds it at start whether or not a broadcast
+    # is enabled (measured: UDP 27420 was held with tv_enable at its 0 default).
+    - "+tv_port"
+    - "{{ .source_tv_port }}"
+    # Slots. This is the engine's startup parameter, measured: -maxplayers 8
+    # printed "maxplayers set to 8" and status reported "(8 max)".
+    - "-maxplayers"
+    - "{{ .max_players }}"
+    # Simulation ticks per second. The engine's own rate is 66.7 and it applies
+    # the switch: measured, -tickrate 64 printed "SV_ActivateServer: setting
+    # tickrate to 64.0".
+    - "-tickrate"
+    - "{{ .tickrate }}"
+    # Opens the Source RCON listener on the game port for an operator's client.
+    # Measured: TCP 27415 listened while the server ran. The listener binds the
+    # host's own interface, not 0.0.0.0, so a client on the panel host itself
+    # has to dial that address; the panel's own console is standard input.
+    - "-usercon"
+    # The engine's crash handler is the only thing this turns off. This build
+    # raises a Steam assertion on every quit (measured: steamengine.cpp
+    # "Attempt to call interface with invalid hSteamUser" and a dump written to
+    # /tmp/dumps); -nobreakpad keeps the panel's stop from filling the disk with
+    # those dumps.
+    - "-nobreakpad"
+    # The map to load first. Without one the server starts with nothing loaded
+    # and accepts no connection, so it is required and it is last. No +exec is
+    # passed: the engine executes cfg/server.cfg itself at start and after every
+    # map change (measured twice, with no +exec on the line).
+    - "+map"
+    - "{{ .start_map }}"
+  stop:
+    # Measured through the panel on bootstrapduo (192.168.1.101) 2026-11-19:
+    # SIGTERM ended the engine and the game port was released. The engine saves
+    # nothing on the way out — bans are written by the commands that add them —
+    # so the timeout only bounds a process that has stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+# The shipped Linux server is a 32-bit x86 program: an amd64 host runs it
+# through the i386 ELF interpreter, and the panel checks that interpreter, the
+# i386 libstdc++ and libatomic after an install and before every start, refusing
+# with the exact package command. The runtime adds no launch wrapper; the native
+# Windows build is unaffected, so the declaration is Linux-only.
+runtimes:
+  - kind: linux32
+    platforms: [linux-amd64]
+
+ports:
+  # One number, two protocols: game traffic and Steam's A2S queries arrive on
+  # UDP, and the Source RCON listener opened by -usercon is TCP on the same one.
+  - { key: game, label: Game and Steam query, protocol: udp, default: 27015 }
+  - { key: rcon, label: RCON on the game port, protocol: tcp, default: 27015 }
+  # The server's own client socket, bound at start.
+  - { key: client, label: Client port, protocol: udp, default: 27005 }
+  # SourceTV's port, bound at start even while the broadcast is off.
+  - { key: source_tv, label: SourceTV, protocol: udp, default: 27020 }
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Logging
+  - name: SourceTV
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group and the next three is one command in
+  # nmrih/cfg/server.cfg. The engine executes that file itself at start and
+  # again after every map change — measured on bootstrapduo (192.168.1.101) 2026-11-19, where the
+  # console printed "Executing dedicated server config file server.cfg" at the
+  # first map and again after a changelevel with no +exec on the command line.
+  # A save therefore takes effect at the next map. The depot installs no
+  # server.cfg of its own, so the panel writes the first one from these
+  # declarations and edits one command's value in place after that; a command
+  # this module does not declare, a comment and the file's own order survive.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in No More Room in Hell's browser and in Steam's
+      server list. Written to nmrih/cfg/server.cfg as hostname, which the engine
+      executes at every map load.
+    type: string
+    required: true
+    default: "No More Room in Hell Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: nmrih/cfg/server.cfg, format: source, key: hostname }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to connect. An empty value leaves the server
+      open. Written to server.cfg as sv_password, which the engine keeps in
+      clear text on the host; the panel masks the field. It is not the RCON
+      password.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_password, write_only: true }
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an external RCON client sends to the server's TCP port. The
+      panel's own console does not use it, because that is the engine's standard
+      input; this is for an operator's RCON tool. An empty value turns remote
+      console access off. Written to server.cfg as rcon_password; the panel
+      masks the field.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: nmrih/cfg/server.cfg, format: source, key: rcon_password, write_only: true }
+
+  - key: server_tags
+    label: Server tags
+    description: >-
+      Comma-separated tags Steam's server browser filters on, for example
+      "coop,horror,classic". Empty leaves the server untagged. Written to
+      server.cfg as sv_tags.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 128
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_tags }
+
+  - key: steam_group
+    label: Steam group ID
+    description: >-
+      Numeric Steam group the server belongs to, which the game offers to
+      players who join and lists on the server's Steam page. 0 claims none.
+      Written to server.cfg as sv_steamgroup.
+    type: int
+    default: 0
+    group: Server
+    validation: { min: 0, max: 99999999999 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_steamgroup }
+
+  - key: contact
+    label: Contact address
+    description: >-
+      An email address or URL the game shows to players who ask the server for
+      its contact details. Empty is the engine's own value. Written to server.cfg
+      as sv_contact.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 255
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_contact }
+
+  - key: lan_only
+    label: LAN server
+    description: >-
+      Runs the server as a LAN server: no heartbeat to Steam, no Steam
+      authentication and clients from outside the local network cannot connect.
+      Written to server.cfg as sv_lan.
+    type: bool
+    default: false
+    group: Server
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_lan }
+
+  - key: region
+    label: Region
+    description: >-
+      Continent the server advertises in Steam's queries. 255, the value this
+      build reports for the cvar, is the whole world; 0 US East, 1 US West,
+      2 South America, 3 Europe, 4 Asia, 5 Australia, 6 the Middle East and
+      7 Africa. Written to server.cfg as sv_region.
+    type: int
+    default: 255
+    group: Server
+    validation: { min: 0, max: 255 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_region }
+
+  - key: visible_max_players
+    label: Player count shown to clients
+    description: >-
+      Slot count the server reports to prospective clients whatever the real
+      limit is; -1, the engine's own value, reports the real one. Written to
+      server.cfg as sv_visiblemaxplayers.
+    type: int
+    default: -1
+    group: Server
+    validation: { min: -1, max: 64 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_visiblemaxplayers }
+
+  - key: file_consistency
+    label: File consistency
+    description: >-
+      How strictly the server checks a client's files against its own. -1, the
+      engine's own value, applies its default; 0 turns the check off, 1 warns a
+      client whose files differ and 2 kicks it. Written to server.cfg as sv_pure,
+      which this engine implements as a command that accepts the value at map
+      load (measured: it printed "sv_pure value unchanged (current value is
+      -1)"). Level 1 reads the shipped cfg/pure_server_minimal.txt; level 2
+      expects a full whitelist the depot does not ship.
+    type: select
+    default: "-1"
+    options: ["-1", "0", "1", "2"]
+    group: Server
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_pure }
+
+  - key: pure_kick_clients
+    label: Kick clients with modified files
+    description: >-
+      With the check above on, a client whose files differ is kicked instead of
+      warned. On is the engine's own value. Written to server.cfg as
+      sv_pure_kick_clients.
+    type: bool
+    default: true
+    group: Server
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_pure_kick_clients }
+
+  - key: cheats
+    label: Allow cheats
+    description: >-
+      Enables the engine's cheat commands for everyone. Leave it off on a public
+      server: it also keeps the server out of secure mode, and this game's own
+      ruleset cvars expect to be set through a ruleset rather than by hand.
+      Written to server.cfg as sv_cheats.
+    type: bool
+    default: false
+    group: Server
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_cheats }
+
+  - key: ban_filtering
+    label: Enable ban filtering
+    description: >-
+      Keeps the engine's IP ban list in force — the packet filter that the
+      addip and writeip commands write. On is the engine's own value. Written to
+      server.cfg as sv_filterban.
+    type: bool
+    default: true
+    group: Server
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_filterban }
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  #
+  # This game's rules live in nmrih/rulesets/. Three stock rulesets ship —
+  # casual.txt, classic.txt and nightmare.txt — and sv_difficulty names the one
+  # to load. The engine reverts the cvars a ruleset sets on a map or ruleset
+  # change (the files say so themselves), which is why the respawn, spawn and
+  # wave cvars those files carry are deliberately not exposed here: server.cfg
+  # is not where the game reads them from. The keys below are the ones the
+  # ruleset does not own.
+  # ---------------------------------------------------------------------------
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      Ruleset the server runs: casual, classic or nightmare, the names of the
+      three stock files in nmrih/rulesets/. Written to server.cfg as
+      sv_difficulty, which the engine reads at each map load because a ruleset's
+      values are reverted on a map change; classic is the value this build
+      reports by default. A custom ruleset is a copy of one of those files under
+      its own name, and that name is what goes here.
+    type: select
+    default: classic
+    options: [casual, classic, nightmare]
+    group: Gameplay
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_difficulty }
+
+  - key: realism
+    label: Realism mode
+    description: >-
+      Headshots are instant kills and every other body hit does no damage. Off
+      is the engine's own value. Written to server.cfg as sv_realism.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_realism }
+
+  - key: hardcore_survival
+    label: Hardcore survival
+    description: >-
+      Turns survival maps into their hardcore mode, which tightens the zombie
+      waves and the respawn economy. Off is the engine's own value. Written to
+      server.cfg as sv_hardcore_survival.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_hardcore_survival }
+
+  - key: custom_balance
+    label: Allow custom weapon scripts
+    description: >-
+      Loads modified weapon balance scripts from the server's scripts directory,
+      which takes effect at the next map load and flags the server as modded in
+      its browser entry. Off is the engine's own value. Written to server.cfg as
+      sv_allow_custom_balance.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_allow_custom_balance }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether survivors can damage each other. Off is the engine's own value;
+      the rulesets scale the damage separately with sv_friendly_fire_factor, so
+      this is the on/off switch rather than the rate. Written to server.cfg as
+      mp_friendlyfire.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: nmrih/cfg/server.cfg, format: source, key: mp_friendlyfire }
+
+  - key: allow_spectators
+    label: Allow spectators
+    description: >-
+      Whether a joining player may watch instead of spawning. On is the engine's
+      own value. Written to server.cfg as mp_allowspectators.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: nmrih/cfg/server.cfg, format: source, key: mp_allowspectators }
+
+  - key: force_camera
+    label: Restrict the death camera
+    description: >-
+      Restricts a dead player's camera to their own body and then their
+      teammates instead of letting them free-look. On is the engine's own value.
+      Written to server.cfg as mp_forcecamera.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: nmrih/cfg/server.cfg, format: source, key: mp_forcecamera }
+
+  - key: force_respawn
+    label: Force respawn
+    description: >-
+      Respawns a player automatically instead of waiting for a respawn input.
+      On is the engine's own value. Written to server.cfg as mp_forcerespawn;
+      the ruleset's own sv_respawn_allowed decides whether respawning happens at
+      all.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: nmrih/cfg/server.cfg, format: source, key: mp_forcerespawn }
+
+  - key: time_limit
+    label: Map time limit
+    description: >-
+      Minutes the server plays one map before it moves to the next in the cycle;
+      0, the engine's own value, leaves the map running until its objective ends.
+      The engine's own description of mp_timelimit is "game time per map in
+      minutes". Written to server.cfg as mp_timelimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 1440 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: mp_timelimit }
+
+  - key: frag_limit
+    label: Kill limit
+    description: >-
+      Kills at which the map ends; 0, the engine's own value, turns the check
+      off. Written to server.cfg as mp_fraglimit.
+    type: int
+    default: 0
+    group: Gameplay
+    validation: { min: 0, max: 9999 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: mp_fraglimit }
+
+  - key: fade_to_black
+    label: Fade to black when dead
+    description: >-
+      Replaces the death camera with a black screen. Off is the engine's own
+      value. Written to server.cfg as mp_fadetoblack.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: nmrih/cfg/server.cfg, format: source, key: mp_fadetoblack }
+
+  - key: footsteps
+    label: Footstep sounds
+    description: >-
+      Plays player footsteps, which is how a survivor hears a teammate coming
+      and a zombie hears one too. On is the engine's own value. Written to
+      server.cfg as mp_footsteps.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: nmrih/cfg/server.cfg, format: source, key: mp_footsteps }
+
+  - key: chat_time
+    label: End-of-round chat time
+    description: >-
+      Seconds players may still chat after a round is over; 10 is the engine's
+      own value. Written to server.cfg as mp_chattime.
+    type: int
+    default: 10
+    unit: seconds
+    group: Gameplay
+    validation: { min: 0, max: 120 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: mp_chattime }
+
+  - key: all_talk
+    label: Voice to everyone
+    description: >-
+      Sends voice and text from every player to every player instead of by
+      proximity. Off is the engine's own value and the one the game's co-op
+      tension assumes. Written to server.cfg as sv_alltalk.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_alltalk }
+
+  - key: voice_enable
+    label: Voice chat
+    description: >-
+      Whether the server carries voice at all. On is the engine's own value.
+      Written to server.cfg as sv_voiceenable.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_voiceenable }
+
+  - key: allow_wait_command
+    label: Allow the wait command
+    description: >-
+      Lets a client's scripts use the engine's wait command, which runs one
+      command per frame. On is the engine's own value; turning it off stops a
+      family of scripted client exploits and some legitimate binds. Written to
+      server.cfg as sv_allow_wait_command.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_allow_wait_command }
+
+  - key: map_cycle_file
+    label: Map rotation file
+    description: >-
+      Name of the rotation the server reads from nmrih/cfg, written to
+      server.cfg as mapcyclefile. Measured on a fresh install with nothing set:
+      the engine printed "Using map cycle file 'cfg/mapcycle_default.txt'
+      ('cfg/mapcycle.txt' was not found)", so mapcycle.txt is the name to use for
+      a rotation of your own and mapcycle_default.txt is the shipped one. The
+      shipped rotation lists the 21 objective maps only; the depot also installs
+      13 survival maps (nms_*) that have to be named in a rotation to be played.
+    type: string
+    default: "mapcycle.txt"
+    group: Gameplay
+    validation:
+      min_length: 5
+      max_length: 64
+      pattern: '^[A-Za-z0-9_.\-]+\.txt$'
+    file: { path: nmrih/cfg/server.cfg, format: source, key: mapcyclefile }
+
+  - key: empty_map_timeout
+    label: Leave an empty map after
+    description: >-
+      Seconds the server may sit on a map with nobody connected before it moves
+      to the next one; 0, the engine's own value, never moves on its own.
+      Written to server.cfg as mp_mapcycle_empty_timeout_seconds.
+    type: int
+    default: 0
+    unit: seconds
+    group: Gameplay
+    validation: { min: 0, max: 3600 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: mp_mapcycle_empty_timeout_seconds }
+
+  - key: banned_items
+    label: Banned items
+    description: >-
+      Comma-separated entity names the server refuses to spawn, for example
+      "me_fubar,exp_tnt,item_pills". Empty is the engine's own value. Written to
+      server.cfg as sv_ban_items; the game's own spawner and loose-entity rules
+      apply it at map load.
+    type: string
+    default: ""
+    group: Gameplay
+    validation:
+      max_length: 512
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_ban_items }
+
+  - key: game_description
+    label: Browser description
+    description: >-
+      Text the server shows as its game description in Steam's server browser,
+      which is where an operator says "objective only" or "classic ruleset".
+      Empty is the engine's own value. Written to server.cfg as
+      sv_gamedesc_override.
+    type: string
+    default: ""
+    group: Gameplay
+    validation:
+      max_length: 255
+      pattern: '^[^"\x00\r\n]*$'
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_gamedesc_override }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: allow_download
+    label: Allow client downloads
+    description: >-
+      Serves the server's custom maps and files to a client that lacks them; on
+      is the engine's own value. A Workshop map is fetched by the client from
+      Steam instead, which is why a server that hosts custom maps usually turns
+      this off and sets the fast-download address below.
+    type: bool
+    default: true
+    group: Network
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_allowdownload }
+
+  - key: allow_upload
+    label: Allow client uploads
+    description: >-
+      Lets a client send custom content (sprays among it) to the server. Off is
+      the engine's own value and the safe one: an upload can fill the host's
+      disk.
+    type: bool
+    default: false
+    group: Network
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_allowupload }
+
+  - key: download_url
+    label: Fast download address
+    description: >-
+      HTTP address clients download custom content from instead of the game
+      server, the usual FastDL web host. Empty, the engine's own value, serves
+      the tree from the server itself. Written to server.cfg as sv_downloadurl.
+    type: string
+    default: ""
+    group: Network
+    validation:
+      max_length: 400
+      pattern: '^(|https?://[^\s"]+)$'
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_downloadurl }
+
+  - key: max_file_size
+    label: Largest client download (MB)
+    description: >-
+      Largest custom file in megabytes a client may download from the server;
+      the engine's own value is 16. Written to server.cfg as net_maxfilesize.
+    type: int
+    default: 16
+    group: Network
+    validation: { min: 0, max: 64 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: net_maxfilesize }
+
+  - key: min_rate
+    label: Minimum rate
+    description: >-
+      Smallest bandwidth in bytes per second a client may ask for; 0 means no
+      floor. The engine's own value is 3500. Written to server.cfg as sv_minrate.
+    type: int
+    default: 3500
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_minrate }
+
+  - key: max_rate
+    label: Maximum rate
+    description: >-
+      Largest bandwidth in bytes per second a client may ask for; 0, the
+      engine's own value, applies no ceiling. Written to server.cfg as
+      sv_maxrate.
+    type: int
+    default: 0
+    group: Network
+    validation: { min: 0, max: 1000000 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_maxrate }
+
+  - key: min_update_rate
+    label: Minimum update rate
+    description: >-
+      Fewest state updates per second the server sends a client; the engine's
+      own value is 10. Written to server.cfg as sv_minupdaterate.
+    type: int
+    default: 10
+    group: Network
+    validation: { min: 1, max: 128 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_minupdaterate }
+
+  - key: max_update_rate
+    label: Maximum update rate
+    description: >-
+      Most state updates per second the server sends a client; the engine's own
+      value is 66, close to the server's own 66.7 tick rate. Written to
+      server.cfg as sv_maxupdaterate.
+    type: int
+    default: 66
+    group: Network
+    validation: { min: 1, max: 128 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_maxupdaterate }
+
+  - key: client_timeout
+    label: Client timeout
+    description: >-
+      Seconds a client may be silent before the server drops it; the engine's
+      own value is 65. Written to server.cfg as sv_timeout.
+    type: int
+    default: 65
+    unit: seconds
+    group: Network
+    validation: { min: 5, max: 600 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_timeout }
+
+  # ---------------------------------------------------------------------------
+  # Logging
+  # ---------------------------------------------------------------------------
+  - key: log_to_file
+    label: Write the game log to a file
+    description: >-
+      Writes the server's log into nmrih/logs as well as to the console; on is
+      the engine's own value. Written to server.cfg as sv_logfile.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_logfile }
+
+  - key: echo_log
+    label: Echo the log to the console
+    description: >-
+      Copies the log lines to the server's console as well as the file; on is
+      the engine's own value and is what makes the panel's console show what the
+      server is writing. Written to server.cfg as sv_logecho.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_logecho }
+
+  - key: log_bans
+    label: Log bans
+    description: >-
+      Records each ban in the server's log as well as in the ban files. Off is
+      the engine's own value. Written to server.cfg as sv_logbans.
+    type: bool
+    default: false
+    group: Logging
+    file: { path: nmrih/cfg/server.cfg, format: source, key: sv_logbans }
+
+  # ---------------------------------------------------------------------------
+  # SourceTV
+  # ---------------------------------------------------------------------------
+  - key: source_tv_auto_record
+    label: Record every game
+    description: >-
+      Records each game as a SourceTV demo in the server's tree; off is the
+      engine's own value. Written to server.cfg as tv_autorecord.
+    type: bool
+    default: false
+    group: SourceTV
+    file: { path: nmrih/cfg/server.cfg, format: source, key: tv_autorecord }
+
+  - key: source_tv_max_clients
+    label: SourceTV spectators
+    description: >-
+      Spectators the SourceTV relay admits; 128 is the engine's own value.
+      Written to server.cfg as tv_maxclients.
+    type: int
+    default: 128
+    group: SourceTV
+    validation: { min: 0, max: 255 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: tv_maxclients }
+
+  - key: source_tv_max_rate
+    label: SourceTV bandwidth per spectator
+    description: >-
+      Bytes per second one SourceTV spectator may take, 0 for no ceiling; 8000
+      is the engine's own value. Written to server.cfg as tv_maxrate.
+    type: int
+    default: 8000
+    group: SourceTV
+    validation: { min: 0, max: 1000000 }
+    file: { path: nmrih/cfg/server.cfg, format: source, key: tv_maxrate }
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as -maxplayers; measured, it printed
+      "maxplayers set to 8" and status reported "(8 max)". Eight is the ceiling
+      this game's own server-creation dialog offers and the size its co-op maps
+      are built for.
+    type: int
+    default: 8
+    group: Launch
+    validation: { min: 1, max: 8 }
+    flag: -maxplayers
+
+  - key: tickrate
+    label: Tick rate
+    description: >-
+      Simulation ticks per second, passed as -tickrate. The engine's own rate is
+      66.7; measured, -tickrate 64 printed "SV_ActivateServer: setting tickrate
+      to 64.0", so the switch works on this build. Raising it costs CPU on the
+      host.
+    type: int
+    default: 66
+    group: Launch
+    validation: { min: 30, max: 128 }
+    flag: -tickrate
+
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map the server loads first, passed as +map; the rotation takes over from
+      there. The depot installs 21 objective maps (nmo_anxiety, nmo_asylum,
+      nmo_boardwalk, nmo_broadway, nmo_broadway2, nmo_brooklyn, nmo_cabin,
+      nmo_chinatown, nmo_cleopas, nmo_fema, nmo_junction, nmo_lakeside,
+      nmo_quarantine, nmo_rockpit, nmo_shelter, nmo_shoreline, nmo_suzhou,
+      nmo_toxteth, nmo_toxtethdark, nmo_underground, nmo_zephyr) and 13 survival
+      maps (nms_arpley, nms_camilla, nms_campblood, nms_drugstore, nms_favela,
+      nms_flooded, nms_isolated, nms_laundry, nms_midwest, nms_northway,
+      nms_notld, nms_ransack, nms_silence); another map is named the same way by
+      its file name without the extension.
+    type: string
+    required: true
+    default: nmo_boardwalk
+    group: Launch
+    flag: +map
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+# nmrih/cfg/server.cfg is the engine's own console script and the depot ships
+# none: a fresh install has config_default.cfg, settings.scr,
+# settings_default.txt, mapcycle_default.txt, the motd files and the
+# pure-server list. The engine prints "Executing dedicated server config file
+# server.cfg" at start and after every map change once the panel has written
+# one, and the panel edits one command's value in place after that, so a command
+# this module does not declare, a comment and the file's own order survive a
+# save by construction.
+
+# Readiness is the console line the engine prints once it has registered with
+# Steam, which is when a client can find it. Measured on bootstrapduo
+# (192.168.1.101) 2026-11-19: the engine printed "Connection to Steam servers
+# successful." about three seconds after launch, then the assigned gameserver id
+# and "VAC secure mode is activated.". An A2S probe cannot stand in for it on
+# every host: this build binds the game port on 0.0.0.0 (measured with ss(8)),
+# but the CS:S and DoD:S entries in this family record builds that answer only
+# their own interface, and a pattern that never matches fails a start.
+health:
+  type: none
+  log_pattern: '^Connection to Steam servers successful\.$'
+  interval: 1s
+  ready_timeout: 3m
+
+console:
+  # The engine reads console commands from standard input and answers on
+  # standard output. Measured through a pty on bootstrapduo (192.168.1.101) 2026-11-19: status,
+  # version, maxplayers, sv_difficulty, maps and changelevel all answered, a cvar
+  # write took effect and the map changed. The runtime attaches the streams of a
+  # stdin-console module to a terminal — a pty on Linux, a ConPTY on Windows
+  # (card t_b37450d5) — so the panel's console is the engine's console on both;
+  # no Windows run of this title has been made. -usercon leaves the RCON
+  # listener on the game port for a remote client either way.
+  mode: stdin
+
+backup:
+  # The engine and the shipped content come back with app_update 317670, so
+  # hl2/, platform/ and the game's own VPKs are not in this set. What an
+  # operator cannot get back is the configuration in nmrih/cfg, the maps in
+  # nmrih/maps (the 34 shipped ones come back; a custom .bsp does not), and the
+  # Workshop map list the engine maintains.
+  include:
+    - nmrih/cfg
+    - nmrih/maps
+    - nmrih/workshop_maps.txt
+    - nmrih/custom
+
+workshop:
+  # The game's own Workshop, app 224260, not the dedicated-server Tool 317670:
+  # the items are published for the game and the engine opens its Workshop
+  # session as it (SteamAppId above). Measured: the engine's own
+  # workshop_download stages an item at workshop/content/224260/<id>/ under the
+  # install root, which is where the panel deploys it, and the engine mounts a
+  # map from there once the map-name-keyed list below names it. The default
+  # folder layout is the one the engine reads.
+  enabled: true
+  app_id: 224260
+  mod_dir: workshop/content/224260
+
+mods:
+  # No ordered plugin list. This game's server-side mods are SourceMod and
+  # MetaMod:Source under nmrih/addons, which the engine loads through its own
+  # VDF, so an uploaded archive deploys its own tree under nmrih/ (maps/… for a
+  # map, addons/… and cfg/… for SourceMod). Its map Workshop belongs to the
+  # engine: an item lands at workshop/content/224260/<id>/ and the engine
+  # mounts its map only when the map-name-keyed nmrih/workshop_maps.txt lists
+  # the pair. Measured: content alone is not listed, and the list plus the
+  # content loads with or without the engine's own ACF. The activation block
+  # below writes that list: the block keys each pair by the map's own name,
+  # which is the stem of the deployed <id>/maps/*.bsp, and values it with the
+  # published file id. A store deployment alone does not enable the map — the
+  # operator switches it on in the Mods view and that save writes the pair.
+  # See docs/games/no-more-room-in-hell.md.
+  loader: none
+  deploy_dir: nmrih
+  sources:
+    - provider: workshop
+      label: Steam Workshop
+    - provider: manual
+      label: Upload a map or plugin archive
+  activation:
+    # The engine's own list, measured on a fresh SteamCMD tree: a KeyValues
+    # block of "map name" "published id" pairs that workshop_list reads back
+    # and changelevel resolves. The name is not in any metadata file the item
+    # ships; it is the .bsp's own name inside the item.
+    mode: workshop_maps
+    file: nmrih/workshop_maps.txt
+    format: keyvalues
+    workshop_maps:
+      block: WorkshopMaps
+      glob: "<id>/maps/*.bsp"

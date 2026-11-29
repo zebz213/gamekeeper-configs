@@ -1,0 +1,270 @@
+schema: 1
+id: vintage-story-legacy-and-1-18-8
+name: Vintage Story
+version: 1.0.1
+homepage: https://www.vintagestory.at/
+description: >-
+  Vintage Story dedicated server from the project's own download API, not Steam:
+  the server package is free while the client is paid, and the Linux tarball and
+  Windows zip each carry the game's assets and libraries. Both are
+  framework-dependent .NET 10 builds, so the module installs the runtime beside
+  the server and launches it through the runtime's muxer. A first start
+  generates a world and takes minutes; the server writes data/serverconfig.json
+  itself, and the module generates that file at install time with the game's own
+  --genconfig switch before binding the operator-facing keys in it. The launch
+  line's --port wins over the file's Port key (measured), so the module leaves
+  Port alone and the panel's allocation is the only authority for it.
+platforms: [linux-amd64, windows-amd64]
+
+# The download API publishes an arm64 server package for versions where the
+# project builds one, but no arm64 host has rendered or run this module and the
+# arm64 runtime would be a further pinned download.
+arm64:
+  status: unsupported
+  notes: >-
+    Vintage Story publishes arm64 server packages for some versions and
+    Microsoft publishes an arm64 .NET runtime, but no arm64 host has rendered or
+    run this module.
+
+# Read from https://api.vintagestory.at/stable.json on 2026-11-18: 1.22.7 is the
+# newest stable version and publishes vs_server_linux-x64_1.22.7.tar.gz
+# (53,871,049 bytes) and vs_server_win-x64_1.22.7.zip (64,354,058 bytes) under
+# the cdn host. Both downloads' md5s match the ones the API publishes
+# (3031212903b1c283084d5fe0cda6bce6 and c5bcd15a558041533ed3b88f707bb19e), which
+# is what the sha256 fields below were taken against. The server tarball unpacks
+# flat (VintagestoryServer, VintagestoryLib.dll, Lib/, assets/, Mods/) and
+# measures 311,779,972 bytes.
+#
+# The build is framework-dependent: VintagestoryServer.runtimeconfig.json asks
+# for net10.0 and the apphost answers "You must install .NET to run this
+# application ... App host version: 10.0.2" with none installed. The module pins
+# 10.0.15, the newest 10.0 patch. The server also ships an apphost
+# (VintagestoryServer), but the module launches the muxer so both platforms take
+# the same argument list and no execute bit is assumed.
+install:
+  - type: download
+    url: "https://cdn.vintagestory.at/gamefiles/stable/vs_server_linux-x64_1.22.7.tar.gz"
+    path: .dist/vs-server-linux-x64.tar.gz
+    sha256: a7d4a520604590a96de812ee6c6baf4404d43d86cf1ec4fbac1b3a580b52c847
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/vs-server-linux-x64.tar.gz
+    path: .
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-linux-x64.tar.gz"
+    path: .dist/dotnet-runtime-linux-x64.tar.gz
+    sha256: 6fd6f9029008e0985271f3bd285de9efe249e38438cd2ea431e3f8a5b2420815
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/dotnet-runtime-linux-x64.tar.gz
+    path: dotnet
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://cdn.vintagestory.at/gamefiles/stable/vs_server_win-x64_1.22.7.zip"
+    path: .dist/vs-server-win-x64.zip
+    sha256: e72f27de387c53342a6aedafb181fdfb154816e263fec41c31823c9afd69c65c
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/vs-server-win-x64.zip
+    path: .
+    platforms: [windows-amd64]
+  - type: download
+    url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-win-x64.zip"
+    path: .dist/dotnet-runtime-win-x64.zip
+    sha256: c9f219ad2ec570478f4b1950ae56f88a48e76cabba75e7f54764a1d8a9009e87
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/dotnet-runtime-win-x64.zip
+    path: dotnet
+    platforms: [windows-amd64]
+  # The release ships no serverconfig.json: the server writes one on its first
+  # start, and the panel cannot bind a key in a file that does not exist yet.
+  # The game's own switch generates the default file and exits, so a fresh
+  # install has the file the module's bindings need before the first start.
+  - type: run
+    path: dotnet/dotnet
+    args: [VintagestoryServer.dll, --genconfig, --dataPath, data]
+    working_dir: .
+    timeout: 5m
+    platforms: [linux-amd64]
+  - type: run
+    path: dotnet/dotnet.exe
+    args: [VintagestoryServer.dll, --genconfig, --dataPath, data]
+    working_dir: .
+    timeout: 5m
+    platforms: [windows-amd64]
+
+update:
+  # A pinned build: an update re-fetches the same four archives and re-extracts
+  # them. data/ (the config, saves, mods and player data) is left alone, and
+  # --genconfig is not re-run because it would replace the operator's config.
+  - type: download
+    url: "https://cdn.vintagestory.at/gamefiles/stable/vs_server_linux-x64_1.22.7.tar.gz"
+    path: .dist/vs-server-linux-x64.tar.gz
+    sha256: a7d4a520604590a96de812ee6c6baf4404d43d86cf1ec4fbac1b3a580b52c847
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/vs-server-linux-x64.tar.gz
+    path: .
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-linux-x64.tar.gz"
+    path: .dist/dotnet-runtime-linux-x64.tar.gz
+    sha256: 6fd6f9029008e0985271f3bd285de9efe249e38438cd2ea431e3f8a5b2420815
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/dotnet-runtime-linux-x64.tar.gz
+    path: dotnet
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://cdn.vintagestory.at/gamefiles/stable/vs_server_win-x64_1.22.7.zip"
+    path: .dist/vs-server-win-x64.zip
+    sha256: e72f27de387c53342a6aedafb181fdfb154816e263fec41c31823c9afd69c65c
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/vs-server-win-x64.zip
+    path: .
+    platforms: [windows-amd64]
+  - type: download
+    url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-win-x64.zip"
+    path: .dist/dotnet-runtime-win-x64.zip
+    sha256: c9f219ad2ec570478f4b1950ae56f88a48e76cabba75e7f54764a1d8a9009e87
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/dotnet-runtime-win-x64.zip
+    path: dotnet
+    platforms: [windows-amd64]
+
+runtime:
+  # The tarball carries an apphost, but the muxer is what both platforms launch
+  # so the argument list is identical and no archive mode is relied on.
+  executable: dotnet/dotnet
+  windows_executable: dotnet/dotnet.exe
+  working_dir: .
+  env:
+    DOTNET_ROOT: "{{ .install_dir }}/dotnet"
+  args:
+    - VintagestoryServer.dll
+    # Everything the server writes lives below data/ - the config, Saves/,
+    # Playerdata/, Mods/ and Logs/ - so a backup of that one directory is the
+    # whole server state.
+    - --dataPath
+    - ./data
+    # Measured: --port wins over serverconfig.json's Port key (the config said
+    # 42421 and the server listened on 42425), so the module does not bind that
+    # key and the panel's allocation is the only authority for the number.
+    - --port
+    - "{{ .game_port }}"
+  stop:
+    # Measured on Linux: SIGTERM saves and exits; a first start still generating
+    # its world needed about 24 s to reach "Stopped the server!".
+    signal: SIGTERM
+    timeout: 90s
+
+ports:
+  # One number, both transports: the client's game traffic is UDP and the
+  # server's asset and status answers are TCP on the same port (measured with
+  # --port 42425: *:42425 udp and tcp both listening).
+  - { key: game, label: Game (TCP and UDP), default: 42420, protocol: tcp }
+
+console:
+  # The server reads console commands from standard input (its /serverconfig
+  # and /stop commands among them) and logs to data/Logs and standard output.
+  mode: stdin
+
+health:
+  # The TCP listener answers a connect as soon as the world is loaded, and the
+  # server prints its own ready line with the port in it. A first start
+  # generates the world first: the measured run took about two minutes on this
+  # container before the line, and a larger world takes longer.
+  type: tcp
+  port_key: game
+  log_pattern: 'Dedicated Server now running on Port'
+  ready_timeout: 15m
+
+backup:
+  # The config, the saves, the player data and the installed mods. The server
+  # build and the runtime come back with an install.
+  include: [data]
+  exclude: [data/Logs, data/Cache]
+
+variable_groups:
+  - name: Server
+  - name: Access
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server lists under, written to data/serverconfig.json as
+      ServerName.
+    type: string
+    required: true
+    default: Vintage Story Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: data/serverconfig.json, format: json, key: ServerName }
+  - key: description
+    label: Description
+    description: >-
+      Text the server list shows under the name, written to serverconfig.json as
+      ServerDescription.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 255
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: data/serverconfig.json, format: json, key: ServerDescription }
+  - key: welcome_message
+    label: Welcome message
+    description: >-
+      Message a joining player sees, written to serverconfig.json as
+      WelcomeMessage. The {0} placeholder is replaced with the player's name.
+    type: string
+    default: "Welcome {0}, may you survive well and prosper"
+    group: Server
+    validation:
+      max_length: 255
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: data/serverconfig.json, format: json, key: WelcomeMessage }
+  - key: max_clients
+    label: Player slots
+    description: How many players may be connected at once, written to serverconfig.json as MaxClients.
+    type: int
+    default: 16
+    group: Server
+    validation: { min: 1, max: 1024 }
+    file: { path: data/serverconfig.json, format: json, key: MaxClients }
+  - key: advertise
+    label: Advertise in the public server list
+    description: >-
+      Register the server with Vintage Story's public server list, written to
+      serverconfig.json as AdvertiseServer. The game ships it off.
+    type: bool
+    default: false
+    group: Server
+    file: { path: data/serverconfig.json, format: json, key: AdvertiseServer }
+  - key: whitelist_mode
+    label: Whitelist mode
+    description: >-
+      Only players on the whitelist may join, written to serverconfig.json as
+      WhitelistMode: 0 off, 1 on. Since 1.20 the game ships a new server with it
+      on, which is why a fresh instance refuses strangers until it is set here.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Access
+    file: { path: data/serverconfig.json, format: json, key: WhitelistMode }
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must enter to join, written to serverconfig.json as
+      Password. Empty leaves the server open.
+    type: password
+    group: Access
+    file: { path: data/serverconfig.json, format: json, key: Password, write_only: true }

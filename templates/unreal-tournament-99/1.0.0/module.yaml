@@ -1,0 +1,295 @@
+schema: 1
+id: unreal-tournament-99
+name: "Unreal Tournament 99"
+version: 1.0.0
+homepage: https://www.oldunreal.com/
+description: >-
+  Unreal Tournament's dedicated server, `ucc-bin`, running the community's
+  OldUnreal 469e patch. The retail game is not downloadable — Steam app 13240 is
+  the paid Game of the Year edition — so the module installs the one thing the
+  publisher serves over HTTPS, the versioned OldUnreal Linux patch, and creates
+  the server directory the operator copies their licensed Unreal Tournament
+  tree into. The patch is an overlay on that tree, not a server on its own: the
+  operator copies the game in, then runs the panel's Update action once to
+  apply the pinned patch over it. The launch line starts a game on the chosen
+  map and mode, and the settings live in a small Gamekeeper.ini the panel
+  renders and edits beside the engine, so the operator's own UnrealTournament.ini
+  is never rewritten.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The pinned v469e release publishes a Linux arm64 patch, but this module
+    pins and renders the amd64 assets only; retail Unreal Tournament content is
+    32-bit x86 data and an arm64 host would run the arm64 engine over it. That
+    combination is not authored or tested here, so no arm64 platform is
+    claimed.
+
+# Unreal Tournament is a retail game, not a Steam server: app 13240 is the paid
+# GOTY edition (one 701,101,404-byte depot), and the content the server needs —
+# Maps, Textures, Sounds, StaticMeshes — ships only inside it. What the module
+# fetches is the OldUnreal patch, which overlays patched System binaries and
+# packages on an existing install. Facts cross-checked against the
+# MIT-licensed community AMP ut99 template at commit 93c2d1da
+# (2026-11-17): executable ucc-bin under System64 on Linux and UCC.exe under
+# System on Windows, working directory the platform's System directory, the
+# -nohomedir Linux flag, the `server <map>?<options> ini=… log=… port=…` launch
+# shape, GamePort UDP 7777 and WebserverPort TCP 8888.
+#
+# Both archives were fetched from the publisher's GitHub release and measured
+# on 2026-11-21:
+#   Linux amd64 tar.bz2 75,316,202 bytes, sha256 08c806aa…6b0c, members at the
+#     root (System/, System64/, Help/, LICENSE.md);
+#   Windows x86 zip    106,165,760 bytes, sha256 8c94eb7e…ee86, 1,685 members.
+# The Windows asset GitHub serves today is not the file its release API lists
+# (111,385,979 bytes, sha256 e9de2056…): the digest and size above are of two
+# identical downloads on 2026-11-21, which is what an operator's install will
+# fetch, so the measured bytes are the pin.
+# The patch replaces the retail binaries with the patched engine and its .u
+# packages; it carries no Maps, Textures, Sounds or StaticMeshes, which is why
+# the operator's copy is still required.
+install:
+  - { type: mkdir, path: server }
+  - type: download
+    platforms: [linux-amd64]
+    url: "https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469e/OldUnreal-UTPatch469e-Linux-amd64.tar.bz2"
+    path: .packages/oldunreal-utpatch469e-linux-amd64.tar.bz2
+    sha256: "08c806aa3721b1970045aa158ad90051329d982e8a9a3661153900e9ccbf6b0c"
+  - type: extract
+    platforms: [linux-amd64]
+    archive: .packages/oldunreal-utpatch469e-linux-amd64.tar.bz2
+    path: server
+  - type: download
+    platforms: [windows-amd64]
+    url: "https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469e/OldUnreal-UTPatch469e-Windows-x86.zip"
+    path: .packages/oldunreal-utpatch469e-windows-x86.zip
+    sha256: "8c94eb7e990f5480b1fb7bcb1bd15c2512da134dbf01bfa16e7f99f0a8a0ee86"
+  - type: extract
+    platforms: [windows-amd64]
+    archive: .packages/oldunreal-utpatch469e-windows-x86.zip
+    path: server
+
+update:
+  # The retail tree is copied into server/ after the install, which puts the
+  # game's original System binaries back. An update re-applies the pinned
+  # patch over that tree without touching Gamekeeper.ini, Maps, Textures or
+  # any other file the patch does not carry. This is the documented second step
+  # of the operator's copy-in, not an optional version bump.
+  - type: download
+    platforms: [linux-amd64]
+    url: "https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469e/OldUnreal-UTPatch469e-Linux-amd64.tar.bz2"
+    path: .packages/oldunreal-utpatch469e-linux-amd64.tar.bz2
+    sha256: "08c806aa3721b1970045aa158ad90051329d982e8a9a3661153900e9ccbf6b0c"
+  - type: extract
+    platforms: [linux-amd64]
+    archive: .packages/oldunreal-utpatch469e-linux-amd64.tar.bz2
+    path: server
+  - type: download
+    platforms: [windows-amd64]
+    url: "https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469e/OldUnreal-UTPatch469e-Windows-x86.zip"
+    path: .packages/oldunreal-utpatch469e-windows-x86.zip
+    sha256: "8c94eb7e990f5480b1fb7bcb1bd15c2512da134dbf01bfa16e7f99f0a8a0ee86"
+  - type: extract
+    platforms: [windows-amd64]
+    archive: .packages/oldunreal-utpatch469e-windows-x86.zip
+    path: server
+
+runtime:
+  # The 64-bit engine lives in System64 on Linux; the Windows patch keeps the
+  # game's 32-bit layout in System. Both are the patch's own binaries.
+  executable: server/System64/ucc-bin
+  windows_executable: server/System/UCC.exe
+  working_dir: server/System64
+  working_dirs:
+    windows-amd64: server/System
+  # -nohomedir keeps the engine from writing its cache and logs into the run
+  # account's home; the Windows engine has no such switch and takes the same
+  # line without it.
+  args:
+    - "-nohomedir"
+    - "server"
+    - "{{ .start_map }}?game={{ .game_mode }}?maxplayers={{ .max_players }}"
+    - "ini=Gamekeeper.ini"
+    - "log=server.log"
+    - "port={{ .game_port }}"
+  windows_args:
+    - "server"
+    - "{{ .start_map }}?game={{ .game_mode }}?maxplayers={{ .max_players }}"
+    - "ini=Gamekeeper.ini"
+    - "log=server.log"
+    - "port={{ .game_port }}"
+  stop:
+    # A Windows console program has no SIGTERM: the supervisor delivers a stop
+    # as CTRL_BREAK (or a console close) and the panel's configured exit string
+    # is available on the console. On Linux the engine shuts down on SIGTERM.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The game port is the one the launch line passes and clients connect to.
+  # UdpServerQuery answers on the same number; the webadmin listener is a
+  # separate TCP socket the module leaves at the engine's default and does not
+  # claim.
+  - { key: game, label: Game and query, default: 7777, protocol: udp }
+
+health:
+  # No probe: the engine's query is Unreal's own UDP protocol on the game port,
+  # not A2S, and its ready line has not been watched on a real install here.
+  type: none
+
+console:
+  # ucc attaches its console to standard input on both platforms, which is the
+  # panel's console.
+  mode: stdin
+
+backup:
+  # The engine and its packages come back with the install and update steps.
+  # What an operator cannot recover is the rendered configuration and the files
+  # the server writes while it runs: the game log, the ban list and the
+  # per-instance cache. The retail game tree is licensed content the operator
+  # copied in and is not state this panel owns.
+  include:
+    - server/System64/Gamekeeper.ini
+    - server/System/Gamekeeper.ini
+    - server/System/UnrealTournament.log
+    - server/System/server.log
+    - server/System64/server.log
+  exclude:
+    - server/Maps
+    - server/Textures
+    - server/Sounds
+    - server/StaticMeshes
+
+# Unreal Tournament has no Workshop and no ordered activation list: a mod is a
+# .u/.unr/.int file the operator drops into System/ or Maps/, or a mutator named
+# on the launch line. There is nothing for the panel to reorder, so the manual
+# store is the whole declaration.
+mods:
+  loader: none
+  sources:
+    - provider: manual
+
+# The engine reads its main ini from the working directory. Rendering a small
+# Gamekeeper.ini instead of binding keys in the operator's UnrealTournament.ini
+# keeps the retail file untouched: Unreal loads Default.ini first and applies
+# this file over it, which is how the community templates' own extra ini works
+# too. The Windows engine runs from System/ and the Linux engine from System64/,
+# so the same content is written to both; a save rewrites both files.
+config:
+  - path: server/System64/Gamekeeper.ini
+    mode: "0644"
+    template: |
+      [Engine.GameReplicationInfo]
+      ServerName={{ .server_name }}
+      [Engine.GameInfo]
+      AdminPassword={{ .admin_password }}
+      GamePassword={{ .join_password }}
+      [IpServer.UdpServerUplink]
+      DoUplink={{ if .advertise }}True{{ else }}False{{ end }}
+  - path: server/System/Gamekeeper.ini
+    mode: "0644"
+    template: |
+      [Engine.GameReplicationInfo]
+      ServerName={{ .server_name }}
+      [Engine.GameInfo]
+      AdminPassword={{ .admin_password }}
+      GamePassword={{ .join_password }}
+      [IpServer.UdpServerUplink]
+      DoUplink={{ if .advertise }}True{{ else }}False{{ end }}
+
+variable_groups:
+  - name: Server
+  - name: Game
+  - name: Master server
+
+variables:
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server browser shows, written to ServerName in
+      [Engine.GameReplicationInfo]. The engine's own default is "Another UT
+      Server".
+    type: string
+    required: true
+    default: "Unreal Tournament server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\r\n]+$'
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must enter to join, written to GamePassword in
+      [Engine.GameInfo]. Empty leaves the server open, which is the engine's
+      default. The value is in the file in clear text and the panel does not
+      read it back.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\r\n]*$'
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password for the game's admin login and the remote console, written to
+      AdminPassword in [Engine.GameInfo]. Empty disables admin login, which is
+      the engine's default; set it before exposing the server.
+    type: password
+    secret: true
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\r\n]*$'
+  - key: max_players
+    label: Player limit
+    description: >-
+      Players the server admits, passed in the map URL as maxplayers. The
+      engine's own default is 16 and the practical ceiling is the map's player
+      starts and the engine's 32-player limit.
+    type: int
+    default: 16
+    group: Game
+    validation:
+      min: 1
+      max: 32
+  - key: start_map
+    label: Starting map
+    description: >-
+      The map the server loads first, passed to `server` as the URL's map name.
+      Retail DeathMatch maps are named like DM-Deck16][ and CTF maps like
+      CTF-Face; a custom map's file name works the same way once it is in
+      Maps/.
+    type: string
+    required: true
+    default: "DM-Deck16]["
+    group: Game
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\[\]-]+$'
+  - key: game_mode
+    label: Game mode
+    description: >-
+      The game class the server runs, passed as game in the map URL. The five
+      stock classes are DeathMatch, Team Game, Capture the Flag, Domination and
+      Assault; a custom game type from System/ is named with its own package
+      and class.
+    type: select
+    default: "Botpack.DeathMatchPlus"
+    group: Game
+    options:
+      - "Botpack.DeathMatchPlus"
+      - "Botpack.TeamGamePlus"
+      - "Botpack.CTFGame"
+      - "Botpack.Domination"
+      - "Botpack.Assault"
+  - key: advertise
+    label: List on the master server
+    description: >-
+      Whether the server announces itself to the master server, written to
+      DoUplink in [IpServer.UdpServerUplink]. Off keeps a private or LAN server
+      out of the browser; players can still connect by address.
+    type: bool
+    default: true
+    group: Master server

@@ -1,0 +1,248 @@
+schema: 1
+id: last-oasis
+name: "Last Oasis"
+version: 1.0.1
+homepage: https://store.steampowered.com/app/903950/
+description: >-
+  Last Oasis dedicated server, the free Steam Tool app 920720 beside the game
+  app 903950. SteamCMD writes the Unreal build under Mist/Binaries/ into the
+  install root, and the server is started with the map name, the steam client
+  link, the messaging and cheat switches, the provider credentials the MyRealm
+  account issues, the slot count and the two sockets on the command line. Every
+  setting is an argument, because the realm and its oases are configured on
+  myrealm.lastoasis.gg rather than in a file on the host: multipliers, events,
+  passwords, the whitelist, allowed platforms and realm admins all live in that
+  account, so there is no game config to bind. The one file the module writes is
+  the seven-byte steam_appid.txt the engine reads its app identity from, which
+  is identity rather than a setting. A server refuses to start until the
+  operator supplies the provider key and customer key from the same account, so
+  those two variables are required. Readiness is the engine's line once the
+  session reaches Playing.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 920720 lists a Windows depot (920721) and a Linux depot (920722), both
+    x86-64 Unreal builds, plus the borrowed Steam library depots of app 1007. It
+    lists no arm64 depot, and no card has attempted this Unreal build under an
+    emulator, so this module claims no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/920720 on 2026-11-18: type Tool,
+# freetodownload 1, oslist windows,linux 64. Depot 920722 is the Linux build
+# (public manifest 7,630,393,713 bytes installed) and 920721 the Windows one
+# (7,083,374,287), and the app also borrows 1004, 1005 and 1006 from app 1007,
+# Valve's Steamworks redistributable: 1004 is the Windows client library
+# (67,863,136), 1005 empty and 1006 the Linux one (111,284,048), so a Linux
+# install measures 7,741,677,761 bytes - the figure the catalogue row carries.
+# SteamCMD installs those borrowed depots with the app for the platform it is
+# installing, which is why the plan has no separate 1007 step; the community
+# template adds one on Windows because it can place the files beside the .exe,
+# which a steamcmd step's `target` could express, but this module has not
+# measured a Windows host that needs the extra step. The same endpoint lists a
+# "classic" manifest per depot beside "public" - the Classic S4 build, which the
+# community template offers as an update setting along with an sdktest one. The
+# game itself is app 903950: the server authenticates as it and the client asks
+# for it. This module installs the public branch; a Classic S4 server is the
+# classic branch's depots and is a module change, not a setting.
+steam:
+  app_id: 920720
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 920720 }
+update:
+  - { type: steamcmd, app_id: 920720, validate: true }
+
+# The engine's app identity is a file, not a setting. The vendor's self-hosting
+# guide has a Linux operator create a steam_appid.txt by hand under
+# Mist/Binaries/Linux, and the community template writes it on both platforms -
+# which is what a missing file looks like. The SteamAppId variable below is not a
+# substitute in practice: a panel deployment that carried only the variable came up
+# reporting Steam id 0 until the file existed (a support thread for this title on
+# another panel's forum). It holds the game's id 903950, not the Tool the module
+# installed from. One config entry cannot be scoped to a platform, so both paths
+# are declared: each build reads the one beside its own binary and ignores the
+# other seven bytes.
+config:
+  - path: Mist/Binaries/Linux/steam_appid.txt
+    template: |
+      903950
+  - path: Mist/Binaries/Win64/steam_appid.txt
+    template: |
+      903950
+
+runtime:
+  # The depot's own binary name: MistServer-Linux-Shipping under the Linux tree
+  # and MistServer-Win64-Shipping.exe under the Windows one, both below Mist/Binaries.
+  executable: Mist/Binaries/Linux/MistServer-Linux-Shipping
+  windows_executable: Mist/Binaries/Win64/MistServer-Win64-Shipping.exe
+  # The server resolves its project directory (Mist/Saved) against the process's
+  # working directory, which is the install root the depot wrote.
+  working_dir: .
+  env:
+    # Where the platform looks for the Steam client library. On Linux the
+    # borrowed Steam library depot (1006) installs under linux64/ at the install
+    # root, and a Linux loader searches nothing it was not told about - the
+    # community template sets this same value. The variable is inert on Windows,
+    # where the borrowed Windows depot (1004) lands at the root and the loader
+    # falls back to the process's working directory, which is why the working
+    # directory is the root and not Binaries/Win64.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64"
+    # The server authenticates as the game, not as the Tool it was installed
+    # from. That id is also what the client matches on.
+    SteamAppId: "903950"
+  args:
+    # The map the process is told to load, as a bare first argument. The
+    # community template's start line begins with this word; the vendor's own
+    # published line begins at -log and passes no map, and the engine then loads
+    # the project's default. The module follows the template, whose line is the
+    # one an existing panel deploys.
+    - "Mist"
+    # The rest of the vendor's own switches, minus the conditional ones. Every
+    # published start line carries these, and the community template repeats
+    # them; upstream documents none of them, so this module passes them without
+    # inventing a meaning for any.
+    - "-force_steamclient_link"
+    - "-messaging"
+    - "-NoLiveServer"
+    - "-EnableCheats"
+    # Which backend the server talks to for the realm services. Production is
+    # the public branch's; the Classic S4 branch pairs with its own.
+    - "-backendapiurloverride=backend-production.last-oasis.com"
+    # The provider key and customer key a MyRealm account issues. The game will
+    # not start without them, and it takes them from the command line only.
+    - "-ProviderKey={{ .provider_key }}"
+    - "-CustomerKey={{ .customer_key }}"
+    # A name the realm shows for this server.
+    - "-identifier={{ .identifier }}"
+    - "-slots={{ .max_players }}"
+    - "-port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    # Turns off the server's own UPnP port mapping, which a host behind a routed
+    # network does not want. The template has it on by default and the vendor's
+    # line passes it too.
+    - "-noupnp"
+  stop:
+    # The community template stops this server by killing the process
+    # (ExitMethod=Kill), so there is no graceful shutdown command to send. SIGTERM
+    # is the supervisor's own first signal; the timeout only covers a process that
+    # stopped answering.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, two protocols is not this game's shape: the game socket is UDP,
+  # the Steam query socket is UDP on its own number, and the vendor's template
+  # declares a third UDP socket at the game port plus one that the server also
+  # binds. The third number follows the game allocation through a derive
+  # relation, so it cannot drift out of step with the game port.
+  - { key: game, label: Game traffic, protocol: udp, default: 5555 }
+  - { key: game_next, label: Game traffic (game port + 1), protocol: udp, derive: { from: game, offset: 1 } }
+  - { key: query, label: Steam query, protocol: udp, default: 27015 }
+
+queries:
+  # The template's second port is the Steam query socket, and A2S is what Steam
+  # asks a game server on it: name, map, players. Declared from the game's own
+  # port table; nothing was run here, so the answer itself is unproven - which is
+  # why the readiness gate below rests on the console line and not on this probe.
+  - { type: a2s, port_key: query, timeout: 5s }
+
+variable_groups:
+  - name: Server
+  - name: Realm
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: identifier
+    label: Server identifier
+    description: >-
+      Name this server is known by in the realm services and on the MyRealm
+      page. Letters, digits, dots, dashes, underscores and spaces; the game
+      passes it to the backend as is, so it must be unique within the account.
+    type: string
+    required: true
+    default: "Gamekeeper Last Oasis"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9._\- ]+$'
+
+  # ---------------------------------------------------------------------------
+  # Realm
+  #
+  # Both keys come from the operator's own MyRealm account at
+  # myrealm.lastoasis.gg and are passed on the command line, which is the only
+  # place this game reads them: there is no settings file for them. That also
+  # means they are visible to anyone who can read the process table on the host,
+  # so the panel keeps them out of its own logs and the page says so.
+  # ---------------------------------------------------------------------------
+  - key: provider_key
+    label: Provider key
+    description: >-
+      Provider key from myrealm.lastoasis.gg. The server refuses to start
+      without it, so it is required here rather than left to fail at start. The
+      panel masks the field; the value still reaches the process's command line,
+      which is how this game takes it.
+    type: password
+    required: true
+    group: Realm
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[A-Za-z0-9+/=_.\-]+$'
+
+  - key: customer_key
+    label: Customer key
+    description: >-
+      Customer key from the same MyRealm account as the provider key; the game
+      checks the pair against its backend before the world loads. Required for
+      the same reason.
+    type: password
+    required: true
+    group: Realm
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[A-Za-z0-9+/=_.\-]+$'
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, passed as -slots. Twenty is the template's
+      app-level default (MaxUsers), though its settings field ships 8; the realm
+      prices a world by its slot count.
+    type: int
+    default: 20
+    group: Launch
+    validation: { min: 1, max: 100 }
+    flag: -slots
+
+health:
+  # Readiness is the engine's own session line: the online subsystem prints it
+  # once the session reaches Playing. The Unreal log prefixes every line with a
+  # timestamp and a category, so the pattern is not anchored at the start.
+  type: none
+  log_pattern: 'LogOnline: GotoState: NewState: Playing'
+  interval: 1s
+  ready_timeout: 5m
+
+console:
+  # The Unreal server reads its console commands from standard input and answers
+  # on standard output; the runtime attaches the standard streams of a
+  # stdin-console module to a pseudo-terminal.
+  mode: stdin
+
+backup:
+  # The build and the shipped content come back with app_update 920720. What an
+  # operator cannot get back is the world itself and the configuration the game
+  # writes beside it.
+  include:
+    - Mist/Saved

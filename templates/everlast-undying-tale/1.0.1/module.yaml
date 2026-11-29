@@ -1,0 +1,356 @@
+schema: 1
+id: everlast-undying-tale
+name: "Everlast: Undying Tale"
+version: 1.0.1
+homepage: https://store.steampowered.com/app/3818450/Everlast_Undying_Tale/
+description: >-
+  Everlast: Undying Tale's dedicated server, the free Steam Tool app 4268160
+  published beside the game app 3818450. It is a Unity server built for Linux
+  and Windows, and one anonymous SteamCMD download carries both depots, so the
+  module runs the player from the install root with the same argv on each
+  platform. The game keeps everything under save-data/: appsettings.json holds
+  the browser entry, the listen address, the two ports and the respawn-scaling
+  block, while Worlds/<world>/worldsettings.json holds the world's displayed
+  name, difficulty, PvP and death rules, the player cap and the
+  character-transfer rules. The module binds those keys in place and fixes the
+  world folder to Dedicated, the game's own default, because a file binding
+  takes one literal path. The XP, gathering and loot rates are fractional and
+  stay in the file; the transfer allowlist is left there too because two
+  sources disagree on its key name.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam reports the Tool as oslist windows,macos,linux with osarch 64 and
+    x86_64 depots only (4268161 Linux, 4268162 Windows, 4268163 macOS); there is
+    no arm64 launch option or depot, and the build is a Unity player rather than
+    a neutral payload that could run under emulation. Nothing was attempted with
+    box64 or an arm64 Windows host, so the module claims no arm64 lane.
+
+# App 4268160 is a free Tool, "Everlast Dedicated Server", whose parent game is
+# 3818450; read from api.steamcmd.net/v1/info/4268160 on 2026-11-18 at change
+# 40971474. The Linux install is depot 4268161 (1,054,308,435 bytes) plus the
+# shared Steam client depot 1006 (111,284,048); the Windows pair is 4268162
+# (1,074,423,371) plus 1004 (67,863,136). The Steam depot root is the tree AMP's
+# template runs from under a per-app directory, so the module drops that prefix
+# and installs into the instance root.
+steam:
+  app_id: 4268160
+  install_dir: .
+
+runtime:
+  # The Unity player at the depot root, beside its Raptor.Game_Data directory.
+  executable: Raptor.Game
+  windows_executable: Raptor.Game.exe
+  args:
+    # The host builder reads its environment from the switch; the seed passes
+    # it as one tokenised string, and here each argv entry is one argument.
+    - --environment
+    - standalone
+    # DataRoot is the directory the server writes save-data/ into, and the seed
+    # hands it the install base absolutely. The instance root is that base.
+    - "--LaunchConfig:DataRoot={{ .install_dir }}/save-data"
+    # The world folder is part of the module rather than a setting: the bound
+    # worldsettings.json sits at save-data/Worlds/Dedicated/, and a rename here
+    # would point the server at a folder the panel does not edit. The displayed
+    # name is world_display_name in that file.
+    - "--LaunchConfig:WorldName=Dedicated"
+    # The server build refuses to start as the interactive single-player host.
+    - "--LaunchConfig:SinglePlayerMode=false"
+  env:
+    # The seed sets the environment twice, once as the switch above and once
+    # here; the variable is what the .NET host reads before it parses argv, so
+    # the two cannot disagree.
+    DOTNET_ENVIRONMENT: standalone
+    # The Steam game-server API is initialised for the game app, not the Tool's
+    # own app id.
+    SteamAppId: "3818450"
+    # The player resolves its writable home against HOME on Linux; with the
+    # instance root as the base, anything Unity writes outside save-data stays
+    # in the instance instead of the service account's home. Windows ignores
+    # the variable and uses USERPROFILE, which the agent's own host mode keeps
+    # out of the game's way.
+    HOME: "{{ .install_dir }}"
+    # The Steam client library arrives in linux64/ from the shared depot 1006,
+    # and the Unity player's own libraries sit beside the executable.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64:{{ .install_dir }}"
+  stop:
+    # The seed's shut method is an OS close with a 185-second grace, and the
+    # game saves the world before it exits; a terminate is that close on Linux.
+    # The timeout leaves room for the save of a large world with players on it.
+    signal: SIGTERM
+    timeout: 185s
+  # A first start generates the world before the ready line is printed.
+  ready_delay: 10s
+
+ports:
+  # Both numbers are written into appsettings.json by the variables below; the
+  # seed's defaults are the game's own (9003 game, and 27019 as the port its
+  # QueryPort 0 rule derives for 9003).
+  - { key: game, label: Game, default: 9003, protocol: udp }
+  - { key: query, label: Steam query, default: 27019, protocol: udp }
+
+install:
+  # One anonymous SteamCMD download; the Tool is free and needs no owning
+  # account. The depot carries the server, its Unity data directory and the
+  # Linux Steam client library.
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  # The server publishes a readable log and no command input, so the panel
+  # captures the console and offers no line to type.
+  mode: none
+
+health:
+  # The server prints one fixed readiness line; the seed's own ready regex is
+  # that line, and the module matches the whole line so a failed variant cannot
+  # satisfy it. No query protocol was measured on this title, so there is no
+  # probe to pair with it.
+  type: none
+  log_pattern: '^\[\d{2}:\d{2}:\d{2}\s+INF\]\s+\[SERVER_READY\]$'
+  ready_timeout: 15m
+
+backup:
+  # save-data/ is the whole state: appsettings.json, the worlds and their
+  # settings. The depot itself is about 1.2 GB and is restored by a validate.
+  include:
+    - save-data
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: World rules
+  - name: Characters
+  - name: Respawn scaling
+  - name: Network
+    risky: true
+
+variables:
+  # ---- server identity, from save-data/appsettings.json ----
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the Steam and in-game server browsers list. The key is required,
+      so the module supplies a name; 64 characters is the seed's own limit for
+      the key. The game ships it empty, which the panel reads as "not configured
+      yet" and answers with this default.
+    type: string
+    required: true
+    default: Gamekeeper Everlast server
+    group: Server
+    file: { path: save-data/appsettings.json, format: json, section: NetworkConfig, key: Name }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+  - key: world_display_name
+    label: World name
+    description: >-
+      The world's name as players see it in-game. It is not the save folder:
+      the folder is fixed to Dedicated so the settings file has one path, and
+      this key is what the browser and the loading screen show.
+    type: string
+    required: true
+    default: Gamekeeper world
+    group: Server
+    file: { path: save-data/Worlds/Dedicated/worldsettings.json, format: json, key: DisplayName }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+  - key: world_description
+    label: Description
+    description: >-
+      One line shown beside the world in the browser. Empty is the game's own
+      default, and 120 characters is the seed's limit for the key.
+    type: string
+    default: ""
+    group: Server
+    file: { path: save-data/Worlds/Dedicated/worldsettings.json, format: json, key: Description }
+    validation:
+      max_length: 120
+      pattern: '^[^\x00\r\n]*$'
+
+  # ---- access ----
+  - key: server_password
+    label: Join password
+    description: >-
+      The password a player must give to join; empty leaves the world open. The
+      file stores it in plain text on the host that runs the server, and the
+      panel writes it without ever reading it back, so a hand edit here is
+      corrected by the next save rather than shown as the current value.
+    type: password
+    group: Access
+    file: { path: save-data/Worlds/Dedicated/worldsettings.json, format: json, key: ServerPassword, write_only: true }
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+
+  # ---- world rules ----
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      The world's difficulty, chosen when the world is created. The game locks
+      it to the world afterwards, so changing this on an existing world has no
+      effect until a new world is started.
+    type: select
+    default: Psychic
+    options: [Hylic, Psychic, Pneumonic, Pyrrhic, Sufferer, OneShot]
+    group: World rules
+    file: { path: save-data/Worlds/Dedicated/worldsettings.json, format: json, key: Difficulty }
+  - key: pvp_enabled
+    label: Player versus player
+    description: >-
+      Let players damage each other. The game's own default is on, so a fresh
+      world is a PvP world unless this is switched off.
+    type: bool
+    default: true
+    group: World rules
+    file: { path: save-data/Worlds/Dedicated/worldsettings.json, format: json, key: PvPEnabled }
+  - key: death_penalty
+    label: Death penalty
+    description: >-
+      What happens to a player's items on death: Death's shop takes them, or
+      the player keeps the inventory. Some difficulties enforce their own rule
+      whatever this says.
+    type: select
+    default: DeathContainer
+    options: [DeathContainer, KeepInventory]
+    group: World rules
+    file: { path: save-data/Worlds/Dedicated/worldsettings.json, format: json, key: DeathPenalty }
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may be online at once. The game's own default is 100,
+      and its official worlds hold 150; the panel caps the field there because
+      no larger figure is demonstrated. The game can also change the limit
+      while it runs, and that change is saved into this same key.
+    type: int
+    default: 100
+    group: World rules
+    file: { path: save-data/Worlds/Dedicated/worldsettings.json, format: json, key: MaxPlayers }
+    validation:
+      min: 1
+      max: 150
+
+  # ---- characters and transfers ----
+  - key: accepts_transfers
+    label: Accept characters from other worlds
+    description: >-
+      Allow characters from other worlds to transfer in. A One Shot world never
+      accepts transfers, whatever this says. Off is the game's own default.
+    type: bool
+    default: false
+    group: Characters
+    file: { path: save-data/Worlds/Dedicated/worldsettings.json, format: json, key: AcceptsTransfers }
+  - key: max_characters_per_user
+    label: Characters per account
+    description: >-
+      How many characters each Steam account may create on this world. 1 to 100
+      is the seed's range and 10 its default.
+    type: int
+    default: 10
+    group: Characters
+    file: { path: save-data/Worlds/Dedicated/worldsettings.json, format: json, key: MaxCharactersPerUser }
+    validation:
+      min: 1
+      max: 100
+  - key: max_import_level
+    label: Highest transfer level
+    description: >-
+      The highest character level allowed to transfer in. 0 means any level,
+      which is the game's own default.
+    type: int
+    default: 0
+    group: Characters
+    file: { path: save-data/Worlds/Dedicated/worldsettings.json, format: json, key: MaxImportLevel }
+    validation:
+      min: 0
+  - key: strip_gear_on_import
+    label: Strip gear from transfers
+    description: >-
+      Remove the equipment from characters that arrive by transfer. Off, the
+      game's own default, keeps what they were wearing.
+    type: bool
+    default: false
+    group: Characters
+    file: { path: save-data/Worlds/Dedicated/worldsettings.json, format: json, key: StripGearOnImport }
+
+  # ---- respawn scaling ----
+  - key: respawn_scaling
+    label: Scale respawns with nearby players
+    description: >-
+      Speed up the respawn of monsters, NPCs and resource nodes when several
+      players are near each other. On is the game's own default.
+    type: bool
+    default: true
+    group: Respawn scaling
+    file: { path: save-data/appsettings.json, format: json, section: RespawnScalingConfig, key: Enabled }
+  - key: respawn_radius
+    label: Nearby player radius
+    description: >-
+      How far away a player still counts as nearby for respawn scaling, in
+      meters, from 1 to 500. The game's default is 50; the key is fractional
+      and the panel writes whole meters because the schema has no decimal type.
+    type: int
+    default: 50
+    group: Respawn scaling
+    file: { path: save-data/appsettings.json, format: json, section: RespawnScalingConfig, key: RadiusMeters }
+    validation:
+      min: 1
+      max: 500
+
+  # ---- network ----
+  - key: port
+    label: Game port
+    description: >-
+      The UDP port game traffic binds, allocated by the panel and written into
+      appsettings.json. It is the port a player joins by address and the one a
+      firewall has to forward.
+    type: int
+    group: Network
+    port: game
+    file: { path: save-data/appsettings.json, format: json, section: NetworkConfig, key: Port }
+  - key: steam_query_port
+    label: Steam query port
+    description: >-
+      The UDP port the server registers for Steam's server browser, allocated
+      by the panel and written into appsettings.json. The game derives it from
+      the game port when the key is 0; the panel writes the allocation so the
+      firewall list and the registration always agree.
+    type: int
+    group: Network
+    port: query
+    file: { path: save-data/appsettings.json, format: json, section: NetworkConfig, key: QueryPort }
+  - key: listen_address
+    label: Listen address
+    description: >-
+      The interface the server binds. 0.0.0.0 is every interface, which is what
+      a panel-managed instance needs; 127.0.0.1 makes the world local to the
+      host only.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    file: { path: save-data/appsettings.json, format: json, section: NetworkConfig, key: ipAddress }
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+  - key: location
+    label: Browser region
+    description: >-
+      The geographic tag the server browser groups the world under. The game's
+      own default is Usa.
+    type: select
+    default: Usa
+    options: [Usa, Eu, Oce]
+    group: Network
+    file: { path: save-data/appsettings.json, format: json, section: NetworkConfig, key: Location }
+
+mods:
+  # The Tool has no Steam Workshop and the game documents no plugin or mod
+  # directory, so there is no list, no folder and no store for the panel to
+  # offer.
+  loader: none

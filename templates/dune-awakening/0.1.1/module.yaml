@@ -1,0 +1,1211 @@
+schema: 1
+id: dune-awakening
+name: "Dune: Awakening"
+version: 0.1.1
+description: >-
+  The self-hosted Dune: Awakening server, Funcom's Steam tool 4754530, which
+  publishes a whole world (a battlegroup) rather than one game process: the
+  download is a set of container images plus the vendor's own battlegroup
+  console, which stands up Kubernetes and runs each map, the battlegroup
+  director, two RabbitMQ brokers, a text router and a PostgreSQL database as
+  pods. The module installs and configures the payload. On Linux it can also
+  run the battlegroup's images itself as a multi-service stack with one
+  lifecycle, or run the vendor console natively; on Windows the console's
+  Hyper-V virtual machine is the only lane. Either way the host needs about
+  20 GB of memory and an AVX2 CPU before a single map stays up. Every setting
+  below is a key in one of the four files the battlegroup reads.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Funcom publishes no arm64 depot: app 4754530 carries a windows depot and an
+    x86_64 Linux depot whose images Funcom built for x86_64 only, and the
+    vendor's own requirements name an AVX2-capable x86 CPU. There is nothing to
+    emulate on an arm64 host and no arm64 console to drive the battlegroup, so
+    the module claims no arm64 lane.
+
+# The self-hosted server is its own Steam tool, not the game (app 1172710).
+# Steam reports it as a free Tool with a windows depot and a Linux depot, so an
+# anonymous SteamCMD download installs it; the Windows depot is the console and
+# its VM wrapper, and the Linux depot carries the container images.
+steam:
+  app_id: 4754530
+  install_dir: .
+
+runtime:
+  # Funcom's own battlegroup console. On Linux the payload ships it under
+  # scripts/; on Windows the same product ships battlegroup.bat beside the
+  # depot's initial-setup.bat, and Funcom's setup page documents that file as
+  # the entry point. Neither is the game server: the console is the menu that
+  # creates and drives the battlegroup's Kubernetes workload, which is why the
+  # module passes no arguments and exposes stdin as the console.
+  executable: scripts/battlegroup.sh
+  windows_executable: battlegroup.bat
+  working_dir: .
+  stop:
+    # A stop ends the console, which is the outermost process the panel owns;
+    # the timeout leaves room for it to bring the cluster down before it is
+    # killed.
+    signal: SIGTERM
+    timeout: 120s
+  ready_delay: 10s
+
+ports:
+  # The game servers listen on a pool that starts here: Funcom's setup page
+  # forwards 7777-7810/udp, and the pool is sized by the battlegroup spec, not
+  # by one map server. The range declaration makes the panel allocate and open
+  # the whole block, so raising MaxConcurrentInstances has ports to bind.
+  - { key: game, label: Game pool, default: 7777, protocol: udp, range: { end: 7810 } }
+  # The broker clients authenticate against, and the only non-game port Funcom
+  # asks an operator to forward. It has to stay below 32768: Funcom reads its
+  # RabbitMQ ports as Int16.
+  - { key: broker, label: Broker (AMQPS), default: 31982, protocol: tcp }
+
+install:
+  - { type: steamcmd }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  # Funcom's console is an interactive menu; the panel's stdin console is the
+  # only transport that reaches it. It is not an RCON: the game servers have no
+  # remote console of their own.
+  mode: stdin
+
+health:
+  # No probe and no log pattern: readiness here means the console process is
+  # alive, not that a map is serving. What is ready is the cluster's own
+  # business, and a probe aimed at the console would report a healthy menu as a
+  # game server. The stack lane follows the director's console and names it as
+  # the nominated service below.
+  #
+  # The director's own web app was measured on 2026-11-21 and still cannot be
+  # the probe. Its image sets ASPNETCORE_HTTP_PORTS=8080 and ships a Blazor UI
+  # whose script calls GET /v0/battlegroup, but the process blocks in Funcom
+  # Live Services' Director_InitializeDirector before it opens the listener:
+  # with the database and a broker reachable it retried with HTTP 403
+  # ACCESS_DENIED for a dummy token and no port ever appeared (no listener
+  # after a minute). The stack lane now passes the text router its RMQ
+  # arguments and it does serve /v0/auth, but that answers queue
+  # authentication, not a serving world, and the stack publishes no port for
+  # it. The gateway is a Python worker with no listener; the map server binds
+  # UDP only. So no endpoint was measured that a probe could dial and call a
+  # serving world — and a probe that only answers once Funcom's token, the
+  # database and the queues are all wired would fail every start that has not
+  # got them yet, which is the failure this block exists to avoid.
+  type: none
+
+# The files the stack's images read from fixed absolute paths. Each is
+# rendered into the instance and mounted by the service that reads it, which is
+# the same shape Funcom's world template uses (configFiles under
+# /etc/app/conf.d for the director and the text router, a system config for
+# RabbitMQ). The database password is written into them because the services
+# need the real value; a preview and a log show [redacted].
+config:
+  # The director reads its own built-in director_config.ini first and this
+  # overlay on top, key by key. Only the database section is set, so every
+  # gameplay default (player caps, instancing modes, queue fallback) stays the
+  # vendor's own.
+  - path: state/dune/director.ini
+    template: |
+      [ Database ]
+      address=postgres
+      port=5432
+      name={{ .db_name }}
+      user={{ .db_user }}
+      password={{ .db_password }}
+  # The text router's own file carries only profanity-filter settings; this
+  # overlay adds the database it needs before it will start.
+  - path: state/dune/router_config.ini
+    template: |
+      [ Database ]
+      address=postgres:5432
+      name={{ .db_name }}
+      user={{ .db_user }}
+      password={{ .db_password }}
+  # Funcom's admin queue: plain AMQP on 5672, clients authenticated through the
+  # text router's HTTP backend, whose answers are cached for five seconds.
+  - path: state/dune/rabbitmq-admin.conf
+    template: |
+      auth_backends.1 = $(RMQ_AUTH_BACKEND_1)
+
+      # Milliseconds
+      auth_cache.cache_ttl = 5000
+      auth_cache.cached_backend = http
+
+      auth_http.http_method   = post
+      auth_http.user_path     = http://text-router:8080/v0/auth/user
+      auth_http.vhost_path    = http://text-router:8080/v0/auth/vhost
+      auth_http.resource_path = http://text-router:8080/v0/auth/resource
+      auth_http.topic_path    = http://text-router:8080/v0/auth/topic
+  # Funcom's game queue: no plain listener, TLS on 5672 with the certificate,
+  # key and CA the image carries in /etc/rabbitmq, and the same HTTP auth
+  # backend. The certificate is the image's own, so its expiry is the image's.
+  - path: state/dune/rabbitmq-game.conf
+    template: |
+      auth_backends.1 = $(RMQ_AUTH_BACKEND_1)
+
+      # Milliseconds
+      auth_cache.cache_ttl = 5000
+      auth_cache.cached_backend = http
+
+      auth_http.http_method   = post
+      auth_http.user_path     = http://text-router:8080/v0/auth/user
+      auth_http.vhost_path    = http://text-router:8080/v0/auth/vhost
+      auth_http.resource_path = http://text-router:8080/v0/auth/resource
+      auth_http.topic_path    = http://text-router:8080/v0/auth/topic
+
+      listeners.tcp = none
+
+      listeners.ssl.default = 5672
+      ssl_options.cacertfile = /etc/rabbitmq/cacert.pem
+      ssl_options.certfile   = /etc/rabbitmq/cert.pem
+      ssl_options.keyfile    = /etc/rabbitmq/key.pem
+
+      ssl_options.verify = verify_none
+  # The image enables only management and prometheus; both queues need the HTTP
+  # auth backend and its cache to ask the text router about a client.
+  - path: state/dune/enabled_plugins
+    template: |
+      [rabbitmq_management,rabbitmq_prometheus,rabbitmq_auth_backend_http,rabbitmq_auth_backend_cache].
+
+# Funcom's Linux payload is not one image: a battlegroup is a PostgreSQL
+# database, two queues' worth of messaging, a text router, a director, a
+# gateway and the map servers, and none of them is useful alone. The stack
+# declares the components Funcom's own world template declares, on a private
+# network the panel creates, with the two player-facing ports published by the
+# services that own them.
+#
+# What this lane does not declare is a compose file or a Kubernetes resource:
+# Funcom applies the battlegroup as a custom resource from its own console, and
+# a compose file's host ports cannot be reconciled with the ports the panel
+# allocates per instance (see docs/modules.md, "Stack").
+#
+# The wiring below is read out of the payload's own
+# scripts/setup/templates/world-template.yaml and measured against the images on
+# 2026-11-21: the two messageQueues are separate RabbitMQ deployments (the game
+# one TLS-only on 5672 with the image's own /etc/rabbitmq/{cert,key,cacert}.pem,
+# the admin one plain AMQP), both authenticate clients through the text router's
+# /v0/auth endpoints, and the director and text router read their database
+# settings from an ini overlay under /etc/app/conf.d.
+stack:
+  # The director is the component every other service reports through, so it is
+  # the one the console and the status follow.
+  ready_service: director
+  # The world is several long-lived services; a teardown that kills the database
+  # under a map server loses whatever the map had not written yet.
+  stop_timeout: 180s
+  services:
+    - name: postgres
+      image: "{{ .postgres_image }}"
+      env:
+        # The database the director and the text router are pointed at; the
+        # payload's own build label is sb_1_5_20_0. PostgreSQL refuses to
+        # initialise without all three values.
+        POSTGRES_DB: "{{ .db_name }}"
+        POSTGRES_USER: "{{ .db_user }}"
+        POSTGRES_PASSWORD: "{{ .db_password }}"
+        # The data directory has to be inside the instance or the world is lost
+        # with the container and never reaches a backup; `state/` is what the
+        # backup block keeps.
+        PGDATA: "{{ .install_dir }}/state/postgres"
+      stop_timeout: 60s
+    - name: broker-admin
+      image: "{{ .broker_image }}"
+      env:
+        # Funcom's admin queue is plain AMQP on 5672 and authenticates clients
+        # through the text router, with the HTTP answers cached for five
+        # seconds. The two names are the ones its world template sets.
+        RMQ_AUTH_BACKEND_1: cache
+        FuncomLiveServices__RmqTlsEnabled: "false"
+        FuncomLiveServices__ServiceAuthToken: "{{ .fls_token }}"
+        RMQ_HTTP_TOKEN_AUTH_SECRET: "{{ .rmq_token_secret }}"
+      mounts:
+        # The image ships one enabled_plugins file with management and
+        # prometheus only; Funcom's queue config needs the HTTP auth backend
+        # and its cache as well. Both are stock plugins of this image.
+        - { source: state/dune/rabbitmq-admin.conf, path: /etc/rabbitmq/rabbitmq.conf }
+        - { source: state/dune/enabled_plugins, path: /etc/rabbitmq/enabled_plugins }
+      stop_timeout: 60s
+    - name: broker-game
+      image: "{{ .broker_image }}"
+      env:
+        # Funcom's game queue is TLS only (listeners.tcp = none) and uses the
+        # certificate, key and CA the image itself carries under /etc/rabbitmq.
+        RMQ_AUTH_BACKEND_1: cache
+        FuncomLiveServices__RmqTlsEnabled: "true"
+        FuncomLiveServices__ServiceAuthToken: "{{ .fls_token }}"
+        RMQ_HTTP_TOKEN_AUTH_SECRET: "{{ .rmq_token_secret }}"
+      mounts:
+        - { source: state/dune/rabbitmq-game.conf, path: /etc/rabbitmq/rabbitmq.conf }
+        - { source: state/dune/enabled_plugins, path: /etc/rabbitmq/enabled_plugins }
+      ports:
+        # The one non-game port Funcom asks an operator to forward: clients
+        # authenticate against the AMQPS endpoint, and Funcom reads the number
+        # as an Int16 so it has to stay below 32768. The TLS listener is 5672
+        # (the template's own number), and the host publishes 31982.
+        - { key: broker, port: 5672, protocol: tcp }
+      stop_timeout: 60s
+    - name: text-router
+      image: "{{ .text_router_image }}"
+      depends_on: [postgres, broker-admin, broker-game]
+      # The image's entrypoint is ./TextRouter and its own WORKDIR is beside
+      # it. The runtime's default working directory is the instance root, where
+      # that relative path does not exist (measured: crun answers "executable
+      # file <instance>/./TextRouter not found"), so the image's directory is
+      # named here.
+      work_dir: /Tools/Battlegroups/TextRouter/TextRouter
+      args:
+        # The router refuses to start without both: it connects to the game
+        # queue to publish and check the tokens a map server mints.
+        - "--RMQGameHostname=broker-game"
+        - "--RMQGamePort=5672"
+      env:
+        # The secret the queues and the map servers sign their tokens with.
+        RMQ_HTTP_TOKEN_AUTH_SECRET: "{{ .rmq_token_secret }}"
+        BATTLEGROUP_DISPLAY_NAME: "{{ .server_display_name }}"
+        BATTLEGROUP_REGION_NAME: "{{ .world_region }}"
+        FuncomLiveServices__ServiceAuthToken: "{{ .fls_token }}"
+        FuncomLiveServices__RmqTlsEnabled: "true"
+        FuncomLiveServices__BattlegroupAuthorizationPreset: BattlegroupInternal
+        BATTLEGROUP_LANGUAGE: en-US
+      mounts:
+        # The image's own router_config.ini (a profanity-filter section) is
+        # read first and this overlay adds the database, exactly as the
+        # vendor's configFiles mount under /etc/app/conf.d does.
+        - { source: state/dune/router_config.ini, path: /etc/app/conf.d/router_config.ini }
+    - name: director
+      image: "{{ .director_image }}"
+      depends_on: [postgres, broker-admin, broker-game, text-router]
+      # ./Director is relative to the image's own WORKDIR; the runtime's
+      # default (the instance root) does not contain it.
+      work_dir: /Tools/Battlegroups/Director/BattlegroupDirector
+      args:
+        # The director takes both queues' addresses on its command line; its
+        # built-in ini defaults both to localhost.
+        - "--RMQGameHostname=broker-game"
+        - "--RMQGamePort=5672"
+        - "--RMQAdminHostname=broker-admin"
+        - "--RMQAdminPort=5672"
+      env:
+        FuncomLiveServices__ServiceAuthToken: "{{ .fls_token }}"
+        RMQ_HTTP_TOKEN_AUTH_SECRET: "{{ .rmq_token_secret }}"
+        BATTLEGROUP_DISPLAY_NAME: "{{ .server_display_name }}"
+        BATTLEGROUP_REGION_NAME: "{{ .world_region }}"
+        FuncomLiveServices__RmqTlsEnabled: "true"
+      mounts:
+        # The director reads /etc/app/conf.d/director.ini over its own built-in
+        # config (measured: it logs "Fetching config from
+        # /etc/app/conf.d/director.ini" and then "Overriding address in
+        # [Database] with value ... from override file"). Only the [Database]
+        # section is rendered; every gameplay default stays the vendor's own.
+        - { source: state/dune/director.ini, path: /etc/app/conf.d/director.ini }
+    - name: gateway
+      image: "{{ .gateway_image }}"
+      depends_on: [postgres, broker-game, director]
+      # `python -m service -c …` imports the `service` package from the
+      # image's WORKDIR, so the image's own directory is named here.
+      work_dir: /Tools/Battlegroups/GatewayService/
+      env:
+        # The gateway is a Python worker with no listener: it declares the
+        # battlegroup to Funcom Live Services and reports its population. Its
+        # settings layer takes the database values as <section>_<key>
+        # environment names — measured: without them it stops with
+        # `MissingConfigError: Missing config! … Pass
+        # DuneDatabaseInterfacePSQL_DatabaseHost as a launch option` — and the
+        # queue values from the OPT_* names in gateway_settings.pyc.
+        DuneDatabaseInterfacePSQL_DatabaseHost: postgres
+        DuneDatabaseInterfacePSQL_DatabasePort: "5432"
+        DuneDatabaseInterfacePSQL_DatabaseName: "{{ .db_name }}"
+        DuneDatabaseInterfacePSQL_DatabaseUser: "{{ .db_user }}"
+        DuneDatabaseInterfacePSQL_DatabasePassword: "{{ .db_password }}"
+        OPT_GAME_RMQ_HOSTNAME: broker-game
+        OPT_GAME_RMQ_PORT: "5672"
+        OPT_GAME_RMQ_HTTP_PORT: "15672"
+        OPT_ADMIN_RMQ_HOSTNAME: broker-admin
+        OPT_ADMIN_RMQ_PORT: "5672"
+        OPT_GAME_RMQ_SECRET: "{{ .rmq_token_secret }}"
+        OPT_RMQ_TLS_ENABLED: "true"
+        OPT_BATTLEGROUP_AUTHORIZATION_PRESET: BattlegroupInternal
+        OPT_SERVICE_AUTH_TOKEN: "{{ .fls_token }}"
+        FuncomLiveServices__ServiceAuthToken: "{{ .fls_token }}"
+        BATTLEGROUP_LANGUAGE: en-US
+    - name: map-server
+      image: "{{ .map_server_image }}"
+      depends_on: [postgres, broker-admin, broker-game]
+      # run.sh starts ./DuneSandboxServer.sh from the image's WORKDIR and
+      # writes its pid file under /home/dune; the runtime's default working
+      # directory is the instance root, which has neither.
+      work_dir: /home/dune/server/
+      args:
+        # Funcom's own set arguments for a map server, then the queue addresses
+        # its operator injects. run.sh turns the token into the engine's
+        # FuncomLiveServices setting and reads the region name.
+        - "-FarmRegion={{ .world_region }}"
+        - "-ini:engine:[FuncomLiveServices]:ServiceAuthToken={{ .fls_token }}"
+        - "-RMQGameTlsEnabled=true"
+        - "--RMQGameHostname=broker-game"
+        - "--RMQGamePort=5672"
+        - "--RMQAdminHostname=broker-admin"
+        - "--RMQAdminPort=5672"
+      mounts:
+        # run.sh symlinks the engine's UserSettings directory to this path and
+        # the module's four bound files live in it, so the settings page edits
+        # the files the map server reads. It is writable: the engine completes
+        # a missing key itself.
+        - { source: state/ue5-saved/UserSettings, path: /home/dune/server/DuneSandbox/Saved/UserSettings, read_only: false }
+      ports:
+        # The whole pool Funcom's page forwards (7777-7810/udp): the map-server
+        # service publishes the range as a container port range, so every map
+        # server the battlegroup starts has a forwarded port.
+        - { key: game, port: 7777, protocol: udp }
+
+backup:
+  # state/ holds the database, the world save and the rendered settings: the
+  # three things a restore needs.
+  include:
+    - state
+  exclude:
+    - state/logs
+
+variable_groups:
+  - name: Battlegroup
+  - name: Battlegroup images
+  - name: Battlegroup services
+  - name: Identity and access
+  - name: Progression
+  - name: Crafting and harvesting
+  - name: Combat
+  - name: Survival
+  - name: Building and Landsraad
+  - name: Persistence
+  - name: Weather and sandworms
+
+variables:
+  # The payload carries six tars under images/battlegroup/ plus
+  # images/prerequisites/igw-postgres.tar, and each tar's own manifest.json
+  # records the reference `podman load` writes into local storage. The defaults
+  # below are those RepoTags verbatim, read from the installed payload on
+  # 2026-11-21 (Linux depot 4754532, build 2181988-0-shipping), so loading the
+  # tars is all a start needs. The registry they name, registry.funcom.com, has
+  # no public DNS: a start finds the image in local storage or fails, and never
+  # pulls one. A newer payload carries a newer tag — images/battlegroup/
+  # version.txt names the build — and the operator moves these to whatever
+  # `podman images` then lists.
+  - key: postgres_image
+    label: PostgreSQL image
+    description: >-
+      The reference images/prerequisites/igw-postgres.tar records: PostgreSQL
+      17.4 on Alpine, the database every character and every battlegroup row
+      lives in. It is not part of the battlegroup build, so it keeps its own
+      version tag.
+    type: string
+    default: "registry.funcom.com/funcom/self-hosting/igw-postgres:17.4-alpine-fc-13"
+    required: true
+    group: Battlegroup images
+  - key: broker_image
+    label: Broker image
+    description: >-
+      The reference images/battlegroup/server-rabbitmq.tar records: RabbitMQ
+      3.13.7 with the stock HTTP auth backend and cache plugins. Funcom's
+      battlegroup runs two of them, admin and game; the stack runs one of each
+      from this reference. Funcom reads its port numbers as Int16, so the AMQPS
+      endpoint has to stay below 32768.
+    type: string
+    default: "registry.funcom.com/funcom/self-hosting/seabass-server-rabbitmq:2181988-0-shipping"
+    required: true
+    group: Battlegroup images
+  - key: text_router_image
+    label: Text router image
+    description: >-
+      The reference images/battlegroup/server-text-router.tar records: the .NET
+      service that answers RabbitMQ's HTTP auth backend (the /v0/auth paths the
+      queue config points at) and checks the token a map server mints when a
+      client logs in.
+    type: string
+    default: "registry.funcom.com/funcom/self-hosting/seabass-server-text-router:2181988-0-shipping"
+    required: true
+    group: Battlegroup images
+  - key: director_image
+    label: Director image
+    description: >-
+      The reference images/battlegroup/server-bg-director.tar records: the .NET
+      battlegroup director, a Blazor web app that talks to Funcom Live Services
+      and is the service the panel follows for the console and the instance
+      status.
+    type: string
+    default: "registry.funcom.com/funcom/self-hosting/seabass-server-bg-director:2181988-0-shipping"
+    required: true
+    group: Battlegroup images
+  - key: gateway_image
+    label: Gateway image
+    description: >-
+      The reference images/battlegroup/server-gateway.tar records: the Python
+      service that declares the battlegroup to Funcom Live Services and reports
+      its population and activity.
+    type: string
+    default: "registry.funcom.com/funcom/self-hosting/seabass-server-gateway:2181988-0-shipping"
+    required: true
+    group: Battlegroup images
+  - key: map_server_image
+    label: Map server image
+    description: >-
+      The reference images/battlegroup/server.tar records: the 4.5 GB UE5 map
+      server, one process per map and the component that binds the game port.
+      The same tar carries every map's assets, which is why it dwarfs the other
+      five.
+    type: string
+    default: "registry.funcom.com/funcom/self-hosting/seabass-server:2181988-0-shipping"
+    required: true
+    group: Battlegroup images
+
+  # The three values PostgreSQL is created with. The payload's own map server
+  # image is labelled db_branch=sb_1_5_20_0 and the director's code defaults to
+  # the database dune_sb_1_5_20_0, so the defaults are the build's own names;
+  # the password has no default because a secret does not belong in a manifest.
+  - key: db_name
+    label: Database name
+    description: >-
+      The database PostgreSQL creates and the one the director, the text router
+      and the gateway are pointed at. The default is this build's own name: the
+      map server image is labelled db_branch=sb_1_5_20_0 and the director
+      defaults to the same database. Changing it here renames the database; it
+      does not adopt one that already holds another build's schema.
+    type: string
+    default: "dune_sb_1_5_20_0"
+    group: Battlegroup services
+    validation:
+      min_length: 1
+      max_length: 63
+      pattern: '^[a-z][a-z0-9_]*$'
+  - key: db_user
+    label: Database user
+    description: >-
+      The PostgreSQL account the battlegroup's services connect as. Funcom's own
+      template creates the game database with the user dune.
+    type: string
+    default: "dune"
+    group: Battlegroup services
+    validation:
+      min_length: 1
+      max_length: 63
+      pattern: '^[a-z][a-z0-9_]*$'
+  - key: db_password
+    label: Database password
+    description: >-
+      The password PostgreSQL is created with, and the one the director, the
+      text router and the gateway are configured to use. It is stored by the
+      panel as a secret: it is written into the rendered ini files the services
+      read, and never into this module. An empty value starts a PostgreSQL that
+      refuses to initialise, so the stack lane needs one; the vendor console
+      lane generates its own and does not read this field.
+    type: password
+    group: Battlegroup services
+  - key: rmq_token_secret
+    label: Queue token secret
+    description: >-
+      The secret the two queues and the text router share: it is how a token a
+      map server mints can be checked by the router, so all of them carry the
+      same value. Funcom's template generates it once per battlegroup; there is
+      no default because a secret does not belong in a manifest. An empty value
+      is the measured failure the text router reports: RMQ_HTTP_TOKEN_AUTH_SECRET
+      environment variable not set.
+    type: password
+    group: Battlegroup services
+
+  # ondemand.ini: a flat key=value file the battlegroup's on-demand pool reads.
+  - key: max_concurrent_instances
+    label: Concurrent map instances
+    description: >-
+      How many on-demand map servers the battlegroup may run at once. It is the
+      soft cap on the pool: dungeons, sietches, ecolabs and story missions are
+      spawned against it, and every one of them takes a number from the
+      forwarded 7777-7810 range and a share of the host's memory.
+    type: int
+    default: 8
+    group: Battlegroup
+    file: { path: state/ondemand.ini, format: kvp, key: MaxConcurrentInstances }
+    validation:
+      min: 1
+      max: 34
+  - key: automatic_stop_duration
+    label: Idle stop delay
+    description: >-
+      How long an on-demand server may sit with nobody on it before the pool
+      stops it. Funcom's file carries a duration such as 10m; an empty value
+      leaves the pool's own default in force.
+    type: string
+    default: "10m"
+    group: Battlegroup
+    file: { path: state/ondemand.ini, format: kvp, key: AutomaticStopDuration }
+    validation:
+      max_length: 16
+      pattern: '^[0-9]+(s|m|h|d)?$'
+  - key: always_warm_maps
+    label: Always-warm maps
+    description: >-
+      Maps that stay running whether or not anybody is on them, as a
+      comma-separated list of map identifiers. The battlegroup's two default
+      maps are Survival_1 and Overmap; the value is read by name, so a map the
+      operator adds must use the name the battlegroup spec gives it.
+    type: string
+    default: "Survival_1,Overmap"
+    group: Battlegroup
+    file: { path: state/ondemand.ini, format: kvp, key: AlwaysWarmMaps }
+    validation:
+      max_length: 256
+      pattern: '^[A-Za-z0-9_]*(,[A-Za-z0-9_]+)*$'
+
+  # UserEngine.ini, section [ConsoleVariables]: the engine-level console
+  # variables the battlegroup's map servers start with.
+  - key: server_display_name
+    label: Server name
+    description: >-
+      The name Funcom Live Services lists the battlegroup under, and the one a
+      player sees in the server browser. It is a console variable the map
+      servers read at start, so a change reaches players at the next start of
+      the affected map server.
+    type: string
+    default: "Battlegroup"
+    group: Identity and access
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Bgd.ServerDisplayName }
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^\x00\r\n]+$'
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must give to enter. Empty leaves the battlegroup open.
+      The game stores it in this file in plain text, so the panel keeps it as an
+      ordinary value rather than as a secret: a redacted value would be written
+      to the file as the redaction mark.
+    type: string
+    default: ""
+    group: Identity and access
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Bgd.ServerLoginPassword }
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+  - key: world_region
+    label: Region
+    description: >-
+      The Funcom Live Services region the battlegroup registers under and the
+      farm region every map server starts with (`-FarmRegion`). It is one of
+      Funcom's own region names; the text router's own fallback is "Europe
+      West". A wrong value does not stop a start — the battlegroup registers in
+      the wrong region, which is only visible in the server browser.
+    type: string
+    default: "Europe West"
+    group: Identity and access
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+  - key: fls_token
+    label: Funcom Live Services token
+    description: >-
+      The token Funcom's account page (account.duneawakening.com) issues for
+      this battlegroup. The director exchanges it with Funcom Live Services
+      before it serves anything, and every map server carries it into the
+      engine. It is stored as a secret, written into the rendered service
+      environment and the map server's launch line, and never into this module.
+      Without it the director stops in Funcom's own initialisation; the vendor
+      console lane asks for the token itself.
+    type: password
+    group: Identity and access
+
+  # UserServerCustomSettings.ini: Funcom's gameplay rules, one section of
+  # class defaults. Each key below is a float the map servers read at start.
+  - key: global_xp_multiplier
+    label: Global experience
+    description: >-
+      Scales every kind of experience at once. The three below override it for
+      their own source, so a world that wants a single knob leaves them at 1.0.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: GlobalXpMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: combat_xp
+    label: Combat experience
+    description: >-
+      Scales experience from killing. It multiplies with the global figure, so
+      leaving this at 1.0 is how an operator changes only the world-wide rate.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: CombatXp }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: gathering_xp
+    label: Gathering experience
+    description: >-
+      Scales experience from harvesting a resource node, which is the experience
+      a builder earns without fighting.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: GatheringXp }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: mission_xp
+    label: Mission experience
+    description: >-
+      Scales the experience a completed contract or story step pays. It does not
+      change the contract's reward items or its Landsraad contribution.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: MissionXp }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: intel_points_gain_multiplier
+    label: Intel points
+    description: >-
+      Scales the intel a player earns, which is the currency spent on the
+      research tree. It does not change what research costs.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: IntelPointsGainMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: item_durability_drain_multiplier
+    label: Item wear
+    description: >-
+      Scales how fast tools, weapons and vehicles lose durability as they are
+      used. Below 1 makes gear last longer; above 1 wears it out sooner.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: ItemDurabilityDrainMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: player_stamina_drain
+    label: Stamina drain
+    description: >-
+      Scales how fast a player spends stamina when sprinting, climbing or
+      swinging. Above 1 forces rest sooner.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: PlayerStaminaDrain }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: npc_respawn_multiplier
+    label: NPC respawn
+    description: >-
+      Scales how long a killed NPC takes to come back. It applies to the world's
+      population, not to a player's own respawn, which the death rules cover.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: NPCRespawnMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+
+  - key: crafting_time_multiplier
+    label: Crafting time
+    description: >-
+      Scales how long a schematic takes to craft. Below 1 shortens the timer,
+      which is the usual lever for making a small private world less of a wait.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: CraftingTimeMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: crafting_cost
+    label: Crafting cost
+    description: >-
+      Scales the materials a schematic consumes. It changes the cost of the
+      recipe, not the amount a node yields, which the harvesting multipliers do.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: CraftingCost }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: building_cost_multiplier
+    label: Building cost
+    description: >-
+      Scales the materials a building piece consumes, separately from the
+      crafting cost of the items built at a station.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: BuildingCostMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: inventory_volume_multiplier
+    label: Inventory volume
+    description: >-
+      Scales the volume a player's inventory holds, and with it how much one trip
+      can carry. Above 1 is the usual quality-of-life change on a small server.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: InventoryVolumeMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: water_extraction_rate
+    label: Water extraction
+    description: >-
+      Scales what a moisture collector draws from the air, which is the water
+      supply of a base away from a well.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: WaterExtractionRate }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: resource_respawn_speed
+    label: Resource respawn
+    description: >-
+      Scales how quickly a harvested resource node comes back. Above 1 slows it,
+      which is how a crowded world is kept from feeling stripped.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: ResourceRespawnSpeed }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: loot_respawn_speed
+    label: Loot respawn
+    description: >-
+      Scales how quickly a looted container or corpse site is restocked. It is
+      separate from the resource nodes, so an operator can make ore plentiful
+      and loot slow.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: LootRespawnSpeed }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: fuel_burn_time_multiplier
+    label: Fuel burn time
+    description: >-
+      Scales how long a unit of fuel lasts in a generator or a vehicle. Above 1
+      stretches the same fuel over more time.
+    type: string
+    default: "1.0"
+    group: Crafting and harvesting
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: FuelBurnTimeMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+
+  - key: player_damage_to_player
+    label: Player damage to players
+    description: >-
+      Scales the damage one player deals to another with any weapon. At 0 players
+      still fight NPCs normally and PvP is effectively off.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: PlayerDamageToPlayer }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: player_damage_to_npc
+    label: Player damage to NPCs
+    description: >-
+      Scales the damage a player deals to the world's NPCs, which is the knob
+      that makes a small server's fights shorter or longer.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: PlayerDamageToNPC }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: player_damage_to_vehicle
+    label: Player damage to vehicles
+    description: >-
+      Scales the damage a player deals to vehicles, including another player's.
+      An ornithopter is much harder to bring down at 0.5.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: PlayerDamageToVehicle }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: pvp_damage_structures
+    label: PvP damage to structures
+    description: >-
+      Scales how much damage players may do to another player's base. At 0 bases
+      are safe from other players, which is the PvE-server shape when the forced
+      PvP switch below is also off.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: PVPDamageStructures }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: npc_health
+    label: NPC health
+    description: >-
+      Scales the health of every NPC in the world. It multiplies with the damage
+      figures, so changing both cancels out and only changes fight length.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: NPCHealth }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: npc_damage_to_player
+    label: NPC damage to players
+    description: >-
+      Scales the damage an NPC deals to a player. Below 1 is a gentler world for
+      a small group; it does not change what the NPC's attacks do to a vehicle.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: NPCDamageToPlayer }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: npc_damage_to_npc
+    label: NPC damage to NPCs
+    description: >-
+      Scales the damage an NPC deals to another NPC, which is what keeps the
+      world's own factions fighting each other at the rate the designers set.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: NPCDamageToNPC }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: player_shield_damage_absorption_multiplier
+    label: Player shield absorption
+    description: >-
+      Scales how much of an incoming hit a player's personal shield absorbs
+      before health takes the rest. Above 1 makes shields worth more.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: PlayerShieldDamageAbsorptionMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: npc_shield_damage_absorption_multiplier
+    label: NPC shield absorption
+    description: >-
+      Scales the share of a hit an NPC's shield absorbs. It is the NPC-side
+      counterpart of the player figure above.
+    type: string
+    default: "1.0"
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: NPCShieldDamageAbsorptionMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: allow_dynamic_building_damage
+    label: Dynamic building damage
+    description: >-
+      Let structures take damage from the world and from players outside a
+      security zone. Off makes a base a static object that only its owner can
+      remove.
+    type: bool
+    default: true
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: bAllowDynamicBuildingDamage }
+  - key: enable_item_max_durability_loss
+    label: Items can break
+    description: >-
+      Let an item at zero durability break and need repair or replacement. Off
+      keeps a worn item usable, which is the usual change on a server that does
+      not want gear to be a running cost.
+    type: bool
+    default: true
+    group: Combat
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: bEnableItemMaxDurabilityLoss }
+
+  - key: thirst_multiplier
+    label: Thirst rate
+    description: >-
+      Scales how fast a player's water meter empties. Below 1 is easier; it does
+      not change how much water a collector draws, which is the extraction
+      figure under crafting.
+    type: string
+    default: "1.0"
+    group: Survival
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: ThirstMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: heat_buildup_rate
+    label: Heat buildup
+    description: >-
+      Scales how fast a player overheats in the open desert. It is the lever for
+      a world that should feel harsher without changing what shade and water
+      restore.
+    type: string
+    default: "1.0"
+    group: Survival
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: HeatBuildupRate }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: drop_equipment_on_death
+    label: Equipment dropped on death
+    description: >-
+      What a player leaves behind when they die: everything, only the backpack,
+      nothing, or the game's own default. The value is one of the words the game
+      accepts, and Default defers to the death rules below.
+    type: select
+    default: Default
+    options: [Default, All, Backpack, None]
+    group: Survival
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: DropEquipmentOnDeath }
+  - key: player_death_loot_rule
+    label: Player death loot
+    description: >-
+      Whether another player may take the loot of a dead player. Always and
+      Never override the security zone the death happened in; the game's own
+      setting is DependsOnSecurityZone, which allows it only outside a zone.
+    type: select
+    default: DependsOnSecurityZone
+    options: [DependsOnSecurityZone, NeverAllowOtherPlayers, AlwaysAllowOtherPlayers]
+    group: Survival
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: PlayerDeathLootRule }
+  - key: sandworm_consequences
+    label: Sandworm death consequences
+    description: >-
+      What a player loses when a sandworm kills them: everything, the backpack
+      only, nothing, or the game's own default. It applies to worm deaths only,
+      so it can be harsher than death in a fight.
+    type: select
+    default: All
+    options: [Default, All, Backpack, None]
+    group: Survival
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: SandwormConsequences }
+
+  - key: building_piece_limit_multiplier
+    label: Building piece limit
+    description: >-
+      Scales how many pieces one base may hold. Above 1 raises the cap for
+      everyone at once, which costs the server's memory before it costs
+      anything else.
+    type: string
+    default: "1.0"
+    group: Building and Landsraad
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: BuildingPieceLimitMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: landsraad_contribution_multiplier
+    label: Landsraad contribution
+    description: >-
+      Scales the contribution a player earns toward their house's standing. It
+      changes how fast the house ladder moves, not what the rewards are.
+    type: string
+    default: "1.0"
+    group: Building and Landsraad
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: LandsraadContributionMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: landsraad_specialization_xp_multiplier
+    label: Landsraad specialization XP
+    description: >-
+      Scales the experience a house specialization earns, which is the slower of
+      the two Landsraad progressions and the one a small server usually speeds
+      up.
+    type: string
+    default: "1.0"
+    group: Building and Landsraad
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: LandsraadSpecializationXpMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: base_backup_tool_time_restriction
+    label: Base backup tool cooldown
+    description: >-
+      The cooldown in seconds before a player may use the base backup tool
+      again. The game's own value is 16; a longer figure makes a lost base a
+      longer setback.
+    type: string
+    default: "16.0"
+    group: Building and Landsraad
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: BaseBackupToolTimeRestriction }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: building_infinite_stability
+    label: Infinite building stability
+    description: >-
+      Remove the structural rule that makes an unsupported piece fall. On, a
+      base may hang in the air and the game stops checking support on placement.
+    type: bool
+    default: false
+    group: Building and Landsraad
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: bBuildingInfiniteStability }
+  - key: landsraad_disable_decree_reroll_limit
+    label: Unlimited decree rerolls
+    description: >-
+      Remove the cap on how many times a house may reroll its Landsraad decree
+      choices. Off keeps the game's own limit in force.
+    type: bool
+    default: false
+    group: Building and Landsraad
+    file: { path: state/ue5-saved/UserSettings/UserServerCustomSettings.ini, format: ini, section: /Script/DuneSandbox.UserServerCustomSettings, key: bLandsraadDisableDecreeRerollLimit }
+
+  # UserGame.ini: class defaults, the per-class settings a UE server reads from
+  # its game ini rather than from console variables.
+  - key: max_num_landclaim_segments
+    label: Landclaim segments
+    description: >-
+      How many segments a land claim may be built from. A claim shaped from more
+      segments can fence a larger, more awkward plot, and every segment is work
+      for the server.
+    type: int
+    default: 6
+    group: Persistence
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /Script/DuneSandbox.BuildingSettings, key: m_MaxNumLandclaimSegments }
+    validation: { min: 1, max: 64 }
+  - key: building_blueprint_max_extensions
+    label: Blueprint extensions
+    description: >-
+      How many extensions a saved building blueprint may carry. It bounds what one
+      blueprint can rebuild in a single placement.
+    type: int
+    default: 4
+    group: Persistence
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /Script/DuneSandbox.BuildingSettings, key: m_BuildingBlueprintMaxExtensions }
+    validation: { min: 0, max: 64 }
+  - key: base_backup_max_extensions
+    label: Base backup extensions
+    description: >-
+      How many extensions a base backup may carry. A larger base needs more of
+      them, so this is the figure to raise when a well-developed base refuses to
+      be backed up.
+    type: int
+    default: 8
+    group: Persistence
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /Script/DuneSandbox.BuildingSettings, key: m_BaseBackupMaxExtensions }
+    validation: { min: 0, max: 64 }
+  - key: building_restriction_limits_enabled
+    label: Building placement limits
+    description: >-
+      Apply the game's own restrictions on where a piece may be placed, such as
+      the protected ground around a sietch. Off lets players build where the
+      designers did not intend.
+    type: bool
+    default: true
+    group: Persistence
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /Script/DuneSandbox.BuildingSettings, key: m_bBuildingRestrictionLimitsEnabled }
+  - key: item_deterioration_update_rate_in_seconds
+    label: Deterioration tick
+    description: >-
+      How often in seconds the item deterioration system runs. A shorter tick
+      makes decay more precise and costs the server more work; it does not change
+      the rate at which anything decays.
+    type: string
+    default: "1.0"
+    group: Persistence
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /DeteriorationSystem.ItemDeteriorationConstants, key: UpdateRateInSeconds }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: force_pvp_on_all_partitions
+    label: Force PvP everywhere
+    description: >-
+      Make every partition a PvP area, ignoring the security zones the world was
+      built with. It overrides the security-zone switch below, so leaving both at
+      the game's defaults keeps zones in charge.
+    type: bool
+    default: false
+    group: Persistence
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /Script/DuneSandbox.PvpPveSettings, key: m_bShouldForceEnablePvpOnAllPartitions }
+  - key: security_zones_enabled
+    label: Security zones
+    description: >-
+      Keep the world's protected zones, the areas where players cannot fight,
+      with their own rules. Off makes every zone an ordinary piece of desert,
+      which is the usual change for a private server of friends.
+    type: bool
+    default: true
+    group: Persistence
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /Script/DuneSandbox.SecurityZonesSubsystem, key: m_bAreSecurityZonesEnabled }
+  - key: coriolis_auto_spawn_enabled
+    label: Coriolis storms
+    description: >-
+      Let the coriolis storm system spawn on its own schedule. Off leaves storms
+      to whatever the world's own settings start, which is how a server is kept
+      calm without disabling the sandstorm entirely.
+    type: bool
+    default: true
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserGame.ini, format: ini, section: /Script/DuneSandbox.SandStormConfig, key: m_bCoriolisAutoSpawnEnabled }
+
+  # UserEngine.ini, section [ConsoleVariables]: the weather, sandworm and
+  # vehicle switches, which are engine console variables rather than class
+  # defaults.
+  - key: sandstorm_enabled
+    label: Sandstorms
+    description: >-
+      Turn the sandstorm system on or off for the world. Off stops storms from
+      forming at all, including the treasure the storm normally uncovers.
+    type: bool
+    default: true
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Sandstorm.Enabled }
+  - key: sandstorm_treasure_enabled
+    label: Sandstorm treasure
+    description: >-
+      Let a sandstorm uncover the lootable wrecks players race for. Off keeps the
+      storm as weather with nothing to find in it.
+    type: bool
+    default: true
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Sandstorm.Treasure.Enabled }
+  - key: sandworm_enabled
+    label: Sandworms
+    description: >-
+      Turn the sandworm system on or off. It is the switch the game's own
+      in-game command sets, so a world with worms off has none until the value is
+      changed back and the map server restarts.
+    type: bool
+    default: true
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: sandworm.dune.Enabled }
+  - key: sandworm_danger_zones_enabled
+    label: Sandworm danger zones
+    description: >-
+      Mark the open desert as worm territory, which is what makes travel on foot
+      across open sand a risk rather than a walk.
+    type: bool
+    default: true
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Sandworm.SandwormDangerZonesEnabled }
+  - key: sandworm_collision_interaction
+    label: Sandworm collision
+    description: >-
+      Let a worm physically collide with what it passes, rather than only taking
+      what stands in its path by the game's own rule. It is a physics cost as
+      much as a gameplay one.
+    type: bool
+    default: false
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Vehicle.SandwormCollisionInteraction }
+  - key: sandworm_invulnerability_seconds_on_exit
+    label: Worm invulnerability after exit
+    description: >-
+      Seconds a player is safe from worms after stepping out of a vehicle, which
+      is the game's grace period for a pilot who bails in open desert.
+    type: string
+    default: "900.0"
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Vehicle.SandwormInvulnerabilitySecondsOnExit }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: sandworm_invulnerability_seconds_on_restart
+    label: Worm invulnerability after restart
+    description: >-
+      Seconds a player is safe from worms after the map server starts, so a
+      restart does not drop somebody into a worm with no warning.
+    type: string
+    default: "7200.0"
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Vehicle.SandwormInvulnerabilitySecondsOnServerRestart }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: vehicle_durability_damage_multiplier
+    label: Vehicle wear
+    description: >-
+      Scales the durability a vehicle loses as it is flown or driven. It applies
+      to the vehicle itself, not to the cargo or the player inside.
+    type: string
+    default: "1.0"
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: dw.VehicleDurabilityDamageMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: mining_output_multiplier
+    label: Mining output
+    description: >-
+      Scales what a hand extractor yields from a node. It is the on-foot
+      counterpart of the vehicle figure below, so the two are raised together for
+      a world that should be generous.
+    type: string
+    default: "1.0"
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Dune.GlobalMiningOutputMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: vehicle_mining_output_multiplier
+    label: Vehicle mining output
+    description: >-
+      Scales what a mining vehicle yields from a node. It therefore decides
+      whether a harvester is worth the spice it costs to run.
+    type: string
+    default: "1.0"
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: Dune.GlobalVehicleMiningOutputMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }
+  - key: pvp_resource_multiplier
+    label: PvP resource yield
+    description: >-
+      Scales what a node yields inside a PvP area, which is the risk premium the
+      game pays for gathering where other players can take it. The game's own
+      value is 2.5.
+    type: string
+    default: "2.5"
+    group: Weather and sandworms
+    file: { path: state/ue5-saved/UserSettings/UserEngine.ini, format: ini, section: ConsoleVariables, key: SecurityZones.PvpResourceMultiplier }
+    validation: { max_length: 12, pattern: '^[0-9]+(\.[0-9]+)?$' }

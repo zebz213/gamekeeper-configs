@@ -1,0 +1,292 @@
+schema: 1
+id: cryofall
+name: CryoFall Dedicated Server
+version: 1.0.1
+homepage: https://wiki.atomictorch.com/CryoFall/Server/Setup
+description: >-
+  CryoFall dedicated server (Steam app 1061710, the free Tool whose parent game
+  is 829590). AtomicTorch ships one platform-neutral payload — IL assemblies and
+  the content package — and no runtime: the server is started by a .NET host
+  running CryoFall_Server.dll, so the module declares the panel's .NET 6 runtime
+  and the panel installs it beside the game instead of asking the host to
+  install one system-wide. The server writes Data/SettingsServer.xml on its
+  first start and reads it back on every later one, so the settings page binds
+  that file element by element (the game stores each value as the text of a
+  child element, not an attribute) and leaves the identifiers the game writes
+  into it alone. Scripts are compiled on every start, and the console takes
+  help, load, save and stop.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The payload is architecture-neutral IL, but the server is only as portable
+    as the runtime it is given, and the panel's pinned .NET builds cover
+    linux-amd64 and windows-amd64 only. No arm64 host was tried, so the module
+    claims none.
+
+# Read from api.steamcmd.net/v1/info/1061710 on 2026-11-17: type Tool,
+# freetodownload 1, parent 829590 ("CryoFall"), oslist windows,linux, osarch
+# empty, installdir "CryoFall Dedicated Server", one content depot 1061711 at
+# 647,861,942 bytes (463,567,200 to download) with no per-OS split — the same
+# files run on both platforms. The public branch was built 2022-07-29
+# (buildid 9211472) and the two legacy branches are identical payloads from
+# 2022. An anonymous install of the public branch measured 619 MiB in the
+# instance directory.
+steam:
+  app_id: 1061710
+  install_dir: .
+
+# The panel's .NET 6 runtime, not a URL this module carries: the pinned 6.0.36
+# patch and its per-platform digests live in internal/runtimes. CryoFall is a
+# console app, so the base runtime (Microsoft.NETCore.App) is the archive it
+# needs; CryoFall_Server.runtimeconfig.json asks for 6.0.0, which any 6.0 patch
+# satisfies.
+runtimes:
+  - kind: dotnet
+    versions: [6]
+
+runtime:
+  # The depot carries no host: Binaries/Server holds CryoFall_Server.dll, its
+  # runtimeconfig.json (net6.0, Microsoft.NETCore.App 6.0.0) and the managed
+  # libraries. A .NET module names the assembly it runs, not the host: the panel
+  # prepends the provisioned dotnet binary and sets DOTNET_ROOT to the runtime
+  # directory, so the DLL resolves against the working directory and the host is
+  # absolute no matter how deep that directory is.
+  executable: CryoFall_Server.dll
+  windows_executable: CryoFall_Server.dll
+  working_dir: Binaries/Server
+  args:
+    # The game's own launcher is the assembly the panel runs: loadOrNew loads
+    # the savegame in savegame_slot_id when it exists and creates the world when
+    # it does not. Measured: a first start generated the world and created
+    # Data/SettingsServer.xml; a second start loaded the same save.
+    - loadOrNew
+  stop:
+    # Measured on Linux: the console's stop command saved the world and exited
+    # ("stop 10 console probe" printed "Application quit: success"), and SIGTERM
+    # reaches the same shutdown in about a second on a fresh world. The command
+    # is the documented "stop <seconds> <reason>" form; the supervisor writes it
+    # first and signals only a server that ignores it. The timeout is the bound
+    # for a large save, not the measured stop.
+    command: stop 10 Server stopped from the panel
+    signal: SIGTERM
+    timeout: 120s
+  # The process compiles the game's scripts on every start before it can load a
+  # world; on this host that took about 12 seconds, so a shorter delay would
+  # report a server that has not started yet.
+  ready_delay: 5s
+
+ports:
+  # The game port is the one number the panel allocates: it is written into
+  # settings/network/port. Two more UDP sockets are bound by the game at fixed
+  # numbers (6100 and 61000, LAN discovery) and one at a random port for the
+  # master server unless master_server_client_port is set; none of them is
+  # configurable, so none is declared here — see the module page.
+  - { key: game, label: Game traffic, default: 6000, protocol: udp }
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Network
+  - name: Moderation
+
+variables:
+  # ---- Data/SettingsServer.xml, <settings><server> ----
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under. The game's file comment asks for 64
+      characters or fewer; a longer name is accepted by the file and truncated
+      by the server list, so the panel refuses it here instead.
+    type: string
+    required: true
+    default: CryoFall server
+    group: Server
+    file: { path: Data/SettingsServer.xml, format: xml, section: settings/server, key: name, target: element }
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+  - key: server_description
+    label: Description
+    description: >-
+      The text a player sees in the server's detail pane, up to 600 characters.
+      The game also lets a server operator edit it from the in-game Current Game
+      menu, which writes the same element; a save from this page overwrites that
+      edit, so leave it alone once the server is being run from in-game.
+    type: string
+    default: ""
+    group: Server
+    file: { path: Data/SettingsServer.xml, format: xml, section: settings/server, key: description, target: element }
+    validation:
+      max_length: 600
+      pattern: '^[^\x00\r\n]*$'
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be online at once; a full server refuses new
+      connections. The game writes 100 into a new file and its own comments
+      state no upper bound, so the panel sets none — but every player is state
+      the host keeps, and a limit far above what the host carries is how a
+      server starts dropping people.
+    type: int
+    default: 100
+    group: Server
+    file: { path: Data/SettingsServer.xml, format: xml, section: settings/server, key: players_max_count, target: element }
+    validation:
+      min: 1
+  - key: server_operators
+    label: Operators
+    description: >-
+      Comma-separated player names with console and admin access, written as
+      the game writes them: the in-game name from the bottom right of the main
+      menu, not the Steam name. An operator can add more from the in-game
+      /opAdd command; a save from this page replaces the list, so edit it here
+      only while the server is being configured.
+    type: string
+    default: ""
+    group: Server
+    file: { path: Data/SettingsServer.xml, format: xml, section: settings/server, key: server_operators_list, target: element }
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+
+  # ---- Data/SettingsServer.xml, <settings><server>, world and saves ----
+  - key: savegame_slot_id
+    label: Save slot
+    description: >-
+      Which save slot the server loads and writes. The game keeps a world per
+      slot number, so a second world is a second slot, not a second instance;
+      changing this on a server that already has a world starts or creates the
+      other slot's world.
+    type: int
+    default: 0
+    group: World
+    file: { path: Data/SettingsServer.xml, format: xml, section: settings/server, key: savegame_slot_id, target: element }
+    validation:
+      min: 0
+  - key: autosave_interval
+    label: Autosave interval (minutes)
+    description: >-
+      How often the server saves the world, in minutes. The game writes 60 into
+      a new file. A shorter interval costs a save pause on a big world; a
+      longer one costs more progress if the host dies between saves.
+    type: int
+    default: 60
+    group: World
+    file: { path: Data/SettingsServer.xml, format: xml, section: settings/server, key: autosave_interval, target: element }
+    validation:
+      min: 1
+  - key: save_backups_count
+    label: Save backups kept
+    description: >-
+      How many backup copies of the save the game keeps, 3 to 100 by the file's
+      own comment. Each copy is a full save — the game's comment puts one at
+      20 to 40 MB — so this is disk space spent on being able to roll back.
+    type: int
+    default: 25
+    group: World
+    file: { path: Data/SettingsServer.xml, format: xml, section: settings/server, key: save_backups_count, target: element }
+    validation:
+      min: 3
+      max: 100
+
+  # ---- Data/SettingsServer.xml, <settings><network> ----
+  - key: server_port
+    label: Game port
+    description: >-
+      The UDP port the server accepts players on and the port the master server
+      is told about. It is the instance's allocation; the panel writes it into
+      the file and shows it read-only so the port players use and the port the
+      game opens cannot drift apart.
+    type: int
+    port: game
+    group: Network
+    file: { path: Data/SettingsServer.xml, format: xml, section: settings/network, key: port, target: element }
+  - key: is_public_server
+    label: List publicly
+    description: >-
+      Registers the server with AtomicTorch's master server so it appears in the
+      game's Community list. Off keeps it reachable by address only, which is
+      what a private group wants. The switch is the file's own 0 or 1.
+    type: select
+    default: "0"
+    group: Network
+    options: ["0", "1"]
+    file: { path: Data/SettingsServer.xml, format: xml, section: settings/network, key: is_public_server, target: element }
+  - key: public_server_host_name
+    label: Public host name
+    description: >-
+      A domain name the master server verifies against the server's address and
+      then shows to players instead of the IP. Leave it empty to list the
+      address itself. The game's file comment notes that when this is set the
+      bind address should be the address the name resolves to.
+    type: string
+    default: ""
+    group: Network
+    file: { path: Data/SettingsServer.xml, format: xml, section: settings/network, key: public_server_host_name, target: element }
+    validation:
+      max_length: 253
+      pattern: '^[^\x00\r\n]*$'
+
+  # ---- Data/SettingsServer.xml, <settings><server>, moderation ----
+  - key: no_client_mods
+    label: Refuse client mods
+    description: >-
+      Disables every client-side modification for players on this server. The
+      game's file comment recommends it for PvP servers; set to the file's own
+      1 to refuse them, 0 to allow them.
+    type: select
+    default: "0"
+    group: Moderation
+    options: ["0", "1"]
+    file: { path: Data/SettingsServer.xml, format: xml, section: settings/server, key: no_client_mods, target: element }
+  - key: whitelist_enabled
+    label: Whitelist only
+    description: >-
+      Only lets players on the whitelist connect. The list itself is kept by the
+      server's /mod commands and lives in the same file; this page only turns
+      the check on or off, so an empty whitelist with this on keeps everyone out.
+    type: select
+    default: "0"
+    group: Moderation
+    options: ["0", "1"]
+    file: { path: Data/SettingsServer.xml, format: xml, section: settings/server, key: access_whitelist_enabled, target: element }
+
+install:
+  - { type: steamcmd }
+  # The runtime is not in this plan. The module declares dotnet 6, and the panel
+  # prepends the download and extract steps that declaration generates into
+  # runtime/dotnet-6-runtime — the pinned URL, digest and directory are in
+  # internal/runtimes, shared with every other .NET title.
+  # The server creates Data on its first start, along with the settings file,
+  # the save directory and the mods folder. Creating it now gives the settings
+  # binding a directory to write into and the backup something to include on an
+  # instance that never ran.
+  - { type: mkdir, path: Data }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  # Measured: the server reads console commands from stdin and answers help with
+  # its four commands (help, load, save, stop). stdin is how an operator stops a
+  # server gracefully from the panel without signalling the process.
+  mode: stdin
+
+health:
+  # Measured readiness line, printed once the world is loaded and the game port
+  # is actually bound: "UDPServer: Socket-server listening on 0.0.0.0:6010 (UDP)".
+  # The line is prefixed by the server's own timestamp, so the pattern is not
+  # anchored. There is no query protocol on the port (LiteNetLib carries the
+  # game's own protocol), so the log line is the only readiness signal.
+  type: none
+  log_pattern: 'UDPServer: Socket-server listening on '
+  ready_timeout: 10m
+
+backup:
+  # The save, its backups, the settings file the game reads back, ModsConfig.xml
+  # and the mods folder all live under Data. The content package under Core is
+  # the Steam install and is restored by an update, so it is not copied.
+  include:
+    - Data

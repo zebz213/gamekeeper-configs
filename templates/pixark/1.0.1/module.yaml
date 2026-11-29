@@ -1,0 +1,282 @@
+schema: 1
+id: pixark
+name: PixARK
+version: 1.0.1
+homepage: https://store.steampowered.com/app/593600/PixARK/
+description: >-
+  PixARK's dedicated server (Steam Tool 824360, 2,335,465,823 bytes beside the
+  game, 593600). The Tool carries a 64-bit Windows build of the ARK-derived
+  Unreal Engine 4 server and no Linux depot, so the module runs it natively on
+  Windows and through the panel's Proton lane on Linux. SteamCMD stages the
+  tree at the instance root and the launch line starts
+  ShooterGame/Binaries/Win64/PixARKServer.exe with two kinds of argument: one
+  question-mark URL that carries the map, the three ports, the session name,
+  the player cap and both passwords, and the `-` switches the vendor passes
+  beside it (seed, world save name, cube port, culture). Every operator setting
+  this module exposes is an argument on that line: the vendor template binds no
+  settings file, so nothing is claimed about keys the game writes for itself.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 824360's content depot 824361 carries an x86_64 Windows PE server build
+    (Steam reports osarch 64, oslist windows). There is no arm64 build of the
+    server. An arm64 Windows host cannot run an x86_64 binary, and an arm64
+    Linux host would need Proton plus an x86_64 emulation layer such as box64,
+    which was neither attempted nor claimed.
+
+# App 824360 is "PixARK Dedicated Server", type Tool, parent 593600, and free to
+# download, so an anonymous SteamCMD login installs it.
+# api.steamcmd.net/v1/info/824360 read 2026-11-18: content depot 824361
+# (public, oslist windows, osarch 64) is 2,335,465,823 bytes and the app borrows
+# the Steamworks depot 1007.
+steam:
+  app_id: 824360
+  install_dir: .
+  # The content is a Windows build, so the depot is forced on both hosts:
+  # SteamCMD would otherwise take the host's platform and install the Linux
+  # redistributables from depot 1007 and no server.
+  force_platform: windows
+
+# Proton on Linux only: the same Windows build runs natively on Windows, so the
+# panel adds no wrapper there. The panel installs Proton itself and runs
+# `proton run` with STEAM_COMPAT_DATA_PATH inside the instance.
+#
+# The vendor template runs the server through its own `.proton/proton` with no
+# Xvfb and no per-title winescript, the same headless shape Astroneer's Proton
+# verification proved.
+runtimes:
+  - kind: proton
+    platforms: [linux-amd64]
+
+runtime:
+  # The vendor's App.BaseDirectory is its own per-app directory (./824360/) and
+  # its Windows executable path repeats that folder name; this repo installs the
+  # app's content at the instance root, so the path below drops it.
+  executable: ShooterGame/Binaries/Win64/PixARKServer.exe
+  windows_executable: ShooterGame/Binaries/Win64/PixARKServer.exe
+  # The game resolves its own ShooterGame/Saved/ tree from the binary's
+  # directory, and the vendor sets the same working directory.
+  working_dir: ShooterGame/Binaries/Win64
+  env:
+    # Steamworks registers the server as the game, not as the dedicated-server
+    # Tool; the Tool app exists only to carry the depot.
+    SteamAppId: "593600"
+  args:
+    # One argv entry, deliberately: the game splits everything after the map name
+    # on "?", so the whole option chain has to stay one argument. Port numbers
+    # come from the allocation; RCONEnabled=True is what makes the console below
+    # reachable, and ServerAdminPassword is the password it logs in with.
+    # ServerAdminPassword is last because the ARK-family URL parser folds every
+    # later option into the password.
+    - "{{ .map }}?listen?DelayRegisterServer=True?bRawSockets=True?Port={{ .game_port }}?QueryPort={{ .query_port }}?RCONEnabled=True?RCONPort={{ .rcon_port }}?SessionName={{ .session_name }}?MaxPlayers={{ .max_players }}?ServerPassword={{ .join_password }}?ServerAdminPassword={{ .admin_password }}"
+    # The switches the vendor passes beside the URL. -cubeworld is the world save
+    # the server loads or creates; -Seed pins the map's randomisation; the cube
+    # port is the fourth socket the vendor declares.
+    - "-Seed={{ .seed }}"
+    - "-CULTUREFORCOOKING=en"
+    - "-NoBattlEye"
+    - "-CubePort={{ .cube_port }}"
+    - "-cubeworld={{ .world_name }}"
+    - "-nosteamclient"
+    - "-NoHangDetection"
+    - "-ClusterDirOverride={{ .cluster_dir }}"
+    - "-clusterid={{ .cluster_id }}"
+    - "-server"
+    - "-gameplaylogging"
+    - "-log"
+  # A first start generates a world, and the vendor refuses readiness until RCON
+  # answers. This module has no RCON probe, so the delay below is the honest
+  # statement that the process is up; the page says a world may still be
+  # generating.
+  ready_delay: 120s
+  stop:
+    # Windows has no SIGTERM: the supervisor delivers a stop to a console
+    # process as CTRL_BREAK to its process group. On Linux the signal reaches
+    # the Proton process, and the panel terminates it and its wineserver.
+    # PixARK's shutdown is the vendor's DoExit console command, but no run has
+    # proved this build accepts it over the module's RCON console, so no stop
+    # command is declared and the stop is the signal.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The vendor declares four sockets: the game and Steam query are UDP, the RCON
+  # console and the cube port are TCP. All four numbers reach the launch line
+  # from the allocation.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+  - { key: rcon, label: RCON, default: 27020, protocol: tcp }
+  - { key: cube, label: Cube, default: 14999, protocol: tcp }
+
+health:
+  # No probe and no log line. The vendor's own ready mode is "RCON connected",
+  # which this panel has no health type for; the server's startup log line was
+  # not verified here, and a pattern that never matches keeps a healthy server
+  # marked starting until the timeout. The fixed delay in runtime is what the
+  # module can stand behind.
+  type: none
+
+queries:
+  # Steam's server browser reads the query port with the A2S protocol, which is
+  # what the vendor declares that port for.
+  - { type: a2s, port_key: query, timeout: 3s }
+
+console:
+  # The server speaks Source RCON on the rcon port when RCONEnabled=True is on
+  # the launch line, and the administrator password is the one RCON logs in
+  # with: the game has one password for RCON and for in-game admin commands.
+  mode: rcon
+  rcon:
+    port_key: rcon
+    password_variable: admin_password
+
+backup:
+  # The world saves, the player and tribe data and the game's own ini files live
+  # under ShooterGame/Saved. Logs are the one part a restore does not need.
+  include:
+    - ShooterGame/Saved
+  exclude:
+    - ShooterGame/Saved/Logs
+
+# No mods block: the vendor template has no Workshop step and the Tool's Steam
+# metadata lists no Workshop depot, so the game has no mod lane this panel would
+# manage.
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: World
+  - name: Cluster
+
+variables:
+  # Every variable is argument-backed. The vendor's metaconfig for this title is
+  # empty: it binds no settings file, so the module claims none and puts the
+  # values it does expose on the launch line.
+
+  - key: map
+    label: Map
+    description: >-
+      The world the server opens. The three entries are the maps the vendor's
+      own list names; Terracrypt (Underground_Light) needs the DLC on the client.
+      Each map keeps its own saves, so changing this starts a new world rather
+      than converting the existing one.
+    type: select
+    default: CubeWorld_Light
+    options:
+      - "CubeWorld_Light"
+      - "Skypiea_light"
+      - "Underground_Light"
+    group: Server
+
+  - key: session_name
+    label: Server name
+    description: >-
+      The name the server advertises, sent as the SessionName option in the URL.
+      A question mark would end the option chain, so the field refuses one.
+    type: string
+    required: true
+    default: "PixARK Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^?\x00\r\n]+$'
+
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once, sent as the MaxPlayers option.
+      The game's own default is 20; the vendor's field sets a minimum of 1 and
+      no ceiling, and the cap here is this page's.
+    type: int
+    default: 20
+    group: Server
+    validation:
+      min: 1
+      max: 200
+
+  - key: world_name
+    label: World save name
+    description: >-
+      The world save the server loads, or creates when it does not exist, sent
+      as -cubeworld. A save is a directory below ShooterGame/Saved, so the field
+      refuses a path separator along with a question mark.
+    type: string
+    required: true
+    default: "world"
+    group: World
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^?/\\\x00\r\n]+$'
+
+  - key: seed
+    label: Seed
+    description: >-
+      The number that fixes the map's randomisation, sent as -Seed. The vendor
+      fills a random five-digit number when the field is left empty; this module
+      passes the option with an empty value in that case, and whether the game
+      treats it as a random seed was not measured here.
+    type: string
+    default: ""
+    group: World
+    validation:
+      max_length: 10
+      pattern: '^[0-9]*$'
+
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must type to join, sent as the ServerPassword option
+      in the URL. Empty leaves the server open. A question mark would end the
+      option chain, so the field refuses one; the value is on the launch line
+      where any process owner on the host can read it, which is where the game
+      itself requires it.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^?\x00\r\n]*$'
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The administrator password, sent as the ServerAdminPassword option in the
+      URL. It is the same password the in-game admin commands and this module's
+      RCON console use, so it is required rather than empty. The vendor generates
+      a random one; this panel has no generator, so an operator sets it.
+    type: password
+    required: true
+    group: Access
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^?\x00\r\n ]+$'
+
+  - key: cluster_id
+    label: Cluster ID
+    description: >-
+      The cluster id that lets survivors and creatures travel between servers,
+      sent as -clusterid. Empty, the game's own default, keeps this server a
+      cluster of one. Every server in a cluster needs the same id.
+    type: string
+    default: ""
+    group: Cluster
+    validation:
+      max_length: 64
+      pattern: '^[^?\x00\r\n ]*$'
+
+  - key: cluster_dir
+    label: Cluster directory
+    description: >-
+      The shared directory a cluster uses to hand data between servers, sent as
+      -ClusterDirOverride. It must be reachable from every server in the
+      cluster; on Linux that means a path inside the instance or a mount the
+      panel gives every one of them. Empty uses the server's own save directory.
+    type: string
+    default: ""
+    group: Cluster
+    validation:
+      max_length: 255
+      pattern: '^[^\x00\r\n"]*$'

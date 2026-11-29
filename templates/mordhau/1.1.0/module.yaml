@@ -1,0 +1,363 @@
+schema: 1
+id: mordhau
+name: "Mordhau"
+version: 1.1.0
+homepage: https://store.steampowered.com/app/629760/MORDHAU/
+description: >-
+  Mordhau dedicated server, the free Steam Tool app 629800 beside the game app
+  629760. SteamCMD writes the Unreal build under Mordhau/Binaries/Linux/ into
+  the install root, and the server is started with the project name, a map, and
+  the game, query, beacon and RCON sockets on the command line. The operator
+  surface is Mordhau/Saved/Config/LinuxServer/Game.ini, the file the server
+  itself writes under the session section; the depot ships none, so the panel
+  writes it from the declarations below and changes only the keys an operator
+  edits. The same file carries the mod list: one `Mods=<resource id>` line per
+  mod.io resource, which the Mods view reads and rewrites in place. The player
+  count is two keys the game's own server documentation sets
+  together - MaxSlots under the session section and MaxPlayers under the
+  engine's GameSession section - and RCON needs both its port and its password
+  there. Readiness is the engine's line once the world is starting, and the
+  panel's console is the engine's standard input. Steam's own server app carries
+  both builds: the Windows program is MordhauServer-Win64-Shipping.exe under
+  Binaries/Win64, it keeps the same keys in Saved/Config/WindowsServer/Game.ini,
+  and its launch line omits the leading project argument the Linux binary takes,
+  so the module carries a Windows argument list of its own.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 629800 lists a Windows depot (629801) and a Linux depot (629802), both
+    x86-64 Unreal builds, and no arm64 depot. No card has attempted this Unreal
+    build under an emulator, so this module claims no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/629800 on 2026-11-18: type Tool,
+# freetodownload 1, public build 16147292, depot 629802 the Linux build
+# (5,520,679,746 bytes) and 629801 the Windows one (4,290,383,663). The app
+# lists no borrowed library depot, so a Linux install measures 5,520,679,746
+# bytes - the figure the catalogue row carries. The game itself is app 629760:
+# the server initialises its Steam session as it, and the client asks for it.
+steam:
+  app_id: 629800
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 629800 }
+  # The bindings write Game.ini before the server has ever run, so the config
+  # directory the engine would create on its first start is made here; each
+  # platform's own tree gets one.
+  - { type: mkdir, path: Mordhau/Saved/Config/LinuxServer, platforms: [linux-amd64] }
+  - { type: mkdir, path: Mordhau/Saved/Config/WindowsServer, platforms: [windows-amd64] }
+update:
+  - { type: steamcmd, app_id: 629800, validate: true }
+
+runtime:
+  # The depot's own binary name under the Linux tree.
+  executable: Mordhau/Binaries/Linux/MordhauServer-Linux-Shipping
+  # The Windows depot carries the same server as MordhauServer-Win64-Shipping.exe
+  # under its Win64 tree. The community template names that path and its Windows
+  # command line starts with the map rather than the project argument below.
+  windows_executable: Mordhau/Binaries/Win64/MordhauServer-Win64-Shipping.exe
+  # The engine resolves Mordhau/Saved against the directory the process starts
+  # in, which is the install root the depot wrote.
+  working_dir: .
+  env:
+    # The Unreal build loads its bundled .so files from linux64/ beside the
+    # executable; a Linux loader does not search it on its own.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64:{{ .install_dir }}"
+    # The server authenticates as the game, not as the Tool it was installed
+    # from. That id is also what the client matches on.
+    SteamAppId: "629760"
+  args:
+    # The project argument the Linux binary takes before anything else; the
+    # engine has no default project and exits without it.
+    - "Mordhau"
+    # The map and mode the server starts on, the first positional argument the
+    # engine reads as a package path.
+    - "{{ .start_map }}"
+    # The game socket, and the same number the server derives its Steam query
+    # from unless -QueryPort says otherwise.
+    - "-Port={{ .game_port }}"
+    # The Steam query socket the server browser asks.
+    - "-QueryPort={{ .query_port }}"
+    # The socket clients are told to reach the server on; a host behind a NAT
+    # opens it alongside the game port.
+    - "-BeaconPort={{ .beacon_port }}"
+    # The Source RCON listener. The engine also writes the number into Game.ini,
+    # and this module binds that key to the same allocation so the two agree.
+    - "-RconPort={{ .rcon_port }}"
+    # Print the engine log to standard output as well as to
+    # Mordhau/Saved/Logs. The game's own hosting guide lists this as what makes
+    # the server talk to the console it was started from, which is where the
+    # panel's console and the readiness line are read.
+    - "-log"
+  windows_args:
+    # The Windows server is the same program with the project compiled in: the
+    # community template launches it with the map first and no "Mordhau" token,
+    # so the list is the Linux one minus that leading argument.
+    - "{{ .start_map }}"
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    - "-BeaconPort={{ .beacon_port }}"
+    - "-RconPort={{ .rcon_port }}"
+    - "-log"
+  stop:
+    # A stop command could be written to a stdin console (runtime.stop.command),
+    # but the game's own guide stops the server by closing it, and no run has
+    # proved that this build's console accepts the seed's unconfirmed
+    # App.ExitString=Shutdown, so none is declared. No run has proved the signal
+    # handler either (tier blocked-size), so the 30 s timeout is what bounds a
+    # stop that does not exit; it is not a claim about how the engine treats
+    # SIGTERM.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One number, one protocol: the game, query and beacon sockets are UDP, and
+  # the RCON listener is TCP on its own number. The community template opens
+  # TCP on the three game numbers as well; this module declares the sockets the
+  # engine really binds.
+  - { key: game, label: Game traffic, protocol: udp, default: 7777 }
+  - { key: query, label: Steam query, protocol: udp, default: 27015 }
+  - { key: beacon, label: Beacon, protocol: udp, default: 15000 }
+  - { key: rcon, label: RCON, protocol: tcp, default: 7778 }
+
+variable_groups:
+  - name: Server
+  - name: Session
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group and the next is one line in
+  # Mordhau/Saved/Config/LinuxServer/Game.ini under the session section the
+  # engine reads. The depot ships no file, so the panel writes it from these
+  # declarations on create and start, and a save rewrites only the keys the
+  # operator changed.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the in-game and Steam browsers. Written to
+      Mordhau/Saved/Config/LinuxServer/Game.ini as ServerName.
+    type: string
+    required: true
+    default: "Mordhau Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+    file:
+      path: Mordhau/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Mordhau/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Mordhau.MordhauGameSession
+      key: ServerName
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to join; empty leaves the server open. Written
+      to Game.ini as ServerPassword, which the engine keeps in clear text on the
+      host; the panel masks the field.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file:
+      path: Mordhau/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Mordhau/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Mordhau.MordhauGameSession
+      key: ServerPassword
+      write_only: true
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      Password that grants in-game admin commands to a player who enters it.
+      Empty leaves nobody an admin; the panel masks the field, but the engine
+      stores the value in clear text in Game.ini on the host.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file:
+      path: Mordhau/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Mordhau/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Mordhau.MordhauGameSession
+      key: AdminPassword
+      write_only: true
+
+  - key: advertise_server
+    label: Advertise on Steam
+    description: >-
+      Lists the server in the Steam server browser. Written to Game.ini as
+      bAdvertiseServerViaSteam; the file spells the value True or False, which
+      is why this setting offers those two strings rather than a switch.
+    type: select
+    default: "True"
+    group: Server
+    options: ["True", "False"]
+    file:
+      path: Mordhau/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Mordhau/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Mordhau.MordhauGameSession
+      key: bAdvertiseServerViaSteam
+
+  # ---------------------------------------------------------------------------
+  # Session
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Slots the server admits, written to Game.ini as MaxSlots. The launch line
+      carries no player count: the engine reads this key. It is one of the two
+      keys the game's server documentation sets together, so the engine's own
+      cap below has to carry the same number.
+    type: int
+    default: 32
+    group: Session
+    validation: { min: 1, max: 64 }
+    file:
+      path: Mordhau/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Mordhau/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Mordhau.MordhauGameSession
+      key: MaxSlots
+
+  - key: engine_max_players
+    label: Engine player cap
+    description: >-
+      The engine's own player cap, the MaxPlayers key under
+      [/Script/Engine.GameSession] rather than the game's session section.
+      Mordhau's server documentation sets MaxSlots and this key to the same
+      number, because a server whose MaxPlayers is lower than its slot count
+      admits only MaxPlayers.
+    type: int
+    default: 32
+    group: Session
+    validation: { min: 1, max: 64 }
+    file:
+      path: Mordhau/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Mordhau/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Engine.GameSession
+      key: MaxPlayers
+
+  - key: rcon_listen_port
+    label: RCON port
+    description: >-
+      TCP port of the Source RCON listener, the allocation the panel made for
+      the rcon socket. Written to Game.ini as RconPort and passed as -RconPort,
+      so the file and the launch line cannot disagree.
+    type: int
+    group: Session
+    port: rcon
+    file:
+      path: Mordhau/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Mordhau/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Mordhau.MordhauGameSession
+      key: RconPort
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an RCON client authenticates with, written to Game.ini as
+      RconPassword beside the port. The game's documentation warns that an
+      empty value makes the server invent a random password at startup, so a
+      server left blank here listens for RCON that nobody can log in to. RCON
+      is unencrypted: use a long value of its own, not the admin password.
+    type: password
+    group: Session
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+    file:
+      path: Mordhau/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Mordhau/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Mordhau.MordhauGameSession
+      key: RconPassword
+      write_only: true
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: start_map
+    label: Starting map
+    description: >-
+      Map and mode the server loads first, passed as the positional package
+      path. The game's hosting guide names it as the map name its mode prefix
+      selects - FL_Grad for Frontline on Grad, TDM_Camp, FFA_ThePit, BR_Feitoria
+      - and a modded map is the /Game/... package path its mod.io page states.
+    type: string
+    required: true
+    default: "BR_Feitoria"
+    group: Launch
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^(/Game/[A-Za-z0-9_/]+|[A-Za-z0-9_]+)$'
+
+health:
+  # Readiness is the engine's own line once the world is being set up. The
+  # Unreal log prefixes every line with a timestamp and a category, so the
+  # pattern is not anchored at the start; the seed template's own readiness
+  # expression anchors the end, so a longer line that merely opens with this
+  # sentence is not readiness either.
+  type: none
+  log_pattern: 'LogInit: Display: Starting Game\.$'
+  interval: 1s
+  ready_timeout: 5m
+
+console:
+  # The Unreal server reads console commands from standard input and answers on
+  # standard output; the runtime attaches the standard streams of a
+  # stdin-console module to a pseudo-terminal.
+  mode: stdin
+
+mods:
+  # The server has no mod loader of its own: Mordhau downloads the mod.io
+  # resources it is told to load and reads them from repeated
+  # `Mods=<resource id>` lines under the session section of Game.ini. That is
+  # the repeated-key list: every line is one entry, in file order, and a save
+  # writes one line per entry and leaves the rest of the file byte for byte.
+  #
+  # The store is the game's mod.io catalogue, addressed by mod.io's own game id
+  # (169) rather than the Steam app id (629760): the two numberings are
+  # unrelated. 169 was read from the game's own mod.io page, whose key art is
+  # served at thumb.modcdn.io/games/<md5(id)[:4]>/<id>/ — md5("169") begins
+  # 3636, the shard the page names. A package's id is the mod.io resource id the
+  # `Mods=` line holds, so an installed package's id can be pasted into the list
+  # as it stands. The store answers once an operator configures a matching
+  # `modio` source with the game id and the API key mod.io issues; until then
+  # the Mods view lists the store as not configured and the id is added in the
+  # Files tab, one `Mods=<id>` line under the section header.
+  loader: none
+  sources:
+    - provider: modio
+      game_id: 169
+  activation:
+    mode: repeated
+    file: Mordhau/Saved/Config/LinuxServer/Game.ini
+    paths: {windows-amd64: Mordhau/Saved/Config/WindowsServer/Game.ini}
+    format: ini
+    section: /Script/Mordhau.MordhauGameSession
+    key: Mods
+    entry: mod
+
+backup:
+  # The build and the shipped content come back with app_update 629800. What an
+  # operator cannot get back is the configuration the engine writes beside the
+  # saved tree, and any server-side map or mod package dropped in it.
+  include:
+    - Mordhau/Saved

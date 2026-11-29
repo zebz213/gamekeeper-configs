@@ -1,0 +1,455 @@
+schema: 1
+id: subsistence
+name: "Subsistence"
+version: 1.0.0
+homepage: https://store.steampowered.com/app/418030/Subsistence/
+description: >-
+  Subsistence's dedicated server (Steam Tool 1362640) is a 64-bit Unreal Engine
+  3 program, 1362640/Binaries/Win64/UDK.exe, so the panel runs it natively on
+  Windows and under Wine on Linux. The vendor's Linux recipe initialises the
+  prefix with winetricks and installs seven Windows components before the first
+  start; the module declares them on the Wine runtime and lets the panel's
+  pinned winetricks apply them. The server's settings live in the three ini files
+  the game ships under UDKGame/Config: the session rules and admin logins in
+  UDKDedServerSettings.ini, the two sockets in UDKEngine.ini, and the web API in
+  UDKWeb.ini. Only the map URL and the game port ride on the launch line.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Tool 1362640's one content depot, 1362641, is an x86_64 Windows PE tree and
+    the app borrows no library depot. There is no arm64 build, no arm64 Windows
+    host in the estate, and an arm64 Linux host would need Wine plus an x86_64
+    emulation layer under a build that was never tested that way. No arm64
+    platform is claimed.
+
+# App 1362640 is "Subsistence Dedicated Server", type Tool, freetodownload 1, so
+# an anonymous SteamCMD login installs it; game 418030 is the client. Read from
+# api.steamcmd.net/v1/info/1362640 on 2026-11-21: one content depot, 1362641
+# (windows, 64-bit), 962,235,089 bytes, and no borrowed library depot. The
+# install forces the Windows depot on both hosts, which is also the depot Steam's
+# own Linux host would have to be told to take.
+steam:
+  app_id: 1362640
+  install_dir: 1362640
+install:
+  - { type: steamcmd, force_platform: windows }
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+# The vendor's Linux recipe runs wineboot and then winetricks for this exact
+# list, in this order: win7 first because the .NET installers refuse anything
+# newer, then the two Visual C++ runtimes, the fonts, the D3D compilers and
+# dx9, and dotnet40 last. The Unreal 3 player needs the display the engine opens
+# before its first log line.
+runtimes:
+  - kind: wine
+    display: xvfb
+    platforms: [linux-amd64]
+    prefix:
+      components: [vcrun6, vcrun2019, corefonts, d3dcompiler_43, d3dx9, dotnet40]
+      # The .NET 4.0 installer and the UE3 player both refuse a newer prefix,
+      # which is why the recipe runs `winetricks win7` before the others.
+      windows_version: win7
+
+runtime:
+  executable: 1362640/Binaries/Win64/UDK.exe
+  windows_executable: 1362640/Binaries/Win64/UDK.exe
+  working_dir: 1362640/Binaries/Win64
+  env:
+    # Steamworks registers the server under the game, not under the Tool that
+    # carries the depot. The vendor template sets the same id.
+    SteamAppId: "418030"
+    WINEDEBUG: "-all"
+  args:
+    # The game name, then one URL token: the map and the steamsockets switch.
+    # The two sockets are written into UDKEngine.ini by their bindings, so the
+    # game port is repeated here because Unreal's -Port override is the one the
+    # engine actually binds before it reads the file.
+    - server
+    - "coldmap1?steamsockets"
+    - "-Port={{ .game_port }}"
+  # An Unreal 3 server exits when its console closes, which is what the panel's
+  # stop is on both platforms; on Linux the panel also runs wineserver -k for
+  # the instance prefix afterwards.
+  stop:
+    signal: SIGTERM
+    timeout: 30s
+  # The vendor template reports ready as soon as the process starts, so the
+  # gate here is the same shape with room for a first world generation.
+  ready_delay: 2m
+
+ports:
+  # Game traffic and the Steam query socket are UDP; the optional web API is a
+  # TCP listener. All three are written into the ini file that carries them.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+  - { key: webapi, label: Web API, default: 8000, protocol: tcp }
+
+health:
+  # The vendor template's ready mode is Immediate: nothing the engine prints
+  # marks the world as joinable, so the gate is the process staying up. A first
+  # start generates the world, so the delay is generous.
+  type: none
+
+console:
+  # The engine reads console commands on standard input (the vendor template's
+  # admin method is STDIO).
+  mode: stdin
+
+backup:
+  # The engine's save tree. The world's own directory inside it was not
+  # measured -- see the docs page -- so this is the whole Saved tree rather than
+  # a narrower guess.
+  include:
+    - 1362640/Saved
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Web API
+  - name: Passwords
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server lists itself under, up to 64 characters.
+    type: string
+    default: "Subsistence Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: ServerName
+
+  - key: server_description
+    label: Description
+    description: >-
+      A short line shown beside the server in the in-game list, up to 256
+      characters.
+    type: string
+    default: "A Subsistence server"
+    group: Server
+    validation:
+      max_length: 256
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: ServerDescription
+
+  - key: host_name
+    label: Host name
+    description: >-
+      The name shown as the server's host in the in-game list, up to 64
+      characters.
+    type: string
+    default: "Server"
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: HostedByName
+
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be online at once. The vendor template's own range is
+      1 to 32.
+    type: int
+    default: 32
+    group: Server
+    validation:
+      min: 1
+      max: 32
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: MaxPlayers
+
+  - key: listen_port
+    label: Game port
+    description: >-
+      The UDP socket the server binds, written to `[URL] Port` in UDKEngine.ini
+      and repeated as `-Port` on the launch line.
+    type: int
+    group: Server
+    port: game
+    file:
+      path: 1362640/UDKGame/Config/UDKEngine.ini
+      format: ini
+      section: URL
+      key: Port
+
+  - key: steam_query_port
+    label: Steam query port
+    description: >-
+      The UDP socket Steam's query protocol answers on, written to
+      `OnlineSubsystemSteamworks.OnlineSubsystemSteamworks` in UDKEngine.ini.
+    type: int
+    group: Server
+    port: query
+    file:
+      path: 1362640/UDKGame/Config/UDKEngine.ini
+      format: ini
+      section: OnlineSubsystemSteamworks.OnlineSubsystemSteamworks
+      key: QueryPort
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  # ---------------------------------------------------------------------------
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      The server's difficulty rule set: easy, normal or hardcore.
+    type: select
+    default: normal
+    options: [easy, normal, hardcore]
+    group: Gameplay
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: Difficulty
+
+  - key: pvp_damage
+    label: Player damage
+    description: >-
+      Lets players damage each other. Off makes the server a cooperative one.
+    type: bool
+    default: true
+    group: Gameplay
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: PvPDamage
+
+  - key: hunters_enabled
+    label: Hunters
+    description: >-
+      Spawns the hunter AI that hunts players and their bases.
+    type: bool
+    default: true
+    group: Gameplay
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: HuntersEnabled
+
+  - key: hunter_attacks
+    label: Hunter attacks
+    description: >-
+      Which attacks the hunters make: normal attacks, revenge attacks only after
+      a player attacks them, or no attacks at all.
+    type: select
+    default: "0"
+    options: ["0", "1", "2"]
+    group: Gameplay
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: HunterAttacks
+
+  - key: days_per_year
+    label: Days per year
+    description: >-
+      How many in-game days make a year. The vendor template offers 12, 24, 36,
+      48, 60, 90, 120, 200 and 365, with 24 as its default.
+    type: select
+    default: "24"
+    options: ["12", "24", "36", "48", "60", "90", "120", "200", "365"]
+    group: Gameplay
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: DaysPerYear
+
+  - key: month_override
+    label: Start month
+    description: >-
+      Starts the server in a chosen month instead of the month the save file
+      holds. -1 keeps the save's own month.
+    type: select
+    default: "-1"
+    options: ["-1", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]
+    group: Gameplay
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: MonthOverride
+
+  - key: offline_hours_before_decay
+    label: Offline hours before base decay
+    description: >-
+      Real-world hours a player and their team-mates may be offline before their
+      base starts to decay. 0 turns decay off.
+    type: int
+    default: 0
+    group: Gameplay
+    validation:
+      min: 0
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: NumPlayerOfflineHoursBeforeBaseDecay
+
+  - key: offline_base_protection
+    label: Offline base protection
+    description: >-
+      Protects a base while its members are offline, once ten minutes have
+      passed since the last one left.
+    type: bool
+    default: true
+    group: Gameplay
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: OfflineBaseProtection
+
+  - key: players_can_damage_bases
+    label: Players can damage player bases
+    description: >-
+      Lets players damage buildables another player placed.
+    type: bool
+    default: true
+    group: Gameplay
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: PlayersCanDamagePlayerBases
+
+  - key: players_can_access_enemy_items
+    label: Players can use enemy base items
+    description: >-
+      Lets players open another player's storage chests and refineries. Doors,
+      windows and hatches are not affected.
+    type: bool
+    default: true
+    group: Gameplay
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: PlayersCanAccessEnemyPlayerBaseItems
+
+  # ---------------------------------------------------------------------------
+  # Web API
+  # ---------------------------------------------------------------------------
+  - key: web_api_enabled
+    label: Enable the web API
+    description: >-
+      Starts the server's own HTTP API, which is what a browser console or an
+      external tool talks to. It is off in the vendor template.
+    type: bool
+    default: false
+    group: Web API
+    file:
+      path: 1362640/UDKGame/Config/UDKWeb.ini
+      format: ini
+      section: IpDrv.WebServer
+      key: bEnabled
+
+  - key: web_api_port
+    label: Web API port
+    description: >-
+      The TCP socket the web API listens on, written to
+      `IpDrv.WebServer` in UDKWeb.ini.
+    type: int
+    group: Web API
+    port: webapi
+    file:
+      path: 1362640/UDKGame/Config/UDKWeb.ini
+      format: ini
+      section: IpDrv.WebServer
+      key: ListenPort
+
+  - key: web_admin_user
+    label: Web API user
+    description: >-
+      The login the web API asks for. Only meaningful when the API is enabled.
+    type: string
+    default: webadmin
+    group: Web API
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdWebService_Admin
+      key: AdminWebUsername
+
+  - key: web_admin_password
+    label: Web API password
+    description: >-
+      The password for the web API login. Empty leaves the API without a
+      password, so set one whenever the API is enabled; the value is stored in
+      the game's ini file and never read back into the panel.
+    type: password
+    group: Web API
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdWebService_Admin
+      key: AdminWebPassword
+      write_only: true
+
+  # ---------------------------------------------------------------------------
+  # Passwords
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must give to connect. Empty leaves the server open;
+      the value is stored in the game's ini file and never read back into the
+      panel.
+    type: password
+    group: Passwords
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: Password
+      write_only: true
+
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password that unlocks the server's admin commands. It has no default
+      because the vendor template generates a random one; choose one when the
+      instance is created. It is stored in the game's ini file and never read
+      back into the panel.
+    type: password
+    required: true
+    group: Passwords
+    validation:
+      min_length: 8
+    file:
+      path: 1362640/UDKGame/Config/UDKDedServerSettings.ini
+      format: ini
+      section: ColdGame.ColdDedServerSettings
+      key: AdminPassword
+      write_only: true

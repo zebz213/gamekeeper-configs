@@ -1,0 +1,377 @@
+schema: 1
+id: project-zomboid
+name: Project Zomboid
+version: 1.0.1
+homepage: https://projectzomboid.com/
+description: >-
+  Project Zomboid dedicated server, Steam app 380870, authenticating as the game
+  app 108600. The depot ships its own Java runtime under jre64/, so the launch
+  line is java with the vendor's system properties and the zombie.network
+  GameServer class, the Steam socket on -port and the direct socket on -udpport.
+  The operator surface is Zomboid/Server/servertest.ini, a flat key=value file
+  the module binds the keys an operator changes; the sandbox rules beside it live
+  in a Lua table the panel does not edit. Readiness is the server's own
+  SERVER STARTED line.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam app 380870 lists a shared content depot (380871), a Linux depot
+    (380873) and a Windows depot (380874), all x86-64, and the bundled Java
+    runtime under jre64/ is an x86-64 build. No arm64 host is claimed.
+
+# Read from api.steamcmd.net/v1/info/380870 on 2026-11-18: type Tool ("Project
+# Zomboid Dedicated Server"), with public, pre-release, legacy41, 42.19 and 42.21
+# branches. Depot 380871 is the shared content (6,849,662,987 bytes), 380873 the
+# Linux build (219,066,950) and 380874 the Windows one (206,697,858); 1006 is
+# the borrowed Linux Steam library depot (111,284,048) from app 1007. A Linux
+# install therefore measures 7,180,013,985 bytes, the figure the catalogue row
+# carries. The server authenticates as the game app 108600, which is also what a
+# client matches on.
+steam:
+  app_id: 380870
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 380870 }
+  # The binding writes the profile ini before the server has ever run, so the
+  # directory the game reads it from is made here.
+  - { type: mkdir, path: Zomboid/Server }
+update:
+  - { type: steamcmd, app_id: 380870, validate: true }
+
+runtime:
+  # The Java runtime the depot ships, relative to the install root.
+  executable: jre64/bin/java
+  # The game resolves Zomboid/ against -Duser.home, which the launch line sets to
+  # the directory the process starts in.
+  working_dir: .
+  env:
+    # The vendor's own loader settings: the native znet and lwjgl libraries live
+    # under linux64/ and natives/, which a plain java invocation does not search.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64:{{ .install_dir }}/natives:{{ .install_dir }}"
+    # The server authenticates as the game, not as the dedicated-server Tool.
+    SteamAppId: "108600"
+  args:
+    # The vendor's system properties, in its own order. -Duser.home=./ is what
+    # puts Zomboid/ under the instance directory; -Dzomboid.steam=1 is what makes
+    # the server list itself in the Steam browser.
+    - -Dfile.encoding=UTF-8
+    - -Djava.awt.headless=true
+    - -Dzomboid.znetlog=1
+    - -Dzomboid.steam=1
+    - -Duser.home=./
+    - -Xmx{{ .max_memory }}m
+    - -XX:+UseZGC
+    - -XX:-OmitStackTraceInFastThrow
+    - -Djava.library.path=linux64/:natives/
+    - -Djava.security.egd=file:/dev/urandom
+    - -cp
+    - java/:java/*
+    # The class the dedicated server runs. The vendor's template exposes it as a
+    # setting because the jar carries two other mains; a server module runs the
+    # dedicated one.
+    - zombie.network.GameServer
+    # The profile the server reads. It is fixed at servertest because the
+    # settings binding names one path (Zomboid/Server/servertest.ini): a
+    # per-instance profile name would move the file the panel edits.
+    - -servername
+    - servertest
+    # The Steam socket and the direct socket. Both are UDP and both are read
+    # from the launch line, not from the ini.
+    - -port
+    - "{{ .game_port }}"
+    - -udpport
+    - "{{ .direct_port }}"
+  stop:
+    # The server reads "quit" on standard input; the timeout covers a process
+    # that stopped answering that.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # One number, one protocol. The Steam socket and the direct socket are both
+  # UDP on their own numbers; RCON listens on TCP.
+  - { key: game, label: Steam connections, protocol: udp, default: 16261 }
+  - { key: direct, label: Direct connections, protocol: udp, default: 16262 }
+  - { key: rcon, label: RCON, protocol: tcp, default: 27015 }
+
+variable_groups:
+  - name: Server
+  - name: Rules
+  - name: RCON
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group and the next is one line in
+  # Zomboid/Server/servertest.ini, a flat key=value file with no sections. The
+  # module binds the keys an operator changes and leaves the rest of the file to
+  # the file manager; the game rewrites the file with every key it knows on
+  # shutdown, which keeps the ones the module does not declare.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server browser shows, written to servertest.ini as PublicName.
+      Steam-enabled servers are always listed; Public controls the in-game
+      browser.
+    type: string
+    required: true
+    default: "Project Zomboid Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: PublicName
+
+  - key: server_description
+    label: Server description
+    description: >-
+      Description the in-game browser shows, written to servertest.ini as
+      PublicDescription.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: PublicDescription
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must present to join, written to servertest.ini as
+      Password. Empty leaves the server open.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: Password
+      write_only: true
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, excluding admins, written to servertest.ini as
+      MaxPlayers. The launch line carries no player count.
+    type: int
+    default: 16
+    group: Server
+    validation: { min: 1, max: 100 }
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: MaxPlayers
+
+  - key: public_listed
+    label: List in the in-game browser
+    description: >-
+      Lists the server in the in-game browser as well as the Steam one, written
+      to servertest.ini as Public. The file spells the value true or false.
+    type: bool
+    default: true
+    group: Server
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: Public
+
+  - key: open_server
+    label: Open server
+    description: >-
+      Admits players without a whitelist entry, written to servertest.ini as
+      Open. Off means an admin must create each account first.
+    type: bool
+    default: true
+    group: Server
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: Open
+
+  - key: auto_whitelist
+    label: Whitelist players on join
+    description: >-
+      Adds an unknown username to the whitelist when it joins, written to
+      servertest.ini as AutoCreateUserInWhiteList. Only meaningful on an open
+      server.
+    type: bool
+    default: false
+    group: Server
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: AutoCreateUserInWhiteList
+
+  - key: welcome_message
+    label: Welcome message
+    description: >-
+      Chat message a player sees on login, written to servertest.ini as
+      ServerWelcomeMessage. The game spells a line break <LINE>.
+    type: string
+    default: "Welcome to the server"
+    group: Server
+    validation:
+      max_length: 1024
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: ServerWelcomeMessage
+
+  - key: map_list
+    label: Maps
+    description: >-
+      Semicolon-separated map list the server loads, written to servertest.ini
+      as Map. The default is the build's own town; a mod map is added here.
+    type: string
+    default: "Muldraugh, KY"
+    group: Server
+    validation:
+      max_length: 512
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: Map
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  # ---------------------------------------------------------------------------
+  - key: pvp
+    label: Player versus player
+    description: >-
+      Lets players damage each other, written to servertest.ini as PVP.
+    type: bool
+    default: false
+    group: Rules
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: PVP
+
+  - key: pause_when_empty
+    label: Pause when empty
+    description: >-
+      Stops the world clock while nobody is connected, written to servertest.ini
+      as PauseEmpty.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: PauseEmpty
+
+  - key: global_chat
+    label: Global chat
+    description: >-
+      Lets players talk to everyone with /all, written to servertest.ini as
+      GlobalChat.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: GlobalChat
+
+  - key: lua_checksum_kick
+    label: Kick on Lua checksum mismatch
+    description: >-
+      Kicks a client whose game files differ from the server's, written to
+      servertest.ini as DoLuaChecksum.
+    type: bool
+    default: true
+    group: Rules
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: DoLuaChecksum
+
+  # ---------------------------------------------------------------------------
+  # RCON
+  # ---------------------------------------------------------------------------
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an RCON client must present, written to servertest.ini as
+      RCONPassword. The vendor's template generates a random one; the panel
+      stores what the operator sets.
+    type: password
+    required: true
+    group: RCON
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: RCONPassword
+      write_only: true
+
+  - key: rcon_listen_port
+    label: RCON port
+    description: >-
+      TCP socket the RCON listener binds, written to servertest.ini as RCONPort.
+      The panel's port allocation is the only number: the field is read-only.
+    type: int
+    group: RCON
+    port: rcon
+    file:
+      path: Zomboid/Server/servertest.ini
+      format: kvp
+      key: RCONPort
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: max_memory
+    label: Java heap ceiling (MB)
+    description: >-
+      Heap ceiling the launch line passes as -Xmx, in megabytes. The vendor's
+      template defaults to 4096; a server with mods and a full player count needs
+      more, and the value decides how much memory the host must have free.
+    type: int
+    default: 4096
+    group: Launch
+    validation: { min: 1024, max: 16384 }
+    flag: -Xmx
+
+health:
+  # Readiness is the server's own line once the network layer is up. The log
+  # prefixes it with a level and a channel, so the pattern matches the tail.
+  type: none
+  log_pattern: 'SERVER STARTED'
+  interval: 2s
+  ready_timeout: 10m
+
+console:
+  # The server reads console commands from standard input and answers on
+  # standard output; "quit" is its own shutdown command.
+  mode: stdin
+
+backup:
+  # The build and the shipped content come back with app_update 380870. What an
+  # operator cannot get back is the world, the players' database and the profile
+  # file the module edits.
+  include:
+    - Zomboid/Saves
+    - Zomboid/Server
+    - Zomboid/db

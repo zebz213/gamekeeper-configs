@@ -1,0 +1,361 @@
+schema: 1
+id: pavlov-vr
+name: Pavlov VR
+version: 1.0.1
+homepage: https://store.steampowered.com/app/555160/Pavlov_VR/
+description: >-
+  Pavlov VR dedicated server, the free Steam Tool app 622970 beside the game app
+  555160. SteamCMD writes the Unreal build under Pavlov/Binaries/Linux/ into the
+  install root, and the server is started with the project name and the game
+  port on the command line. The operator surface is two files the server reads
+  at start: Pavlov/Saved/Config/LinuxServer/Game.ini, the engine's own ini under
+  /Script/Pavlov.DedicatedServer, and Pavlov/Saved/Config/RconSettings.txt, the
+  two-line file that carries the RCON listener's password and port. Both are
+  bound key by key, so a hand edit to a key the module does not declare
+  survives a save. Linux only: the Tool publishes a Linux depot and no Windows
+  one.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 622970 lists one platform depot, 622971 (Linux, 8,635,916,641 bytes),
+    plus the borrowed Steam library depots 1004 (Windows) and 1006 (Linux) of app
+    1007. It publishes no Windows or arm64 build of the server itself, and no
+    card has attempted this Unreal build under an emulator, so this module claims
+    no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/622970 on 2026-11-18: type Tool,
+# freetodownload 1, public build 24977339, with a legacy branch (build 8076883,
+# "Update 28 with Workshop") and a shack branch. Depot 622971 is the Linux build
+# (8,635,916,641 bytes) and 1006 the borrowed Linux Steam library depot of app
+# 1007 (111,284,048), so a Linux install measures 8,747,200,689 bytes - the
+# figure the catalogue row carries. The game itself is app 555160: the server
+# authenticates as it and the client asks for it. This module installs the
+# public branch; a legacy-branch server is a module change, not a setting.
+steam:
+  app_id: 622970
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 622970 }
+  # Both bound files sit under Pavlov/Saved/Config; the panel builds a missing
+  # bound file from its declarations, and this step makes the directory they land
+  # in explicit before the first start.
+  - { type: mkdir, path: Pavlov/Saved/Config/LinuxServer }
+update:
+  - { type: steamcmd, app_id: 622970, validate: true }
+
+runtime:
+  # The depot's own binary name under the Linux tree. The Tool has no Windows
+  # build, so the module declares none.
+  executable: Pavlov/Binaries/Linux/PavlovServer-Linux-Shipping
+  # The engine resolves Pavlov/Saved against the directory the process starts in,
+  # which is the install root the depot wrote.
+  working_dir: .
+  env:
+    # The Unreal build loads its bundled .so files from linux64/ beside the
+    # executable; a Linux loader does not search it on its own.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64:{{ .install_dir }}"
+    # The server authenticates as the game, not as the Tool it was installed
+    # from. That id is also what a client matches on.
+    SteamAppId: "555160"
+  args:
+    # The project argument the binary takes before anything else; the engine has
+    # no default project and exits without it.
+    - "Pavlov"
+    # The game socket. The vendor's launch line passes this one number and lets
+    # the server derive its second socket from it.
+    - "-PORT={{ .game_port }}"
+    # Copies the engine log to standard output, which is where the panel reads it
+    # and where the readiness line appears. -forcelogflush keeps the line from
+    # sitting in a buffer.
+    - "-stdout"
+    - "-forcelogflush"
+  stop:
+    # The Unreal build has a SIGTERM handler, which is the signal the vendor's
+    # template names.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The vendor's template declares the game number on both protocols, so it is
+  # two keys here: the module passes the UDP one on the launch line and declares
+  # the TCP one on the same number because the server binds it too. The RCON
+  # listener is the vendor's RemoteAdminPort, TCP on its own number, written into
+  # RconSettings.txt.
+  - { key: game, label: Game traffic, protocol: udp, default: 7777 }
+  - { key: game_tcp, label: "Game traffic (TCP, same number)", protocol: tcp, default: 7777 }
+  - { key: rcon, label: RCON, protocol: tcp, default: 9100 }
+
+variable_groups:
+  - name: Server
+  - name: Match
+  - name: Access
+  - name: RCON
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  #
+  # Every key in this group is one line under /Script/Pavlov.DedicatedServer in
+  # Pavlov/Saved/Config/LinuxServer/Game.ini. The depot ships no file, so the
+  # panel writes it from these declarations on create and start, and a save edits
+  # one key's value in place.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server browser shows, written to Game.ini as ServerName.
+    type: string
+    required: true
+    default: "Pavlov VR Server"
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file:
+      path: Pavlov/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/Pavlov.DedicatedServer
+      key: ServerName
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to join, written to Game.ini as Password.
+      Empty leaves the server open. The engine keeps it in clear text in the
+      file, and the panel masks the field.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: Pavlov/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/Pavlov.DedicatedServer
+      key: Password
+      write_only: true
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, written to Game.ini as MaxPlayers. The launch
+      line carries no player count.
+    type: int
+    default: 10
+    group: Server
+    validation: { min: 1, max: 32 }
+    file:
+      path: Pavlov/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/Pavlov.DedicatedServer
+      key: MaxPlayers
+
+  - key: secured
+    label: VAC secured
+    description: >-
+      Keeps the server VAC-secured, written to Game.ini as bSecured. The ini
+      spells the value True or False, which is why those are the two choices
+      rather than a switch.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Server
+    file:
+      path: Pavlov/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/Pavlov.DedicatedServer
+      key: bSecured
+
+  - key: custom_server
+    label: Custom server
+    description: >-
+      Marks the server as running custom content, written to Game.ini as
+      bCustomServer.
+    type: select
+    default: "True"
+    options: ["True", "False"]
+    group: Server
+    file:
+      path: Pavlov/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/Pavlov.DedicatedServer
+      key: bCustomServer
+
+  - key: refresh_list_time
+    label: Server list refresh
+    description: >-
+      Seconds between two updates of the server's entry in the browser, written
+      to Game.ini as RefreshListTime.
+    type: int
+    default: 120
+    group: Server
+    validation: { min: 10, max: 600 }
+    file:
+      path: Pavlov/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/Pavlov.DedicatedServer
+      key: RefreshListTime
+
+  - key: verbose_logging
+    label: Verbose logging
+    description: >-
+      Writes the engine's verbose log lines, which the panel shows in the console
+      view. Written to Game.ini as bVerboseLogging.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: Server
+    file:
+      path: Pavlov/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/Pavlov.DedicatedServer
+      key: bVerboseLogging
+
+  # ---------------------------------------------------------------------------
+  # Match
+  # ---------------------------------------------------------------------------
+  - key: competitive
+    label: Competitive mode
+    description: >-
+      Runs the competitive ruleset, written to Game.ini as bCompetitive.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: Match
+    file:
+      path: Pavlov/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/Pavlov.DedicatedServer
+      key: bCompetitive
+
+  - key: tick_rate
+    label: Tick rate
+    description: >-
+      Server tick rate in hertz, written to Game.ini as TickRate.
+    type: int
+    default: 90
+    group: Match
+    validation: { min: 20, max: 120 }
+    file:
+      path: Pavlov/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/Pavlov.DedicatedServer
+      key: TickRate
+
+  - key: time_limit
+    label: Round time limit
+    description: >-
+      Minutes a match may run, written to Game.ini as TimeLimit.
+    type: int
+    default: 60
+    group: Match
+    validation: { min: 5, max: 240 }
+    file:
+      path: Pavlov/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/Pavlov.DedicatedServer
+      key: TimeLimit
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: whitelist
+    label: Whitelist only
+    description: >-
+      Admits only players on the server's whitelist, written to Game.ini as
+      bWhitelist. The list itself is the game's
+      Pavlov/Saved/Config/whitelist.txt, which the module does not bind: a
+      name-per-line list has no key to edit.
+    type: select
+    default: "False"
+    options: ["True", "False"]
+    group: Access
+    file:
+      path: Pavlov/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/Pavlov.DedicatedServer
+      key: bWhitelist
+
+  - key: api_key
+    label: Server API key
+    description: >-
+      Key the Pavlov server API accepts, written to Game.ini as ApiKey. Empty
+      leaves the API closed. The engine keeps it in clear text in the file, and
+      the panel masks the field.
+    type: password
+    group: Access
+    validation:
+      max_length: 128
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: Pavlov/Saved/Config/LinuxServer/Game.ini
+      format: ini
+      section: /Script/Pavlov.DedicatedServer
+      key: ApiKey
+      write_only: true
+
+  # ---------------------------------------------------------------------------
+  # RCON
+  #
+  # RconSettings.txt is a two-line key=value file the server reads at start.
+  # ---------------------------------------------------------------------------
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password an RCON client must present, written to
+      Pavlov/Saved/Config/RconSettings.txt as Password. The file is in clear
+      text on the host and the panel masks the field.
+    type: password
+    required: true
+    group: RCON
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n=]*$'
+    file:
+      path: Pavlov/Saved/Config/RconSettings.txt
+      format: kvp
+      key: Password
+      write_only: true
+
+  - key: rcon_listen_port
+    label: RCON port
+    description: >-
+      TCP port of the RCON listener, the allocation the panel made for the rcon
+      socket. Written to Pavlov/Saved/Config/RconSettings.txt as Port; the
+      launch line carries no RCON port of its own.
+    type: int
+    group: RCON
+    port: rcon
+    file:
+      path: Pavlov/Saved/Config/RconSettings.txt
+      format: kvp
+      key: Port
+
+health:
+  # Two signals, either of which is enough: the engine's own match-state line,
+  # and the A2S answer the Steam browser asks for. A server with no players sits
+  # in WaitingToStart and never prints the line on its own, which is why the
+  # requirement is "any" rather than "all".
+  type: a2s
+  port_key: game
+  interval: 5s
+  timeout: 3s
+  log_pattern: 'Match State Changed from WaitingToStart to InProgress'
+  require: any
+  ready_timeout: 5m
+
+console:
+  # The Pavlov build reads no console from standard input: it logs to standard
+  # output only, so the panel shows the log and sends no commands.
+  mode: none
+
+backup:
+  # The build and the shipped content come back with app_update 622970. What an
+  # operator cannot get back is the configuration and the whitelist, blacklist
+  # and mod lists beside it.
+  include:
+    - Pavlov/Saved

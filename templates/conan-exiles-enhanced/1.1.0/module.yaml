@@ -1,0 +1,855 @@
+schema: 1
+id: conan-exiles-enhanced
+name: Conan Exiles Enhanced
+version: 1.1.0
+description: >-
+  Conan Exiles Enhanced dedicated server (SteamCMD app 443030 on its default
+  branch). Funcom's Enhanced update of 5 May 2026 moved the game to Unreal
+  Engine 5 and, for the first time, ships the server natively for Linux as well
+  as Windows; the older UE4 server is still reachable on the
+  conan-exiles-legacy branch, which is a separate module. A server reads three
+  ini files it writes itself under ConanSandbox/Saved/Config/LinuxServer
+  (Engine.ini for identity, ServerSettings.ini for the game's rules, Game.ini
+  for RCON), takes the player cap, the map and the two traffic ports from the
+  launch line, and keeps the world in game_0.db — Enhanced's rename of
+  game.db. The three files sit under a platform-named directory, so every
+  binding names the one the running host reads: Saved/Config/LinuxServer for the
+  Linux binary in ConanSandbox/Binaries/Linux, Saved/Config/WindowsServer for
+  the Windows binary in ConanSandbox/Binaries/Win64. The player cap, the map and
+  the two traffic ports travel on the platform-neutral launch line.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Both content depots are x86_64 (osarch 64: 443031 for Windows, 443032 for
+    Linux) and the application lists no arm64 depot, so there is no arm64 build
+    of either server. Nothing was attempted with box64, and a Linux arm64 host
+    would have to emulate x86_64 to run this module's binary.
+
+# App 443030's default branch is the Enhanced server (build 26672347 on
+# 2026-11-17). Until 5 May 2026 that branch carried the UE4 server and its
+# Linux depot was empty; now depot 443032 is 4,353,693,025 bytes on public, so
+# the native Linux server is what an anonymous SteamCMD install of 443030
+# receives. Sizes from api.steamcmd.net/v1/info/443030 on 2026-11-17: 443032
+# (Linux content) 4,353,693,025 and 1006 (Linux Steam libraries, from app 1007)
+# 111,284,048, so the Linux install is about 4.47 GB.
+steam:
+  app_id: 443030
+  install_dir: .
+
+runtime:
+  # The depot's Linux server. The ConanSandboxServer.sh script in the install
+  # root is a launcher wrapper: the panel supervises the binary itself and sets
+  # the directory the wrapper would have set.
+  executable: ConanSandbox/Binaries/Linux/ConanSandboxServer-Linux-Shipping
+  # The Windows depot carries the same server as
+  # ConanSandboxServer-Win64-Shipping.exe; the community template's
+  # App.ExecutableWin names this path.
+  windows_executable: ConanSandbox/Binaries/Win64/ConanSandboxServer-Win64-Shipping.exe
+  # Measured on other Unreal servers and stated by the game's own Linux page:
+  # the process finds ConanSandbox/Saved from its executable's location, and it
+  # needs the engine libraries the depot lays down beside it. Starting it from
+  # the instance root instead would leave those libraries off the loader path.
+  working_dir: ConanSandbox/Binaries/Linux
+  # The Windows binary sits in its own directory and the template exports that
+  # as the working directory for the Windows lane.
+  working_dirs: { windows-amd64: ConanSandbox/Binaries/Win64 }
+  args:
+    # The map is a positional argument. Enhanced merged the Exiled Lands and
+    # the Isle of Siptah into one map split into regions, so there is one map
+    # name and no map variable: regions are switched in Engine.ini instead.
+    - ConanSandbox
+    # Unreal writes its log to the console only when asked, and the readiness
+    # line is read from there.
+    - -stdout
+    - -FullStdOutLogOutput
+    - "-Port={{ .game_port }}"
+    - "-QueryPort={{ .query_port }}"
+    # The cap is a launch argument rather than a file key: it is the one
+    # session value the game documents on the command line, and the command
+    # line wins over the ini file.
+    - "-MaxPlayers={{ .max_players }}"
+  env:
+    # The server initialises Steam anonymously as the game, not as the
+    # dedicated-server tool, so it needs the client application id.
+    SteamAppId: "440900"
+    # The depot keeps the shared engine libraries in linux64/ at the install
+    # root, one level above ConanSandbox; from Binaries/Linux that is three
+    # directories up. A directory that is not there is ignored by the loader,
+    # so this costs nothing if the layout ever changes.
+    LD_LIBRARY_PATH: "../../../linux64"
+  stop:
+    # Unreal's Linux server handles an interrupt as the shutdown request and
+    # then closes the world database; the timeout leaves room for that write.
+    # Not measured on a running Enhanced server by this card — see the page.
+    signal: SIGINT
+    timeout: 90s
+  ready_delay: 5s
+
+ports:
+  # The game port is UDP, and the server browser's pinger is always the game
+  # port plus one (7778), which cannot be set separately, so it is not declared.
+  # The same number also serves client mod downloads over TCP; a port
+  # declaration carries one protocol, so that side is left to the host rule.
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Server query, default: 27015, protocol: udp }
+  - { key: rcon, label: RCON, default: 25575, protocol: tcp }
+
+variable_groups:
+  - name: Server
+  - name: Admin and RCON
+  - name: Player versus player
+  - name: Players and combat
+  - name: Progression
+  - name: Building and decay
+  - name: Thralls and followers
+  - name: Creatures
+  - name: Harvesting and crafting
+  - name: World and regions
+
+variables:
+  # ---- Engine.ini: the identity the browser shows ----
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server is listed under. A blank name leaves the browser entry
+      without one, which players cannot search for.
+    type: string
+    required: true
+    default: Conan Exiles Server
+    group: Server
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/Engine.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/Engine.ini}, format: ini, section: OnlineSubsystem, key: ServerName }
+    validation:
+      min_length: 1
+      max_length: 100
+      pattern: '^[^\x00\r\n]+$'
+  - key: excluded_regions
+    label: Disabled regions
+    description: >-
+      Regions to leave out of the world, comma separated, for example
+      IsleOfSiptah. Enhanced loads the Exiled Lands and the Isle of Siptah as
+      one map; dropping a region lowers the server's memory use and makes the
+      region's sublevels stay unloaded. Empty loads every region.
+    type: string
+    group: World and regions
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/Engine.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/Engine.ini}, format: ini, section: Regions, key: ExcludedRegions }
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+
+  # ---- ServerSettings.ini [ServerSettings]: identity and session rules ----
+  - key: server_password
+    label: Join password
+    description: >-
+      Password a player must enter to join. Empty means the server is open. The
+      value is stored sealed and written into the file on save.
+    type: password
+    group: Server
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ServerSettings, key: ServerPassword, write_only: true }
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+  - key: message_of_the_day
+    label: Message of the day
+    description: >-
+      Line shown to a player when the server is joined. Empty shows nothing.
+    type: string
+    group: Server
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ServerSettings, key: ServerMessageOfTheDay }
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+  - key: region
+    label: Region
+    description: >-
+      Region the server is filtered under in the browser: 0 Europe, Middle East
+      and Africa, 1 North America, 2 Asia and Oceania, 3 Australia and New
+      Zealand, 4 South America, 5 Japan. It changes nothing about where the
+      server runs.
+    type: select
+    default: "0"
+    group: Server
+    options: ["0", "1", "2", "3", "4", "5"]
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ServerSettings, key: serverRegion }
+  - key: community
+    label: Community
+    description: >-
+      Play-style tag the server carries in the browser: 0 none, 1 Purist,
+      2 Relaxed, 3 Hard core, 4 Role playing, 5 Experimental. It is a label
+      only; nothing enforces it.
+    type: select
+    default: "0"
+    group: Server
+    options: ["0", "1", "2", "3", "4", "5"]
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ServerSettings, key: ServerCommunity }
+  - key: max_nudity
+    label: Maximum nudity
+    description: >-
+      Ceiling the server puts on character nudity whatever a player's own
+      client setting is: 0 none, 1 partial, 2 full.
+    type: select
+    default: "0"
+    group: Server
+    options: ["0", "1", "2"]
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ServerSettings, key: MaxNudity }
+  - key: voice_chat
+    label: Voice chat
+    description: >-
+      Allows the in-game positional voice channel. Turning it off also hides
+      the voice settings a player would see.
+    type: bool
+    default: true
+    group: Server
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ServerSettings, key: serverVoiceChat }
+  - key: max_allowed_ping
+    label: Ping ceiling
+    description: >-
+      Highest round-trip time a player may have before being disconnected, in
+      milliseconds. 0 disables the check, which is the shipped value and the
+      safe one for players spread across continents.
+    type: int
+    default: 0
+    group: Server
+    unit: milliseconds
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ServerSettings, key: MaxAllowedPing }
+    validation:
+      min: 0
+      max: 1000
+  - key: login_queue
+    label: Login queue
+    description: >-
+      Queues a player who joins a full or busy server instead of refusing the
+      connection. Turning it off makes a join fail while the server is busy.
+    type: bool
+    default: true
+    group: Server
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ServerSettings, key: EnableLoginQueue }
+  - key: clan_max_size
+    label: Clan size limit
+    description: >-
+      Most members one clan may hold. Once a clan reaches it, no new member can
+      join, and an invitation is refused rather than queued.
+    type: int
+    default: 30
+    group: Server
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ServerSettings, key: ClanMaxSize }
+    validation:
+      min: 1
+      max: 100
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players may be connected at once. It reaches the game on the
+      launch line, which takes precedence over the value in the ini file.
+    type: int
+    default: 40
+    group: Server
+    flag: -MaxPlayers
+    validation:
+      min: 1
+      max: 70
+
+  # ---- Admin access, and RCON where Enhanced reads it: Game.ini [RconPlugin]
+  - key: admin_password
+    label: Admin password
+    description: >-
+      The password that grants the in-game admin panel through "Make Me Admin".
+      It is not the join password and not the RCON password.
+    type: password
+    group: Admin and RCON
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ServerSettings, key: AdminPassword, write_only: true }
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+  - key: rcon_enabled
+    label: Enable RCON
+    description: >-
+      Turns on the Source RCON endpoint. The game reads this block from
+      Game.ini, not from ServerSettings.ini, and logs "Rcon disabled" when it
+      does not find it.
+    type: bool
+    default: false
+    group: Admin and RCON
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/Game.ini}, format: ini, section: RconPlugin, key: RconEnabled }
+  - key: rcon_listen_port
+    label: RCON port
+    description: >-
+      The port RCON listens on. It is read-only here: the panel writes the port
+      it allocated for the instance, so the number in the file and the number
+      the panel opens cannot drift apart.
+    type: int
+    group: Admin and RCON
+    port: rcon
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/Game.ini}, format: ini, section: RconPlugin, key: RconPort }
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the RCON endpoint accepts. It is stored sealed and never passed
+      on the command line, so it does not appear in the process list.
+    type: password
+    group: Admin and RCON
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/Game.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/Game.ini}, format: ini, section: RconPlugin, key: RconPassword, write_only: true }
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+
+  # ---- ServerSettings.ini [PVPSettings] ----
+  - key: pvp_enabled
+    label: Player versus player
+    description: >-
+      Lets players damage each other and contest each other's buildings. The
+      Enhanced server ships with it off, which is what a cooperative server
+      wants; a raid server turns it on.
+    type: bool
+    default: false
+    group: Player versus player
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: PVPSettings, key: PVPEnabled }
+  - key: players_can_be_damaged
+    label: Players can be damaged
+    description: >-
+      Lets a player's own body be hurt by other players while player versus
+      player is on. Turning it off leaves structures contestable while
+      characters are safe.
+    type: bool
+    default: true
+    group: Player versus player
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: PVPSettings, key: bCanBeDamaged }
+  - key: raid_hours_restricted
+    label: Restrict building damage to raid hours
+    description: >-
+      Confines structure damage to the raid window the server keeps for each
+      weekday, instead of allowing it around the clock. It only matters while
+      player versus player is on.
+    type: bool
+    default: false
+    group: Player versus player
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: PVPSettings, key: RestrictPVPBuildingDamageTime }
+  - key: can_damage_owned_structures
+    label: Damage player structures
+    description: >-
+      Lets players attack and destroy structures another player owns, which is
+      what a raiding server needs and what a cooperative one turns off. It has
+      no effect while player versus player is off.
+    type: bool
+    default: false
+    group: Player versus player
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: StrutureSettings, key: CanDamagePlayerOwnedStructures }
+  - key: containers_ignore_ownership
+    label: Containers ignore ownership
+    description: >-
+      Makes every container open to every player, with locking still available
+      on some chests. The Enhanced server ships with ownership enforced.
+    type: bool
+    default: false
+    group: Player versus player
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: StrutureSettings, key: ContainersIgnoreOwnership }
+
+  # ---- ServerSettings.ini [PlayerSettings] ----
+  - key: player_damage_multiplier
+    label: Player damage dealt
+    description: >-
+      Multiplies the damage a player deals with every weapon and attack. 1 is
+      the shipped value.
+    type: string
+    default: "1.0"
+    group: Players and combat
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: PlayerSettings, key: PlayerDamageMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: player_damage_taken_multiplier
+    label: Player damage taken
+    description: >-
+      Multiplies the damage a player receives. Raising it alongside the damage
+      dealt keeps fights short without making them one-sided.
+    type: string
+    default: "1.0"
+    group: Players and combat
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: PlayerSettings, key: PlayerDamageTakenMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: friendly_fire_multiplier
+    label: Friendly fire
+    description: >-
+      Multiplies the damage a player deals to a clanmate or an ally. 0 turns
+      friendly fire off; the shipped value is 0.25.
+    type: string
+    default: "0.25"
+    group: Players and combat
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: PlayerSettings, key: FriendlyFireDamageMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: player_corruption_gain_multiplier
+    label: Corruption gain
+    description: >-
+      Multiplies the corruption a player accumulates from the world's corrupted
+      places and creatures. Corruption lowers the health a player has until it
+      is removed.
+    type: string
+    default: "1.0"
+    group: Players and combat
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: PlayerSettings, key: PlayerCorruptionGainMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+
+  # ---- ServerSettings.ini [ExpSettings] ----
+  - key: xp_rate_multiplier
+    label: Experience rate
+    description: >-
+      Multiplies every kind of experience a player earns, on top of the
+      per-activity multipliers below.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ExpSettings, key: PlayerXPRateMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: xp_kill_multiplier
+    label: Experience from kills
+    description: Multiplies experience for killing creatures and players.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ExpSettings, key: PlayerXPKillMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: xp_harvest_multiplier
+    label: Experience from harvesting
+    description: Multiplies experience for gathering resources.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ExpSettings, key: PlayerXPHarvestMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: xp_craft_multiplier
+    label: Experience from crafting
+    description: Multiplies experience for crafting items and building pieces.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ExpSettings, key: PlayerXPCraftMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: xp_time_multiplier
+    label: Experience over time
+    description: >-
+      Multiplies the experience a player earns passively for staying alive.
+    type: string
+    default: "1.0"
+    group: Progression
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ExpSettings, key: PlayerXPTimeMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+
+  # ---- ServerSettings.ini [StrutureSettings]: the section name is the game's
+  # own spelling, misspelt in the file it writes itself. A corrected spelling
+  # would be a key the server never reads.
+  - key: structure_damage_multiplier
+    label: Structure damage
+    description: >-
+      Multiplies damage dealt to buildings from every source. Above 1 makes
+      raids and purge damage faster; below 1 slows them.
+    type: string
+    default: "1.0"
+    group: Building and decay
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: StrutureSettings, key: StructureDamageMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: structure_health_multiplier
+    label: Structure health
+    description: >-
+      Multiplies the health of every building piece, which lengthens every raid
+      without changing the damage either side deals.
+    type: string
+    default: "1.0"
+    group: Building and decay
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: StrutureSettings, key: StructureHealthMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: building_damage_multiplier
+    label: Building damage taken
+    description: >-
+      Multiplies how much damage a building piece receives before it is
+      destroyed. It is the durability side of the same contest as the damage
+      multiplier above.
+    type: string
+    default: "1.0"
+    group: Building and decay
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: StrutureSettings, key: BuildingDamageMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: land_claim_radius_multiplier
+    label: Land claim radius
+    description: >-
+      Multiplies the radius a building claims around itself. A larger claim
+      blocks more resource and NPC respawns nearby and keeps other players
+      further away.
+    type: string
+    default: "1.0"
+    group: Building and decay
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: StrutureSettings, key: LandClaimRadiusMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: building_decay_disabled
+    label: Disable building decay
+    description: >-
+      Stops buildings decaying when their owner stops logging in. The Enhanced
+      server ships with decay already off, so this is the one default that did
+      not change from the older build's file.
+    type: bool
+    default: true
+    group: Building and decay
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: StrutureSettings, key: DisableBuildingAbandonment }
+  - key: building_decay_time_multiplier
+    label: Decay time
+    description: >-
+      Multiplies how long a building survives without upkeep before it decays.
+      It only matters while building decay is switched on.
+    type: string
+    default: "1.0"
+    group: Building and decay
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: StrutureSettings, key: BuildingDecayTimeMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: allow_building_anywhere
+    label: Build anywhere
+    description: >-
+      Removes the places the game refuses a building: inside camps, in
+      restricted ruins and on protected points of interest. It is an
+      administrative setting, not a difficulty one.
+    type: bool
+    default: false
+    group: Building and decay
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: StrutureSettings, key: AllowBuildingAnywhere }
+  - key: building_validation
+    label: Validate structures on load
+    description: >-
+      Removes building pieces that load with zero or invalid stability. Funcom
+      recommends it on player-versus-player servers, where a floating base is
+      usually an exploit, and warns that it could delete legitimate content if
+      the stability calculation is wrong.
+    type: bool
+    default: false
+    group: Building and decay
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: StrutureSettings, key: BuildingValidationEnabled }
+
+  # ---- ServerSettings.ini [MinionSettings] and [ThrallSettings] ----
+  - key: unconscious_time
+    label: Knockout time
+    description: >-
+      Seconds an unconscious character, thrall or player stays down. It is the
+      window in which a captive can be dragged to a wheel of pain.
+    type: int
+    default: 1800
+    group: Thralls and followers
+    unit: seconds
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: MinionSettings, key: UnconsciousTimeSeconds }
+    validation:
+      min: 30
+      max: 86400
+  - key: minion_population_limit
+    label: Limit followers per player
+    description: >-
+      Applies the population budget, which caps how many followers a clan may
+      keep out at once. The Enhanced server ships with the cap off, so every
+      thrall may follow at once.
+    type: bool
+    default: false
+    group: Thralls and followers
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: MinionSettings, key: UseMinionPopulationLimit }
+  - key: thrall_conversion_multiplier
+    label: Thrall conversion speed
+    description: >-
+      Multiplies how fast a captive is broken on a wheel of pain. Above 1 is
+      faster.
+    type: string
+    default: "1.0"
+    group: Thralls and followers
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ThrallSettings, key: ThrallConversionMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: thrall_damage_to_players
+    label: Thrall damage to players
+    description: >-
+      Multiplies the damage a follower deals to players. The shipped value is
+      0.5, so followers hit players at half strength unless raised.
+    type: string
+    default: "0.5"
+    group: Thralls and followers
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ThrallSettings, key: ThrallDamageToPlayersMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: thrall_damage_to_npcs
+    label: Thrall damage to NPCs
+    description: >-
+      Multiplies the damage a follower deals to creatures and other non-player
+      characters. The shipped value is 0.5.
+    type: string
+    default: "0.5"
+    group: Thralls and followers
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ThrallSettings, key: ThrallDamageToNPCsMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: thrall_decay_disabled
+    label: Disable follower decay
+    description: >-
+      Stops unattended followers decaying away over time. Like building decay,
+      the Enhanced server already ships with it off.
+    type: bool
+    default: true
+    group: Thralls and followers
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ThrallSettings, key: DisableThrallDecay }
+  - key: ambient_life
+    label: Living settlements
+    description: >-
+      Lets thralls wander, use furniture and see to their own needs instead of
+      standing where they were placed. Turning it off saves server work on a
+      crowded base and makes every thrall stationary.
+    type: bool
+    default: true
+    group: Thralls and followers
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ServerSettings, key: AmbientLifeEnabled }
+
+  # ---- ServerSettings.ini [NpcSettings] ----
+  - key: npc_damage_multiplier
+    label: NPC damage dealt
+    description: >-
+      Multiplies the damage creatures and hostile non-player characters deal to
+      players and followers.
+    type: string
+    default: "1.0"
+    group: Creatures
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: NpcSettings, key: NPCDamageMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: npc_damage_taken_multiplier
+    label: NPC damage taken
+    description: >-
+      Multiplies the damage creatures and hostile non-player characters receive.
+    type: string
+    default: "1.0"
+    group: Creatures
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: NpcSettings, key: NPCDamageTakenMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: npc_health_multiplier
+    label: NPC health
+    description: >-
+      Multiplies every creature's and hostile character's health pool. It
+      lengthens fights without changing the damage either side deals.
+    type: string
+    default: "1.0"
+    group: Creatures
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: NpcSettings, key: NPCHealthMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: npc_respawn_multiplier
+    label: NPC respawn time
+    description: >-
+      Multiplies how long a killed creature stays away. Above 1 slows respawns,
+      which thins out a crowded map.
+    type: string
+    default: "1.0"
+    group: Creatures
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: NpcSettings, key: NPCRespawnMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+
+  # ---- ServerSettings.ini [ResourceSettings] ----
+  - key: harvest_amount_multiplier
+    label: Harvest amount
+    description: >-
+      Multiplies how many resources a node yields. The shipped value is 1;
+      private servers commonly raise it.
+    type: string
+    default: "1.0"
+    group: Harvesting and crafting
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ResourceSettings, key: HarvestAmountMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: resource_respawn_speed_multiplier
+    label: Resource respawn time
+    description: >-
+      Multiplies how long a harvested node stays empty, so above 1 is slower to
+      refill rather than faster: the value is a time, not a rate.
+    type: string
+    default: "1.0"
+    group: Harvesting and crafting
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ResourceSettings, key: ResourceRespawnSpeedMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: fuel_burn_time_multiplier
+    label: Fuel burn time
+    description: >-
+      Multiplies how long one unit of fuel burns in a station or a fireplace.
+      Above 1 makes every machine cheaper to keep running.
+    type: string
+    default: "1.0"
+    group: Harvesting and crafting
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ResourceSettings, key: FuelBurnTimeMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+  - key: crafting_cost_multiplier
+    label: Crafting cost
+    description: >-
+      Multiplies the materials a recipe consumes. Below 1 makes everything
+      cheaper to build.
+    type: string
+    default: "1.0"
+    group: Harvesting and crafting
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ResourceSettings, key: CraftingCostMultiplier }
+    validation:
+      max_length: 12
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+
+  # ---- ServerSettings.ini [ServerSettings] and [MiscSettings]: world ----
+  - key: sandstorm_enabled
+    label: Sandstorms
+    description: >-
+      Lets sandstorms sweep across the Exiled Lands. A storm damages exposed
+      players and forces them indoors, so a server that wants a gentler start
+      turns it off.
+    type: bool
+    default: true
+    group: World and regions
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ServerSettings, key: EnableSandStorm }
+  - key: undermesh_detection
+    label: Undermesh detection
+    description: >-
+      Watches for players moving under the terrain, which is a common way to
+      reach another clan's base. A positive unmatched time is what the
+      detection acts on.
+    type: bool
+    default: false
+    group: World and regions
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: ServerSettings, key: bUndermeshDetectionEnabled }
+  - key: avatars_disabled
+    label: Disable avatars
+    description: >-
+      Stops any clan summoning a god's avatar. It is the switch a server
+      changes when an avatar's arrival would flatten the map's balance.
+    type: bool
+    default: false
+    group: World and regions
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: MiscSettings, key: AvatarsDisabled }
+  - key: avatar_lifetime
+    label: Avatar lifetime
+    description: >-
+      Seconds a summoned avatar stays in the world before it is dispelled.
+    type: int
+    default: 600
+    group: World and regions
+    unit: seconds
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: MiscSettings, key: AvatarLifetime }
+    validation:
+      min: 0
+      max: 86400
+  - key: avatar_summon_time
+    label: Avatar summoning time
+    description: >-
+      Seconds the summoning ritual takes from the moment it starts until the
+      avatar appears.
+    type: int
+    default: 60
+    group: World and regions
+    unit: seconds
+    file: { path: ConanSandbox/Saved/Config/LinuxServer/ServerSettings.ini, paths: {windows-amd64: ConanSandbox/Saved/Config/WindowsServer/ServerSettings.ini}, format: ini, section: MiscSettings, key: AvatarSummonTime }
+    validation:
+      min: 0
+      max: 3600
+
+install:
+  - { type: steamcmd }
+  # The game creates its config directory on the first start. Creating it now
+  # is what lets the settings above be written before that start, and the Mods
+  # directory is where Workshop content is deployed.
+  - { type: mkdir, path: ConanSandbox/Saved/Config/LinuxServer, platforms: [linux-amd64] }
+  - { type: mkdir, path: ConanSandbox/Saved/Config/WindowsServer, platforms: [windows-amd64] }
+  - { type: mkdir, path: ConanSandbox/Mods }
+
+update:
+  - { type: steamcmd, validate: true }
+
+console:
+  mode: stdin
+
+# No player query: Enhanced replaced the Steam-backed query with Funcom's own
+# implementation, and nothing documents an A2S answer on the query port, so the
+# panel does not claim a player count it cannot read. Readiness is the game's
+# own log line instead.
+backup:
+  # game_0.db is the world (Enhanced renamed game.db); it and the config files
+  # the module writes both live under Saved, so one include restores a world
+  # with the settings it was running under.
+  include:
+    - ConanSandbox/Saved
+  exclude:
+    - ConanSandbox/Saved/Logs
+    - ConanSandbox/Saved/Crashes
+
+health:
+  type: none
+  # A first start creates and migrates the world database before the session
+  # admits players, which on a small host is minutes rather than seconds.
+  ready_timeout: 15m
+  log_pattern: 'LogGameState: Match State Changed from WaitingToStart to InProgress'
+
+# Conan Exiles loads .pak mods that ConanSandbox/Mods/modlist.txt lists, one .pak
+# path per line, top to bottom. The line names a file inside the deployed item,
+# so the template names it too (`*<id>/<file>`) and `lines.file` says what such a
+# file looks like; a new item is written as the .pak paths the server mounts,
+# resolved from its own directory, and an item that deploys no .pak is refused
+# rather than written as a directory. The measured line and the writers are on
+# docs/games/conan-exiles-legacy.md → Mods. Enhanced adds
+# ConanSandbox/Saved/Config/LinuxServer/ModHttp.ini, where a mod's outbound HTTP
+# origins are approved one section per mod.
+mods:
+  loader: none
+  sources:
+    # Conan mods are published on the game's own Workshop, not the server
+    # tool's application.
+    - provider: workshop
+      app_id: 440900
+      label: Steam Workshop
+    - provider: manual
+      label: Upload a .pak
+  activation:
+    mode: list
+    file: ConanSandbox/Mods/modlist.txt
+    format: lines
+    # The line names a .pak inside the item's directory, so the id the list
+    # holds is the deployed item's published id.
+    entry: workshop
+    lines:
+      template: "*<id>/<file>"
+      file: "*.pak"
+
+workshop:
+  enabled: true
+  # The client application the items were published under.
+  app_id: 440900
+  mod_dir: ConanSandbox/Mods

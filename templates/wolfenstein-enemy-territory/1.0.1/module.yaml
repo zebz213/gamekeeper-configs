@@ -1,0 +1,428 @@
+schema: 1
+id: wolfenstein-enemy-territory
+name: "Wolfenstein: Enemy Territory"
+version: 1.0.1
+homepage: https://store.steampowered.com/app/1873030/
+description: >-
+  Wolfenstein: Enemy Territory's dedicated server, Steam app 1873030. The app is
+  the game itself — its single public depot, 1873031, carries both the client and
+  `etded.exe` — and there is no separate server Tool, so the module installs the
+  app with the Windows depot forced and runs `etded.exe` natively on Windows and
+  through the panel's Wine lane on Linux. The server reads its whole rule set
+  from Quake-style cvars, and this module passes every exposed setting as
+  `+set <cvar> <value>` on the launch line rather than writing a `server.cfg`,
+  because the engine applies the command line after the config it ships and an
+  operator's own `etmain/server.cfg` stays theirs. `fs_basepath` and `fs_homepath`
+  both point at the instance root so the game reads `etmain/*.pk3` from the tree
+  SteamCMD installed and writes its own files there instead of into the service
+  account's home directory.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 1873030's only depot, 1873031, carries 32-bit x86 binaries (`etded.exe`
+    is a PE32 executable) and no arm64 build. An arm64 Windows host cannot run
+    an x86 binary, and an arm64 Linux host would need Wine plus an x86 emulation
+    layer such as box64, which was neither attempted nor claimed.
+
+# Read from api.steamcmd.net/v1/info/1873030 on 2026-11-18: type Game (the title
+# has no separate dedicated-server Tool), public build 7997832. Depot 1873031 is
+# the whole app, 235,472,424 bytes — the figure the catalogue row records — and
+# the app borrows only the Steamworks depot 228990 from app 228980. The app
+# carries no freetodownload flag, so SteamCMD needs a logged-in account (the
+# title itself is free to own); this is the Terraria shape, and the panel falls
+# back to a stored Steam account when an anonymous login is refused.
+steam:
+  app_id: 1873030
+  install_dir: .
+  # The only build is the Windows one; forcing the platform keeps a Linux host
+  # from asking SteamCMD for a linux depot the app does not publish.
+  force_platform: windows
+
+# Wine on Linux only: the same `etded.exe` runs natively on Windows, so the panel
+# adds no wrapper there. Wine is the host's package; the panel probes
+# `wine --version` after an install and before every start and reports the
+# install command when the host lacks it. `etded.exe` is a 32-bit program, so a
+# host needs Wine's 32-bit loader — the runtime check reports that separately.
+#
+# No display and no winetricks: the vendor's template starts plain
+# `wine ./etded.exe` (its only Wine-specific environment is WINEPREFIX and
+# WINEDEBUG), so this is one of the headless Wine titles.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  executable: etded.exe
+  windows_executable: etded.exe
+  working_dir: .
+  # ET binds its socket before a map finishes loading, and the vendor's own
+  # readiness mode is an RCON connection, which this panel has no health type
+  # for. Thirty seconds is what the module stands behind; a server that never
+  # loads its map is not held in `starting` for the whole timeout.
+  ready_delay: 30s
+  env:
+    # The game and the server are one app id; the server authenticates as it.
+    SteamAppId: "1873030"
+  args:
+    # Paths first: the engine resolves etmain/ against fs_basepath and writes its
+    # own files under fs_homepath. Both are the instance root — the process
+    # starts there (`working_dir: .`) — so the tree SteamCMD installed is the
+    # tree the game reads, and nothing is written to the service account's home
+    # directory. A literal `.` rather than a projected path keeps the rendered
+    # preview honest: the engine resolves it against its own working directory.
+    - "+set"
+    - "fs_basepath"
+    - "."
+    - "+set"
+    - "fs_homepath"
+    - "."
+    # The socket, the bind address and the RCON password are engine commands, so
+    # they are argv rather than file keys: two instances on one host cannot
+    # collide on a value the panel allocated.
+    - "+set"
+    - "net_port"
+    - "{{ .game_port }}"
+    - "+set"
+    - "net_ip"
+    - "{{ .bind_address }}"
+    - "+set"
+    - "rconpassword"
+    - "{{ .rcon_password }}"
+    # The operator's settings, one three-token `+set` group each.
+    - "+set"
+    - "sv_hostname"
+    - "{{ .server_name }}"
+    - "+set"
+    - "sv_maxclients"
+    - "{{ .max_players }}"
+    - "+set"
+    - "g_gametype"
+    - "{{ .gametype }}"
+    - "+set"
+    - "g_password"
+    - "{{ .join_password }}"
+    - "+set"
+    - "g_friendlyFire"
+    - "{{ .friendly_fire }}"
+    - "+set"
+    - "g_heavyWeaponRestriction"
+    - "{{ .heavy_weapon_restriction }}"
+    - "+set"
+    - "g_teamforcebalance"
+    - "{{ .team_force_balance }}"
+    - "+set"
+    - "g_noTeamSwitching"
+    - "{{ .no_team_switching }}"
+    - "+set"
+    - "g_doWarmup"
+    - "{{ .warmup }}"
+    - "+set"
+    - "g_warmup"
+    - "{{ .warmup_time }}"
+    - "+set"
+    - "g_allowVote"
+    - "{{ .allow_vote }}"
+    - "+set"
+    - "vote_limit"
+    - "{{ .vote_limit }}"
+    - "+set"
+    - "g_complaintlimit"
+    - "{{ .complaint_limit }}"
+    - "+set"
+    - "g_spectatorInactivity"
+    - "{{ .spectator_inactivity }}"
+    - "+set"
+    - "match_latejoin"
+    - "{{ .late_join }}"
+    - "+set"
+    - "sv_floodProtect"
+    - "{{ .flood_protect }}"
+    # The map is loaded last: the engine executes the final `+map` once the
+    # settings above are in force, so the server comes up on the operator's map
+    # with the operator's rules.
+    - "+map"
+    - "{{ .start_map }}"
+  stop:
+    # Windows has no SIGTERM: the supervisor delivers a stop to a console process
+    # as CTRL_BREAK to its process group. On Linux the signal reaches the `wine`
+    # process and the panel then runs `wineserver -k` for the instance prefix,
+    # because Wine's server daemonises outside the process group. The engine
+    # flushes nothing on a stop, so the timeout only bounds how long the process
+    # is given before it is killed.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One UDP socket carries game traffic and the Quake RCON, which is why the
+  # vendor declares a single port. The engine also sends its master-server
+  # heartbeat from it.
+  - { key: game, label: Game and RCON, default: 27960, protocol: udp }
+
+# No queries block: ET answers Quake's own status query on the game socket
+# itself, and this panel models the browsers it can actually read (A2S on a
+# separate port), so the socket above is the whole network surface the module
+# declares.
+
+# No log pattern and no probe: the engine prints no line this lane verified as
+# "world loaded", and a pattern that never matches holds a healthy server in
+# `starting` until the timeout. `runtime.ready_delay` is what the module stands
+# behind.
+health:
+  type: none
+
+console:
+  # The dedicated server reads commands on standard input and echoes the log to
+  # standard output, the pipe the panel captures; AMP marks both readable and
+  # writable for this title.
+  mode: stdin
+
+backup:
+  # The instance is the game tree, so a backup is the whole tree: `etmain/`
+  # carries the pk3s, the maps an operator adds and the config files the server
+  # reads. Logs are the only thing a restore does not need.
+  include:
+    - .
+  exclude:
+    - "*.log"
+
+# No mods block: the app publishes no Workshop depot, the server ships no mod
+# loader and, with the settings on the launch line, the module writes no
+# `server.cfg` to hold a load list. Files an operator installs by hand stay
+# visible in the Files tab.
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Gameplay
+
+variables:
+  # Every key below is a cvar the launch line sets, so each declares the pair its
+  # value becomes (`flag: "+set net_ip"` and so on): the settings form labels the
+  # field with the pair, and the launch editor refuses an operator's second copy of
+  # a setting the panel already writes. The one number without a field is the game
+  # port — `+set net_port` renders from the allocation (`{{ .game_port }}`), which
+  # no variable carries, and a port carrier would need a file binding this title
+  # does not have. `fs_basepath` and `fs_homepath` are the literal `.`: no setting
+  # an operator edits becomes them.
+
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server advertises, set as `sv_hostname`. It is the name in
+      the in-game browser and in the Steam server list.
+    type: string
+    required: true
+    default: "Wolfenstein: Enemy Territory"
+    group: Server
+    flag: "+set sv_hostname"
+    validation:
+      min_length: 1
+      max_length: 120
+      pattern: '^[^"\x00\r\n]+$'
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The interface the socket binds to, set as `net_ip`. `0.0.0.0` is every
+      interface, which is what a host with one address wants.
+    type: string
+    default: "0.0.0.0"
+    group: Server
+    flag: "+set net_ip"
+    validation:
+      max_length: 15
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+  - key: start_map
+    label: Starting map
+    description: >-
+      The map the server loads at start, passed as `+map`. These are the stock
+      ET maps every installation carries; a custom map has to be installed in
+      `etmain/` first.
+    type: select
+    default: oasis
+    options:
+      - oasis
+      - fueldump
+      - battery
+      - goldrush
+      - radar
+      - railgun
+      - supply
+      - trainyard
+      - venice
+      - beach
+    group: Server
+    flag: +map
+  - key: max_players
+    label: Player limit
+    description: >-
+      How many players the server accepts, set as `sv_maxclients`. The engine's
+      own default is 20 and its practical ceiling is 64.
+    type: int
+    default: 20
+    group: Server
+    flag: "+set sv_maxclients"
+    validation:
+      min: 2
+      max: 64
+  - key: gametype
+    label: Game type
+    description: >-
+      The rotation mode, set as `g_gametype`. Campaign runs the map's campaign
+      script, Objective and Stopwatch play one map at a time, and Last Man
+      Standing is the survival mode.
+    type: select
+    default: "5"
+    options: ["4", "5", "6", "7"]
+    group: Gameplay
+    flag: "+set g_gametype"
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must type to join, set as `g_password`. Empty leaves
+      the server open. It is not the RCON password.
+    type: password
+    group: Access
+    flag: "+set g_password"
+    validation:
+      max_length: 32
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      The password for the remote console, set as `rconpassword` and required:
+      an empty one leaves RCON open to anyone who can reach the port. The panel
+      passes it on the launch line, so it is visible in the process table on the
+      host; it is redacted from previews and logs.
+    type: password
+    required: true
+    group: Access
+    flag: "+set rconpassword"
+    validation:
+      min_length: 8
+      max_length: 32
+      pattern: '^[^\s\x00\r\n]+$'
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether teammates can damage each other, set as `g_friendlyFire`.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Gameplay
+    flag: "+set g_friendlyFire"
+  - key: heavy_weapon_restriction
+    label: Heavy weapons (%)
+    description: >-
+      The share of a team that may carry heavy weapons, set as
+      `g_heavyWeaponRestriction`. 100 removes the restriction.
+    type: int
+    default: 100
+    group: Gameplay
+    flag: "+set g_heavyWeaponRestriction"
+    validation:
+      min: 0
+      max: 100
+  - key: team_force_balance
+    label: Force team balance
+    description: >-
+      Whether a new player is forced onto the smaller team, set as
+      `g_teamforcebalance`.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Gameplay
+    flag: "+set g_teamforcebalance"
+  - key: no_team_switching
+    label: Block team switching
+    description: >-
+      Whether players may change sides mid-match, set as `g_noTeamSwitching`.
+    type: select
+    default: "0"
+    options: ["1", "0"]
+    group: Gameplay
+    flag: "+set g_noTeamSwitching"
+  - key: warmup
+    label: Warmup
+    description: >-
+      Whether a warmup period precedes the match, set as `g_doWarmup`.
+    type: select
+    default: "0"
+    options: ["1", "0"]
+    group: Gameplay
+    flag: "+set g_doWarmup"
+  - key: warmup_time
+    label: Warmup time (s)
+    description: >-
+      The length of the warmup, set as `g_warmup`. It only applies when Warmup
+      is on.
+    type: int
+    default: 30
+    group: Gameplay
+    flag: "+set g_warmup"
+    validation:
+      min: 0
+      max: 120
+  - key: allow_vote
+    label: Allow voting
+    description: >-
+      Whether players may call votes, set as `g_allowVote`.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Gameplay
+    flag: "+set g_allowVote"
+  - key: vote_limit
+    label: Votes per map
+    description: >-
+      How many votes are allowed per map, set as `vote_limit`.
+    type: int
+    default: 5
+    group: Gameplay
+    flag: "+set vote_limit"
+    validation:
+      min: 0
+      max: 50
+  - key: complaint_limit
+    label: Complaint limit
+    description: >-
+      How many complaints a player may collect before being kicked, set as
+      `g_complaintlimit`.
+    type: int
+    default: 6
+    group: Gameplay
+    flag: "+set g_complaintlimit"
+    validation:
+      min: 0
+      max: 20
+  - key: spectator_inactivity
+    label: Spectator timeout (s)
+    description: >-
+      How long a spectator may idle before being kicked, set as
+      `g_spectatorInactivity`. 0 disables the kick.
+    type: int
+    default: 0
+    group: Gameplay
+    flag: "+set g_spectatorInactivity"
+    validation:
+      min: 0
+      max: 3600
+  - key: late_join
+    label: Late joining
+    description: >-
+      Whether players may join a match already in progress, set as
+      `match_latejoin`.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Gameplay
+    flag: "+set match_latejoin"
+  - key: flood_protect
+    label: Flood protection
+    description: >-
+      Whether the engine throttles chat and command spam, set as
+      `sv_floodProtect`.
+    type: select
+    default: "1"
+    options: ["1", "0"]
+    group: Gameplay
+    flag: "+set sv_floodProtect"

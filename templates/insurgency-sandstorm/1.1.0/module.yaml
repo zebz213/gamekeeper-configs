@@ -1,0 +1,636 @@
+schema: 1
+id: insurgency-sandstorm
+name: "Insurgency: Sandstorm"
+version: 1.1.0
+homepage: https://store.steampowered.com/app/581320/
+description: >-
+  Insurgency: Sandstorm dedicated server, the free Steam Tool app 581330 for the
+  game app 581320. Steam publishes a Linux depot and a Windows depot of the same
+  Unreal 4 project; the server takes its map, scenario, game mode and player cap
+  on the command line and reads the match rules from
+  Insurgency/Saved/Config/LinuxServer/Game.ini. Both files the module binds sit
+  under a platform-named directory — the mod.io server admin guide names
+  Insurgency/Saved/Config/WindowsServer for Windows and LinuxServer for Linux —
+  so every binding names the file the running host reads. Readiness is the
+  session line the server
+  prints once the world is playable, and the console is Source RCON on the port
+  the launch line passes as -RconListenPort.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 581330 lists depot 581333 for linux and 581332 for windows, both x86_64
+    builds of one Unreal project, beside the borrowed Steam client depots 1004
+    and 1006. No arm64 depot is published and nothing here claims one.
+
+# Read from api.steamcmd.net/v1/info/581330 on 2026-11-18: type Tool,
+# freetodownload 1. Depot 581333 is the Linux content (4,913,345,233 bytes) and
+# depot 581332 the Windows content (4,926,801,039); the borrowed Linux Steam
+# library depot 1006 from app 1007 adds 111,284,048, so a Linux install measures
+# 5,024,629,281 bytes - the figure the catalogue row carries. The game itself is
+# app 581320; the depot is fetched anonymously, which the vendor's updates file
+# does with SteamUpdateAnonymousLogin=True.
+steam:
+  app_id: 581330
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 581330 }
+  # The bindings write Game.ini before the server has ever run, so the config
+  # directory the engine would create on its first start is made here.
+  - { type: mkdir, path: Insurgency/Saved/Config/LinuxServer, platforms: [linux-amd64] }
+  - { type: mkdir, path: Insurgency/Saved/Config/WindowsServer, platforms: [windows-amd64] }
+update:
+  - { type: steamcmd, app_id: 581330, validate: true }
+
+runtime:
+  executable: Insurgency/Binaries/Linux/InsurgencyServer-Linux-Shipping
+  # The Windows depot carries the same server under Win64; the community
+  # template's App.ExecutableWin names this path.
+  windows_executable: Insurgency/Binaries/Win64/InsurgencyServer-Win64-Shipping.exe
+  # The engine resolves Insurgency/Saved against the directory the process
+  # starts in, which is the install root the depot wrote.
+  working_dir: .
+  args:
+    # The travel URL: map, scenario, lighting, mode, listing name, player cap
+    # and join password, all in the one argument the server parses first. Every
+    # value is a module variable; the server refuses to start on a map without a
+    # scenario that ships for it, which is why both are required rather than
+    # defaulted to an empty "random" choice.
+    - "{{ .map }}?Scenario={{ .scenario }}?Lighting={{ .lighting }}?Game={{ .game_mode }}?Hostname={{ .server_name }}?MaxPlayers={{ .max_players }}?password={{ .join_password }}"
+    - "-Port={{ .game_port }}"
+    # The socket Steam queries the server on for its player list.
+    - "-QueryPort={{ .query_port }}"
+    # -Rcon turns the listener on; without it the port and password below are
+    # read but nothing binds. The password is the one the console uses.
+    - "-Rcon"
+    - "-RconPassword={{ .rcon_password }}"
+    - "-RconListenPort={{ .rcon_port }}"
+    # Without -log the Unreal log stays in the engine's own device and the
+    # panel's console sees nothing, including the readiness line below.
+    - "-log"
+  env:
+    # The server initialises the Steam client as the game app, not as the Tool.
+    SteamAppId: "581320"
+    # The depot carries the Steam client library at the install root and in
+    # linux64/; the binary sits three directories down, so both are named.
+    LD_LIBRARY_PATH: "{{ .install_dir }}:{{ .install_dir }}/linux64"
+  stop:
+    # The engine installs a Unix signal handler that shuts the world down on
+    # SIGTERM; the timeout leaves room for it to flush.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # The game's own numbers as the vendor template ships them: 27102/udp for game
+  # traffic and 27131/udp for Steam queries - both unusual defaults, chosen by
+  # the developers into a range that does not collide with a Source server -
+  # and 27015/tcp for RCON.
+  - { key: game, label: Game, protocol: udp, default: 27102 }
+  - { key: query, label: Steam query, protocol: udp, default: 27131 }
+  - { key: rcon, label: RCON, protocol: tcp, default: 27015 }
+
+variable_groups:
+  - name: Server listing
+  - name: Match
+  - name: Rules
+  - name: Access
+  - name: Mods
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server listing
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under, passed as Hostname in the travel URL.
+      It is a launch argument, not a Game.ini key, so it carries no file
+      binding. Read by the server browser on every start.
+    type: string
+    required: true
+    default: "Insurgency Sandstorm Server"
+    group: Server listing
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\\\x00\r\n]+$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players the server admits at once, passed as MaxPlayers in the
+      travel URL. Thirty-two is the vendor template's value and the game's
+      standard cap for a rented server; the server itself accepts up to the map's
+      own limit.
+    type: int
+    default: 32
+    group: Server listing
+    validation: { min: 1, max: 64 }
+
+  # ---------------------------------------------------------------------------
+  # Match
+  # ---------------------------------------------------------------------------
+  - key: map
+    label: Starting map
+    description: >-
+      The map the server starts on, first token of the travel URL. A map name is
+      the codename the game ships (`Citadel`, `Farmhouse`, `Town`, `Sinjar`,
+      `Ministry`, `Oilfield`, `PowerPlant`, `Precinct`, `Mountain`, `Tell`,
+      `Buhriz`, `Bab`, `Canyon`, `Gap`, `Compound`), without a package path.
+    type: string
+    required: true
+    default: Citadel
+    group: Match
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+  - key: scenario
+    label: Starting scenario
+    description: >-
+      The scenario the map starts with, passed as Scenario. The name encodes the
+      map, the mode and the side (`Scenario_Citadel_Checkpoint_Security`), and
+      it has to belong to the map above: the server logs a failure and exits on a
+      pairing that does not exist.
+    type: string
+    required: true
+    default: Scenario_Citadel_Checkpoint_Security
+    group: Match
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[A-Za-z0-9_\-]+$'
+
+  - key: game_mode
+    label: Game mode
+    description: >-
+      The rule set the server runs, passed as Game. The values here are the
+      mode tokens the game ships; Checkpoint is the co-op mode the game is known
+      for, the rest are the versus and training modes the same binary carries.
+    type: select
+    options:
+      - Checkpoint
+      - CheckpointHardcore
+      - CheckpointTutorial
+      - CaptureTheBase
+      - Domination
+      - Firefight
+      - Frontline
+      - Mission
+      - Occupy
+      - Operations
+      - Outpost
+      - Skirmish
+      - TeamDeathmatch
+    default: Checkpoint
+    group: Match
+
+  - key: lighting
+    label: Lighting
+    description: >-
+      Whether the map starts in daylight or at night, passed as Lighting. The
+      game's two values; Day is the empty token the vendor template sends when
+      the field is left alone, and Night is the one non-empty value.
+    type: select
+    options: [Day, Night]
+    default: Day
+    group: Match
+
+  # ---------------------------------------------------------------------------
+  # Rules
+  #
+  # Every key here is one entry in Insurgency/Saved/Config/LinuxServer/Game.ini,
+  # under the section the engine's own class names give. The file is sectioned,
+  # every boolean is spelled True or False, and the panel edits one key in place
+  # and leaves every key it does not declare exactly where the game wrote it.
+  # ---------------------------------------------------------------------------
+  - key: kill_feed
+    label: Kill feed
+    description: >-
+      Shows the kill feed to players. False is the game's own value in the mode
+      section, because a hardcore server hides it. Written to Game.ini as
+      bKillFeed under [/Script/Insurgency.INSGameMode].
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: Rules
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSGameMode
+      key: bKillFeed
+
+  - key: killer_info
+    label: Show who killed you
+    description: >-
+      Names the player who killed you on the death screen. True is the game's own
+      value. Written to Game.ini as bKillerInfo.
+    type: select
+    options: ["True", "False"]
+    default: "True"
+    group: Rules
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSGameMode
+      key: bKillerInfo
+
+  - key: team_kill_limit
+    label: Team kills before a kick
+    description: >-
+      How many team kills a player may commit before the server removes them.
+      Three is the game's own value. Written to Game.ini as TeamKillLimit.
+    type: int
+    default: 3
+    group: Rules
+    validation: { min: 0, max: 20 }
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSGameMode
+      key: TeamKillLimit
+
+  - key: team_kill_reduce_time
+    label: Seconds a team kill is remembered
+    description: >-
+      How long, in seconds, one team kill counts against the limit above; ninety
+      is the game's own value. Written to Game.ini as TeamKillReduceTime.
+    type: int
+    default: 90
+    group: Rules
+    unit: seconds
+    validation: { min: 0, max: 3600 }
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSGameMode
+      key: TeamKillReduceTime
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Whether players can damage their own team. True is the game's own value.
+      Written to Game.ini as bAllowFriendlyFire under
+      [/Script/Insurgency.INSMultiplayerMode].
+    type: select
+    options: ["True", "False"]
+    default: "True"
+    group: Rules
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSMultiplayerMode
+      key: bAllowFriendlyFire
+
+  - key: friendly_fire_modifier
+    label: Friendly fire damage
+    description: >-
+      The fraction of a weapon's damage a friendly hit deals; 0.2 is the game's
+      own value, so a teammate takes a fifth of the damage. Written to Game.ini
+      as FriendlyFireModifier. It is a float in the file, which this panel's int
+      and string types cannot both round-trip, so the value is a string.
+    type: string
+    default: "0.2"
+    group: Rules
+    validation:
+      pattern: '^(0(\.[0-9]+)?|1(\.0+)?)$'
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSMultiplayerMode
+      key: FriendlyFireModifier
+
+  - key: auto_balance
+    label: Auto-balance teams
+    description: >-
+      Moves players to keep the two teams even. True is the game's own value.
+      Written to Game.ini as bAutoBalanceTeams.
+    type: select
+    options: ["True", "False"]
+    default: "True"
+    group: Rules
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSMultiplayerMode
+      key: bAutoBalanceTeams
+
+  - key: round_limit
+    label: Rounds per match
+    description: >-
+      How many rounds a match runs before the map ends; three is the game's own
+      value. Written to Game.ini as RoundLimit.
+    type: int
+    default: 3
+    group: Rules
+    validation: { min: 1, max: 20 }
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSMultiplayerMode
+      key: RoundLimit
+
+  - key: win_limit
+    label: Rounds needed to win
+    description: >-
+      How many rounds a side has to win to take the match; one is the game's own
+      value. Written to Game.ini as WinLimit.
+    type: int
+    default: 1
+    group: Rules
+    validation: { min: 1, max: 10 }
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSMultiplayerMode
+      key: WinLimit
+
+  - key: round_time
+    label: Round time
+    description: >-
+      Seconds a round may last; 1080 is the game's own value. Written to Game.ini
+      as RoundTime.
+    type: int
+    default: 1080
+    group: Rules
+    unit: seconds
+    validation: { min: 60, max: 7200 }
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSMultiplayerMode
+      key: RoundTime
+
+  - key: idle_limit
+    label: Idle kick
+    description: >-
+      Seconds a player may stand idle before the server removes them; 150 is the
+      game's own value. Written to Game.ini as IdleLimit.
+    type: int
+    default: 150
+    group: Rules
+    unit: seconds
+    validation: { min: 0, max: 1800 }
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSMultiplayerMode
+      key: IdleLimit
+
+  - key: minimum_players
+    label: Players before a round starts
+    description: >-
+      How many players must be present for the round timer to run; one is the
+      game's own value. Written to Game.ini as MinimumPlayers.
+    type: int
+    default: 1
+    group: Rules
+    validation: { min: 1, max: 32 }
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSMultiplayerMode
+      key: MinimumPlayers
+
+  - key: bots
+    label: Bots
+    description: >-
+      Whether the server fills empty slots with bots. False is the game's own
+      value. Written to Game.ini as bBots.
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: Rules
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSMultiplayerMode
+      key: bBots
+
+  - key: bot_quota
+    label: Bots per team
+    description: >-
+      How many bots the server adds per team when bots are on; five is the
+      game's own value. Written to Game.ini as BotQuota.
+    type: int
+    default: 5
+    group: Rules
+    validation: { min: 0, max: 32 }
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSMultiplayerMode
+      key: BotQuota
+
+  - key: maximum_supply
+    label: Maximum supply points
+    description: >-
+      The most supply points a player may bank during a round; fifteen is the
+      game's own value. Written to Game.ini as MaximumSupply.
+    type: int
+    default: 15
+    group: Rules
+    validation: { min: 0, max: 100 }
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSMultiplayerMode
+      key: MaximumSupply
+
+  - key: map_voting
+    label: Map voting
+    description: >-
+      Lets players vote for the next map between rounds. True is the game's own
+      value. Written to Game.ini as bMapVoting.
+    type: select
+    options: ["True", "False"]
+    default: "True"
+    group: Rules
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSMultiplayerMode
+      key: bMapVoting
+
+  - key: third_person_spectate
+    label: Third-person spectating
+    description: >-
+      Lets a dead player watch the round from outside the killer's eyes. False is
+      the game's own value. Written to Game.ini as bAllowThirdPersonSpectate.
+    type: select
+    options: ["True", "False"]
+    default: "False"
+    group: Rules
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Game.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Game.ini}
+      format: ini
+      section: /Script/Insurgency.INSMultiplayerMode
+      key: bAllowThirdPersonSpectate
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player types to join, passed as password in the travel URL and
+      masked by the panel. Empty leaves the server open. It is not the RCON
+      password.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^"\\\x00\r\n]*$'
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password the panel's Source RCON console sends to the server, passed as
+      -RconPassword and masked by the panel. The server reads it from the launch
+      line, not from Game.ini, so it is required: an empty value would open the
+      admin console to anyone who can reach the port.
+    type: password
+    required: true
+    group: Access
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[^"\\\x00\r\n ]+$'
+
+  # ---------------------------------------------------------------------------
+  # Mods
+  #
+  # The server downloads its own mod content from mod.io; the panel never
+  # fetches an item. Two Engine.ini keys are what it needs before it will:
+  # the read token an operator generates on mod.io and the terms flag beside
+  # it. The active list is Insurgency/Config/Server/Mods.txt, which the mods
+  # block below reads as a line list.
+  # ---------------------------------------------------------------------------
+  - key: modio_access_token
+    label: mod.io access token
+    description: >-
+      The read-only OAuth token the server presents to mod.io, written as
+      AccessToken under [/Script/ModKit.ModIOClient] in Engine.ini. Generate it
+      on mod.io: API Access, then Create Token with read access. Empty leaves
+      the game unable to download any mod id, so a server with no mods can
+      leave it blank. Masked by the panel.
+    type: password
+    group: Mods
+    validation:
+      max_length: 256
+      pattern: '^[^"\x00\r\n ]*$'
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Engine.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Engine.ini}
+      format: ini
+      section: /Script/ModKit.ModIOClient
+      key: AccessToken
+      write_only: true
+
+  - key: modio_terms
+    label: Accept the mod.io terms
+    description: >-
+      Records that the operator accepted mod.io's terms of use, written as
+      bHasUserAcceptedTerms in the same Engine.ini section. The game refuses to
+      talk to mod.io without it, and the vendor documentation requires it
+      beside the token. True is what a server that uses mods needs.
+    type: select
+    options: ["True", "False"]
+    default: "True"
+    group: Mods
+    file:
+      path: Insurgency/Saved/Config/LinuxServer/Engine.ini
+      paths: {windows-amd64: Insurgency/Saved/Config/WindowsServer/Engine.ini}
+      format: ini
+      section: /Script/ModKit.ModIOClient
+      key: bHasUserAcceptedTerms
+
+# The server loads its own mods and nothing is injected into it. There is no
+# mod.io provider in the schema, so the block declares no store: naming the
+# workshop provider would offer a store holding none of this game's content.
+#
+# The active list is Insurgency/Config/Server/Mods.txt: bare mod.io ids, one per
+# line, with no section and no key. `mode: list` with `format: lines` addresses
+# the whole file, and `lines.comment: ";"` reads the note the game's own guides
+# put beside an id (`2650869; Sandstorm 1944`): the id is the text before the
+# marker, and the note stays on the entry's line when the entry moves. A line
+# that is only a note keeps its place and is not an entry. Insurgency/Config/
+# Server/Admins.txt and MapCycle.txt are the same keyless shape; neither is a
+# mod list, so neither is declared here.
+#
+# -Mods on the launch line turns the subsystem on. It is left to the instance's
+# extra arguments rather than argued into runtime.args: an argument element is a
+# value the panel renders, and whether the switch belongs on the line depends on
+# the list being non-empty, which no module variable carries. -ModList names a
+# different file and -CmdModList takes the ids inline; this module edits the
+# default file, so neither is needed.
+#
+# The store is the game's mod.io catalogue. The game id is 254 — mod.io's own
+# numbering, unrelated to the Steam app id (581330 for the server Tool, 581320
+# for the game). 254 is stated by the game's mod.io upload guide ("The Game ID
+# is 254, which is the id for Insurgency: Sandstorm on modio") and by the
+# game's own local cache directory, `%localappdata%\mod.io\254\`, which the
+# client and the server both write. A package's id is the mod.io mod id these
+# `Mods.txt` lines hold, so an installed package's id can be written into the
+# list unchanged. The store answers once an operator configures a matching
+# `modio` source with the game id and the API key mod.io issues.
+mods:
+  loader: none
+  sources:
+    - provider: modio
+      game_id: 254
+  activation:
+    mode: list
+    file: Insurgency/Config/Server/Mods.txt
+    format: lines
+    lines:
+      comment: ";"
+
+health:
+  # Readiness is the session line the server prints once the world is up: the
+  # sockets are bound well before it, so a probe alone would report a server that
+  # is not yet accepting players. The pattern is the vendor template's own
+  # AppReadyRegex, whose anchored Result: (1) is the success branch.
+  type: none
+  log_pattern: 'LogSession: Display: OnCreateSessionComplete:.*Result: \(1\)$'
+  interval: 1s
+  ready_timeout: 10m
+
+console:
+  # The server speaks Source RCON on the port passed as -RconListenPort with the
+  # password passed as -RconPassword. Both come from this module, so the number
+  # the panel opened and the number the game binds cannot drift.
+  mode: rcon
+  rcon:
+    port_key: rcon
+    password_variable: rcon_password
+
+backup:
+  # The depot is re-downloadable; what an operator cannot get back is the
+  # settings the panel edits.
+  include:
+    # The parent covers whichever platform directory this host has (LinuxServer
+    # or WindowsServer); the other platform's copy is absent and skipped.
+    - Insurgency/Saved/Config
+    - Insurgency/Config
+  exclude:
+    - Insurgency/Saved/Logs

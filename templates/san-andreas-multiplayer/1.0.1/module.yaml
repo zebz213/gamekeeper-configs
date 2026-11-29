@@ -1,0 +1,452 @@
+schema: 1
+id: san-andreas-multiplayer
+name: San Andreas Multiplayer
+version: 1.0.1
+homepage: https://www.sa-mp.com/
+description: >-
+  San Andreas Multiplayer (SA-MP) is the original multiplayer modification for
+  Grand Theft Auto - San Andreas: a dedicated server that runs Pawn gamemodes
+  and admits the retail game's client. The published Linux server is a 32-bit
+  x86 program, so the module declares the host's i386 runtime and the panel
+  reports the missing loader and libraries instead of the kernel's "cannot
+  execute". Every operator setting is one `key value` line in server.cfg, a
+  space-separated file with no quoting and no sections; the module binds each
+  key in place, so an undeclared line and the operator's own additions survive
+  a save. The shipped tarball carries the server, the gamemodes, the
+  filterscripts and the scriptfiles directory an operator builds on.
+platforms: [linux-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    SA-MP publishes an x86 Linux tarball and an x86 Windows installer only; the
+    project is closed and added no arm64 build. An arm64 Linux host would need
+    a 32-bit x86 emulation layer this module does not declare.
+
+# Facts cross-checked against the community AMP template set (MIT) at
+# 93c2d1da8aeb7e482b41f6d66f67ecaadbf38cd0, 2026-11-17: the catalogue records
+# no set for this title (AMP runs it under its generic module), so the
+# provenance is the vendor's own archive and the settings reference shipped in
+# it (samp03/README).
+#
+# Measured on 2026-11-19: samp037svr_R2-1.tar.gz is 1,539,725 bytes, sha256
+# f8ead0b15683fc34f13a7a84ba9ea7252b17c5e3161d8255364e1abedd697a53; it holds
+# one samp03/ tree of 97 files and 3,707,890 bytes, with samp03svr, samp-npc and
+# announce all ELF 32-bit LSB i386 programs whose interpreter is
+# /lib/ld-linux.so.2. samp03svr's NEEDED list is libdl.so.2, libpthread.so.0,
+# libstdc++.so.6, libm.so.6, libgcc_s.so.1 and libc.so.6.
+install:
+  - type: download
+    url: "https://files.samp-sc.com/samp037svr_R2-1.tar.gz"
+    path: .dist/samp-server.tar.gz
+    sha256: "f8ead0b15683fc34f13a7a84ba9ea7252b17c5e3161d8255364e1abedd697a53"
+  - type: extract
+    archive: .dist/samp-server.tar.gz
+    # The archive's own samp03/ wrapper goes, so server.cfg sits beside
+    # samp03svr and the directories its gamemodes name, which is the layout the
+    # server's README documents.
+    path: .
+    strip_components: 1
+    remove_archive: true
+update:
+  # The same two steps against the same pinned release. A file the archive
+  # carries is replaced; an operator's own gamemode, filterscript or
+  # scriptfile stays, because no step in the vocabulary removes one.
+  - type: download
+    url: "https://files.samp-sc.com/samp037svr_R2-1.tar.gz"
+    path: .dist/samp-server.tar.gz
+    sha256: "f8ead0b15683fc34f13a7a84ba9ea7252b17c5e3161d8255364e1abedd697a53"
+  - type: extract
+    archive: .dist/samp-server.tar.gz
+    path: .
+    strip_components: 1
+    remove_archive: true
+
+runtime:
+  # The archive's own binary, at the root the extract step flattens to.
+  executable: samp03svr
+  # samp03svr reads server.cfg and resolves gamemodes/, filterscripts/,
+  # scriptfiles/ and npcmodes/ against its working directory.
+  working_dir: .
+  args: []
+  stop:
+    # The server has no graceful-shutdown handler; scripts save their own data
+    # as they go and SIGTERM ends the process. The timeout only covers a
+    # process that stopped answering.
+    signal: SIGTERM
+    timeout: 15s
+  # Not measured on a running server. The budget covers loading the first
+  # gamemode and opening the network before a process is called running.
+  ready_delay: 10s
+
+# The server is an i386 program and the host has no 32-bit runtime until the
+# module's declaration is satisfied: the panel checks /lib/ld-linux.so.2 plus
+# the i386 libstdc++ and libatomic after an install and before every start, and
+# refuses with the exact package command when one is missing. It adds no launch
+# wrapper; the executable above is the program.
+runtimes:
+  - kind: linux32
+
+ports:
+  # One UDP socket: game connections, the query protocol and RCON all arrive on
+  # the port key in server.cfg. There is no second TCP listener.
+  - { key: game, label: "Game, query and RCON", protocol: udp, default: 7777 }
+
+console:
+  # The server's console reads commands from standard input and prints its
+  # output to stdout; its own help lists the command and variable sets. RCON is
+  # the other path, for an operator's own client.
+  mode: stdin
+
+health:
+  # No probe: the query protocol is SA-MP's own, not A2S, and the server has no
+  # status endpoint. No readiness line is claimed — the boot output is known
+  # from the binary but none was measured on a running server here. A process
+  # that survives ready_delay counts as running.
+  type: none
+
+backup:
+  # What an operator cannot re-create: the settings, the Pawn gamemodes and
+  # filterscripts, the scriptfiles they write, the NPC modes and any plugin.
+  # The program and the stock content come back with the pinned archive.
+  include:
+    - server.cfg
+    - gamemodes
+    - filterscripts
+    - npcmodes
+    - scriptfiles
+    - plugins
+
+# SA-MP loads gamemodes and filterscripts from server.cfg's own lists, and
+# plugins from a plugins directory named there. The lists are space-separated
+# values the module declares as settings (gamemode0, filterscripts), so an
+# operator edits them in the form; there is no separate ordered activation file
+# for a mods block to read or write. The module declares the manual store.
+mods:
+  loader: none
+  sources:
+    - provider: manual
+
+variable_groups:
+  - name: Server
+  - name: Game
+  - name: Network
+  - name: Administration
+  - name: Logging
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      The name the server is listed under in the SA-MP browser. The server's
+      own buffer is 256 characters and a longer value is truncated. Written to
+      server.cfg as hostname; a value with spaces is written exactly as typed,
+      because this file has no quoting.
+    type: string
+    required: true
+    default: SA-MP server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 256
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: server.cfg, format: space, key: hostname }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      How many players may connect at once. The server allows 1 to 1000 and
+      ships 50 in its own example file. Written to server.cfg as maxplayers.
+    type: int
+    default: 50
+    group: Server
+    validation:
+      min: 1
+      max: 1000
+    file: { path: server.cfg, format: space, key: maxplayers }
+
+  - key: max_npc
+    label: NPC slots
+    description: >-
+      How many of the player slots NPCs may occupy. 0 is the shipped value and
+      reserves none. Written to server.cfg as maxnpc.
+    type: int
+    default: 0
+    group: Server
+    validation:
+      min: 0
+      max: 1000
+    file: { path: server.cfg, format: space, key: maxnpc }
+
+  - key: server_port
+    label: Port
+    description: >-
+      The UDP socket for game connections, the query protocol and RCON.
+      Written to server.cfg as port; the panel allocates it.
+    type: int
+    group: Server
+    port: game
+    file: { path: server.cfg, format: space, key: port }
+
+  # ---------------------------------------------------------------------------
+  # Game
+  # ---------------------------------------------------------------------------
+  - key: gamemode
+    label: Gamemode
+    description: >-
+      The first gamemode the server loads, as the file name under gamemodes/
+      without its .amx extension, followed by how many times it repeats before
+      the rotation moves on. The shipped example is `grandlarc 1`. Written to
+      server.cfg as gamemode0.
+    type: string
+    required: true
+    default: grandlarc 1
+    group: Game
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[A-Za-z0-9_]+( [0-9]+)?$'
+    file: { path: server.cfg, format: space, key: gamemode0 }
+
+  - key: filterscripts
+    label: Filterscripts
+    description: >-
+      The filterscripts loaded alongside the gamemode, as file names under
+      filterscripts/ without .amx, separated by spaces. The shipped example is
+      `base gl_actions gl_property gl_realtime`. Written to server.cfg as
+      filterscripts; the server loads them in the order written.
+    type: string
+    required: true
+    default: base gl_actions gl_property gl_realtime
+    group: Game
+    validation:
+      min_length: 1
+      max_length: 512
+      pattern: '^[A-Za-z0-9_ \-]+$'
+    file: { path: server.cfg, format: space, key: filterscripts }
+
+  - key: stream_distance
+    label: Entity streaming distance
+    description: >-
+      How far from a player the server streams in objects, vehicles and other
+      entities, in the game's world units. The shipped example is 300.0; the
+      server's own documentation allows 50.0 to 400.0. Higher values show more
+      of the world at the cost of bandwidth.
+    type: string
+    default: "300.0"
+    group: Game
+    validation:
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    file: { path: server.cfg, format: space, key: stream_distance }
+
+  - key: stream_rate
+    label: Entity streaming interval (ms)
+    description: >-
+      How often the server rechecks which entities each player can see, in
+      milliseconds. 1000 is the shipped example; the server allows 500 to 5000.
+      Lowering it costs CPU per player.
+    type: int
+    default: 1000
+    group: Game
+    validation:
+      min: 500
+      max: 5000
+    file: { path: server.cfg, format: space, key: stream_rate }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------
+  - key: announce
+    label: Announce to the Internet list
+    description: >-
+      Whether the server registers with SA-MP's Internet server list, where the
+      game's browser finds it. Off is the shipped example's value and keeps the
+      server reachable only by address.
+    type: bool
+    default: false
+    group: Network
+    file: { path: server.cfg, format: space, key: announce }
+
+  - key: query
+    label: Answer server queries
+    description: >-
+      Whether the server answers the query protocol that fills in its listing:
+      hostname, gamemode, player count and ping. On is the shipped example's
+      value; Off leaves the entry showing only what the list already knows.
+    type: bool
+    default: true
+    group: Network
+    file: { path: server.cfg, format: space, key: query }
+
+  - key: lan_mode
+    label: LAN mode
+    description: >-
+      Tunes the network for a local link and keeps the server off the Internet
+      list. Off is the shipped example's value and the right one for a public
+      server.
+    type: bool
+    default: false
+    group: Network
+    file: { path: server.cfg, format: space, key: lanmode }
+
+  - key: onfoot_rate
+    label: On-foot update rate
+    description: >-
+      How often, in milliseconds, a client updates the server while on foot.
+      40 is the shipped example's value; a lower number means smoother movement
+      and more traffic per player.
+    type: int
+    default: 40
+    group: Network
+    validation:
+      min: 0
+      max: 1000
+    file: { path: server.cfg, format: space, key: onfoot_rate }
+
+  - key: incar_rate
+    label: In-vehicle update rate
+    description: >-
+      How often, in milliseconds, a client updates the server while in a
+      vehicle. 40 is the shipped example's value; a lower number means smoother
+      driving and more traffic per player.
+    type: int
+    default: 40
+    group: Network
+    validation:
+      min: 0
+      max: 1000
+    file: { path: server.cfg, format: space, key: incar_rate }
+
+  - key: weapon_rate
+    label: Weapon update rate
+    description: >-
+      How often, in milliseconds, a client updates the server while aiming or
+      firing. 40 is the shipped example's value; a lower number means more
+      accurate shots and more traffic per player.
+    type: int
+    default: 40
+    group: Network
+    validation:
+      min: 0
+      max: 1000
+    file: { path: server.cfg, format: space, key: weapon_rate }
+
+  - key: player_timeout
+    label: Player timeout (ms)
+    description: >-
+      How long a client may send nothing before the server drops it, in
+      milliseconds. The server's shipped value is 10000. Raising it tolerates a
+      lossy link at the cost of holding a dead slot longer.
+    type: int
+    default: 10000
+    group: Network
+    validation:
+      min: 0
+      max: 600000
+    file: { path: server.cfg, format: space, key: playertimeout }
+
+  - key: messages_limit
+    label: Messages per second
+    description: >-
+      How many messages one client may send per second before the server acts
+      on the flood. The server's shipped value is 500; 0 removes the limit.
+    type: int
+    default: 500
+    group: Network
+    validation:
+      min: 0
+      max: 100000
+    file: { path: server.cfg, format: space, key: messageslimit }
+
+  - key: acks_limit
+    label: Acknowledgement limit
+    description: >-
+      The number of unacknowledged packets a connection may accumulate before
+      it is treated as a flood. The server's shipped value is 3000; 0 removes
+      the limit. Lowering it is a decision for a server under attack.
+    type: int
+    default: 3000
+    group: Network
+    validation:
+      min: 0
+      max: 100000
+    file: { path: server.cfg, format: space, key: ackslimit }
+
+  # ---------------------------------------------------------------------------
+  # Administration
+  # ---------------------------------------------------------------------------
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      The password an RCON client and the in-game `login` command send. A
+      server without one refuses remote administration, so it is required.
+      Written to server.cfg as rcon_password in clear text; the panel masks the
+      field but the file on the host is readable.
+    type: password
+    required: true
+    group: Administration
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: server.cfg, format: space, key: rcon_password, write_only: true }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      The password a player must type to connect. Write 0 for none, which is
+      the server's own way of spelling an open server and the default; any
+      other value is the password. Written to server.cfg as password.
+    type: string
+    required: true
+    default: "0"
+    group: Administration
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^(0|[^\s#]+)$'
+    file: { path: server.cfg, format: space, key: password }
+
+  - key: web_url
+    label: Website
+    description: >-
+      The address shown beside the server in the browser. Written to server.cfg
+      as weburl. The server cuts a line at the first `//`, so an address is
+      written without a scheme — www.example.com, not https://www.example.com —
+      and the panel refuses a value with a slash pair rather than storing one
+      the server would truncate.
+    type: string
+    required: true
+    default: www.sa-mp.com
+    group: Administration
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[^\s#]+$'
+    file: { path: server.cfg, format: space, key: weburl }
+
+  # ---------------------------------------------------------------------------
+  # Logging
+  # ---------------------------------------------------------------------------
+  - key: chat_logging
+    label: Log chat
+    description: >-
+      Whether player chat is written to the server's log. On is the server's
+      shipped value; Off keeps chat out of the file. Written to server.cfg as
+      chatlogging.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: server.cfg, format: space, key: chatlogging }
+
+  - key: timestamp
+    label: Timestamp log lines
+    description: >-
+      Whether each log line carries a timestamp. On is the server's shipped
+      value; Off writes the bare message. Written to server.cfg as timestamp.
+    type: bool
+    default: true
+    group: Logging
+    file: { path: server.cfg, format: space, key: timestamp }

@@ -1,0 +1,256 @@
+schema: 1
+id: tmodloader-legacy-and-1-4
+name: tModLoader
+version: 1.0.1
+homepage: https://www.tmodloader.net/
+description: >-
+  tModLoader dedicated server for Terraria 1.4.4, from the project's own tagged
+  GitHub release rather than the Steam app: the release zip carries the patched
+  Terraria content, the native libraries for every desktop platform and the
+  start scripts, and it does not need a Steam account or a copy of the game. The
+  build is framework-dependent .NET 8, so the module installs the runtime beside
+  it and launches tModLoader.dll through the runtime's muxer. The server reads
+  serverconfig.txt (a flat key=value file the module binds) and takes the world,
+  its size and the player count on the launch line. Without -world the server
+  prints its world menu and waits on standard input, so a fresh unattended
+  instance passes -world with -autocreate and builds its first world instead of
+  prompting.
+platforms: [linux-amd64, windows-amd64]
+
+# The release carries native libraries for every desktop platform, but Microsoft's
+# arm64 runtime would be a third pinned download and no arm64 host has rendered
+# or run this module.
+arm64:
+  status: unsupported
+  notes: >-
+    tModLoader publishes one platform-free zip and .NET ships an arm64 runtime,
+    but no arm64 host has rendered or run this module.
+
+# Read from tModLoader/tModLoader releases on 2026-11-18: v2026.09.3.1 is the
+# newest tag and carries one tModLoader.zip for every desktop platform
+# (61,159,864 bytes). It unpacks flat (tModLoader.dll, Content/, Libraries/ with
+# Linux and Windows natives, start-tModLoaderServer.sh and .bat) and measures
+# 173,846,785 bytes.
+#
+# The build is framework-dependent: tModLoader.runtimeconfig.json asks for
+# net8.0 and the module pins 8.0.34, the newest 8.0 patch. The release ships no
+# apphost of its own, so the .NET muxer is the only launch path.
+#
+# The zip's launch scripts prompt for a Steam lobby on standard input, which an
+# unattended instance cannot answer; the module skips them and runs the
+# assembly directly with the same switches.
+install:
+  - type: download
+    url: "https://github.com/tModLoader/tModLoader/releases/download/v2026.09.3.1/tModLoader.zip"
+    path: .dist/tmodloader.zip
+    sha256: 5aaed81b245044286c3ade200f8bac9162ef932ee8ff11a31e05da49a186c07b
+  - type: extract
+    archive: .dist/tmodloader.zip
+    path: .
+  - type: download
+    url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/8.0.34/dotnet-runtime-8.0.34-linux-x64.tar.gz"
+    path: .dist/dotnet-runtime-linux-x64.tar.gz
+    sha256: eeeccf584ed7f114294eb8feec068f995573c9c2fe058294b5f46df46bbbd10c
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/dotnet-runtime-linux-x64.tar.gz
+    path: dotnet
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/8.0.34/dotnet-runtime-8.0.34-win-x64.zip"
+    path: .dist/dotnet-runtime-win-x64.zip
+    sha256: 7c605e2a187cb315d90b6b595358260443df863040d6c95597f8d8a2f2061786
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/dotnet-runtime-win-x64.zip
+    path: dotnet
+    platforms: [windows-amd64]
+
+update:
+  # A pinned build: an update re-fetches the same archives and re-extracts them.
+  # saves/ (worlds, mods, the enabled list and the player data) and
+  # serverconfig.txt are left alone.
+  - type: download
+    url: "https://github.com/tModLoader/tModLoader/releases/download/v2026.09.3.1/tModLoader.zip"
+    path: .dist/tmodloader.zip
+    sha256: 5aaed81b245044286c3ade200f8bac9162ef932ee8ff11a31e05da49a186c07b
+  - type: extract
+    archive: .dist/tmodloader.zip
+    path: .
+  - type: download
+    url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/8.0.34/dotnet-runtime-8.0.34-linux-x64.tar.gz"
+    path: .dist/dotnet-runtime-linux-x64.tar.gz
+    sha256: eeeccf584ed7f114294eb8feec068f995573c9c2fe058294b5f46df46bbbd10c
+    platforms: [linux-amd64]
+  - type: extract
+    archive: .dist/dotnet-runtime-linux-x64.tar.gz
+    path: dotnet
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/8.0.34/dotnet-runtime-8.0.34-win-x64.zip"
+    path: .dist/dotnet-runtime-win-x64.zip
+    sha256: 7c605e2a187cb315d90b6b595358260443df863040d6c95597f8d8a2f2061786
+    platforms: [windows-amd64]
+  - type: extract
+    archive: .dist/dotnet-runtime-win-x64.zip
+    path: dotnet
+    platforms: [windows-amd64]
+
+runtime:
+  # No apphost ships in the release: the muxer is the executable and the
+  # assembly is its first argument.
+  executable: dotnet/dotnet
+  windows_executable: dotnet/dotnet.exe
+  working_dir: .
+  env:
+    DOTNET_ROOT: "{{ .install_dir }}/dotnet"
+  args:
+    - tModLoader.dll
+    # -server runs the dedicated server rather than the client, whose graphics
+    # initialisation fails on a headless host (measured).
+    - -server
+    - -config
+    - serverconfig.txt
+    # Keeps every directory the server writes inside the instance: without it
+    # saves and mods go to the running user's home directory, where a backup
+    # cannot reach them and two instances share one set.
+    - -tmlsavedirectory
+    - saves
+    # -world is what makes the server start instead of printing its world menu
+    # and waiting on standard input (measured: without it the server sat at
+    # "Choose World:"); -autocreate builds the file when it does not exist.
+    - -world
+    - "saves/Worlds/{{ .world_name }}.wld"
+    - -worldname
+    - "{{ .world_name }}"
+    - -autocreate
+    - "{{ .world_size }}"
+    # No -seed: an empty value is not "a random seed" to this server, and a
+    # module-level seed default would hand every instance the same world.
+    # The player count and the port are on the launch line as well as in
+    # serverconfig.txt; both come from one panel value so they cannot drift.
+    - -players
+    - "{{ .max_players }}"
+    - -port
+    - "{{ .game_port }}"
+  stop:
+    # The server's own shutdown command is "exit" on standard input, which the
+    # panel's console carries. SIGTERM ends the process for a server that is not
+    # answering; the timeout covers a world save.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # Terraria's protocol is TCP; tModLoader is a patch of the same server, and
+  # the port is the launch line's -port.
+  - { key: game, label: Game, default: 7777, protocol: tcp }
+
+console:
+  # The server prints its world and player commands on standard output and
+  # reads the same commands, "exit" included, from standard input.
+  mode: stdin
+
+health:
+  # The listener opens after the world is loaded, and the server prints the
+  # listening line with the port in it. A first start generates a world first:
+  # a small world takes minutes on a modest host.
+  type: tcp
+  port_key: game
+  log_pattern: 'Listening on port'
+  ready_timeout: 15m
+
+backup:
+  # Worlds, mods, the enabled list, player data and the config the panel edits.
+  # The server build and the runtime come back with an install.
+  include: [saves, serverconfig.txt]
+  exclude: [tModLoader-Logs]
+
+variable_groups:
+  - name: World
+  - name: Server
+  - name: Access
+
+variables:
+  - key: world_name
+    label: World name
+    description: >-
+      Name of the world file and the name it lists under. The file is
+      saves/Worlds/<world name>.wld. Changing it on an existing instance starts
+      a new world, because the launch line asks for the new file.
+    type: string
+    required: true
+    default: World
+    group: World
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9 _-]+$'
+  - key: world_size
+    label: World size on creation
+    description: >-
+      Size of the world the first start generates: 1 small, 2 medium, 3 large.
+      It is read only when the world file is missing.
+    type: select
+    options: ["1", "2", "3"]
+    default: "2"
+    group: World
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, on the launch line as -players and written to
+      serverconfig.txt as maxplayers.
+    type: int
+    default: 8
+    group: Server
+    validation: { min: 1, max: 255 }
+    file: { path: serverconfig.txt, format: kvp, key: maxplayers }
+  - key: motd
+    label: Message of the day
+    description: Line the server shows when a player joins, written to serverconfig.txt as motd.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 200
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: serverconfig.txt, format: kvp, key: motd }
+  - key: language
+    label: Server language
+    description: >-
+      Language of the server's own messages, written to serverconfig.txt as
+      language. It is a Terraria language code such as en-US or de-DE.
+    type: string
+    default: en-US
+    group: Server
+    validation:
+      max_length: 16
+      pattern: '^[A-Za-z-]+$'
+    file: { path: serverconfig.txt, format: kvp, key: language }
+  - key: secure
+    label: Cheat protection
+    description: >-
+      Refuse the client features Terraria's server marks as cheats, written to
+      serverconfig.txt as secure: 1 on, 0 off.
+    type: select
+    options: ["0", "1"]
+    default: "1"
+    group: Access
+    file: { path: serverconfig.txt, format: kvp, key: secure }
+  - key: upnp
+    label: UPnP port forwarding
+    description: >-
+      Ask the router to forward the game port, written to serverconfig.txt as
+      upnp: 1 on, 0 off. A panel-managed host usually wants it off.
+    type: select
+    options: ["0", "1"]
+    default: "0"
+    group: Server
+    file: { path: serverconfig.txt, format: kvp, key: upnp }
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must enter to join, written to serverconfig.txt as
+      password. Empty leaves the server open.
+    type: password
+    group: Access
+    file: { path: serverconfig.txt, format: kvp, key: password, write_only: true }

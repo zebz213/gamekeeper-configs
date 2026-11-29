@@ -1,0 +1,872 @@
+schema: 1
+id: minecraft-java-edition
+name: Minecraft Java Edition
+version: 1.6.0
+description: >-
+  Minecraft Java Edition dedicated server, resolved from each publisher's own
+  metadata at creation. The operator chooses a Minecraft version, a server
+  software or modloader that version supports, and one of its builds; the panel
+  resolves the exact artifact, the Java release the version needs and the
+  launch line from Mojang, Paper, Folia, Purpur, Pufferfish, Leaf, Gale, Fabric,
+  Forge, NeoForge, Quilt or Arclight (the hybrid that carries a loader of its
+  own). Only versions with a server artifact are offered,
+  and Vanilla is the default. The build is a creation-time fact: changing the
+  Minecraft version is a new instance, while an update keeps the version and
+  loader and takes the newest build for them. Settings are the keys Minecraft
+  writes in its own server.properties, plus the EULA acceptance in eula.txt:
+  the file is the record, and the panel rewrites only the keys an operator
+  edits.
+platforms: [linux-amd64, windows-amd64]
+
+arm64:
+  status: unsupported
+  notes: >-
+    This module lists amd64 hosts only. Every build here runs on the JVM the
+    panel provisions for amd64; an arm64 host would need its own Java runtime
+    before this module could offer a variant, so a linux-arm64 deployment is
+    refused before anything downloads.
+
+# The runtimes this module's variants run on. Minecraft is one game with
+# several engines, and every one of them is a Java program. Which Java release
+# a build needs is a property of the Minecraft version, not of this file: the
+# resolver reads javaVersion.majorVersion from the version's own Mojang JSON
+# and the create provisions that JRE. The list here is every release the panel
+# can provision, so the resolver can name any of them.
+runtimes:
+  - kind: java
+    versions: [8, 11, 17, 21, 25]
+
+# Every build below declares its own mods block, because its builds are
+# different server software rather than one engine with several launch lines:
+# the Paper family reads jars straight from plugins/ through the Bukkit API,
+# and the four mod loaders read mods/ with their configuration in config/.
+# Vanilla loads neither, so it declares no block — a loader of none would name
+# a directory nothing reads.
+#
+# The bukkit builds and the four mod loaders declare the stores their jars come
+# from: Modrinth and CurseForge, the two catalogues Minecraft Java's plugins and
+# mods are published on. Modrinth is public and keyless; CurseForge is browsable
+# once the operator configures one source with the key they registered. Both are
+# one catalogue for every Minecraft release and loader, so the instance's own
+# game version and the block's loader narrow a search and choose a version:
+# without that a 1.21.1 Fabric server would be offered a project's newest 26.3
+# Forge jar. A jar from either store is deployed into the directory the loader
+# reads, exactly like a hand-placed one.
+variants:
+  # Vanilla is the default: it is Mojang's own server, needs no loader, and is
+  # the build a bug is reproduced on. Its resolver is the Mojang manifest and
+  # the per-version JSON, which name the server jar and the Java release. It
+  # declares no mods block: a loader of none would name a directory nothing
+  # reads, and vanilla loads no jar at all.
+  - id: vanilla
+    name: Vanilla
+    description: >-
+      The server Mojang publishes, with no plugins and no mod loader. Choose it
+      when the server must behave exactly like a single-player world or when a
+      bug has to be reproduced without a server implementation in the way.
+    default: true
+    runtime: { kind: java, resolve: true }
+    versions:
+      source: "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json"
+    resolver: { provider: mojang }
+
+  - id: paper
+    name: Paper
+    description: >-
+      Paper is a high-performance server built from the vanilla server with
+      plugin support. Choose it for a public server, for plugins, or when the
+      vanilla tick loop is the bottleneck.
+    runtime: { kind: java, resolve: true }
+    versions:
+      source: "https://fill.papermc.io/v3/projects/paper"
+    resolver: { provider: paper }
+    # Bukkit reads every jar in plugins/, and a plugin keeps its configuration
+    # in plugins/<PluginName>/, so this layout has no config directory.
+    mods:
+      loader: bukkit
+      plugin_dir: plugins
+      activation:
+        mode: folder
+      # The stores this build's plugins come from. Modrinth is public and
+      # keyless; CurseForge needs an operator key and names the game by its
+      # slug. The instance's Minecraft version and this block's bukkit loader
+      # narrow both catalogues to the plugin section, so the Mods view offers
+      # plugins for this server's release, not every release of every project.
+      sources:
+        - provider: modrinth
+        - provider: curseforge
+          community: minecraft
+    variables:
+      motd: "A Paper server"
+
+  # The Paper family. Every one of these is a Paper fork: the same Bukkit,
+  # Spigot and Paper plugin API, with the fork's own patches and, for Purpur
+  # and Leaf, an extra configuration API. They are server software, not mod
+  # loaders, so they sit in the same mutually exclusive list as Paper and the
+  # loaders below: an instance is exactly one of them.
+  - id: folia
+    name: Folia
+    description: >-
+      Folia is Paper's regionised server. It ticks the world in independent
+      regions, so one crowded farm no longer stalls the rest of the map, at the
+      cost of a different threading model: a plugin must schedule its work
+      through Folia's own scheduler, and most Bukkit plugins are not safe on
+      it. Choose it for a large server whose plugins are documented as
+      Folia-compatible. It provides the Bukkit, Spigot and Paper plugin API for
+      the parts Folia supports.
+    runtime: { kind: java, resolve: true }
+    versions:
+      source: "https://fill.papermc.io/v3/projects/folia"
+    resolver: { provider: folia }
+    mods:
+      loader: bukkit
+      plugin_dir: plugins
+      activation:
+        mode: folder
+      # The stores this build's plugins come from. Modrinth is public and
+      # keyless; CurseForge needs an operator key and names the game by its
+      # slug. The instance's Minecraft version and this block's bukkit loader
+      # narrow both catalogues to the plugin section, so the Mods view offers
+      # plugins for this server's release, not every release of every project.
+      sources:
+        - provider: modrinth
+        - provider: curseforge
+          community: minecraft
+    variables:
+      motd: "A Folia server"
+
+  - id: purpur
+    name: Purpur
+    description: >-
+      Purpur is a Paper fork that adds gameplay and configuration options on
+      top of Paper without changing the plugin API. Choose it for Paper's
+      performance and plugin support plus settings Paper does not expose. It
+      provides the Bukkit, Spigot and Paper plugin APIs and its own Purpur API.
+    runtime: { kind: java, resolve: true }
+    versions:
+      source: "https://api.purpurmc.org/v2/purpur"
+    resolver: { provider: purpur }
+    mods:
+      loader: bukkit
+      plugin_dir: plugins
+      activation:
+        mode: folder
+      # The stores this build's plugins come from. Modrinth is public and
+      # keyless; CurseForge needs an operator key and names the game by its
+      # slug. The instance's Minecraft version and this block's bukkit loader
+      # narrow both catalogues to the plugin section, so the Mods view offers
+      # plugins for this server's release, not every release of every project.
+      sources:
+        - provider: modrinth
+        - provider: curseforge
+          community: minecraft
+    variables:
+      motd: "A Purpur server"
+
+  - id: pufferfish
+    name: Pufferfish
+    description: >-
+      Pufferfish is a Paper fork tuned for large servers: entity handling and
+      asynchronous work are its focus. Choose it when a Paper server is
+      CPU-bound and its plugins are Paper-compatible. It provides the Bukkit,
+      Spigot and Paper plugin APIs.
+    runtime: { kind: java, resolve: true }
+    versions:
+      source: "https://ci.pufferfish.host/"
+    resolver: { provider: pufferfish }
+    mods:
+      loader: bukkit
+      plugin_dir: plugins
+      activation:
+        mode: folder
+      # The stores this build's plugins come from. Modrinth is public and
+      # keyless; CurseForge needs an operator key and names the game by its
+      # slug. The instance's Minecraft version and this block's bukkit loader
+      # narrow both catalogues to the plugin section, so the Mods view offers
+      # plugins for this server's release, not every release of every project.
+      sources:
+        - provider: modrinth
+        - provider: curseforge
+          community: minecraft
+    variables:
+      motd: "A Pufferfish server"
+
+  - id: leaf
+    name: Leaf
+    description: >-
+      Leaf is a Paper fork with its own performance work: async pathfinding,
+      entity tracking and region-file handling. It aims to stay compatible with
+      Spigot and Paper plugins and carries Purpur's configuration surface.
+      Choose it for a busy public server that wants Paper plugin compatibility.
+      It provides the Bukkit, Spigot and Paper plugin APIs.
+    runtime: { kind: java, resolve: true }
+    versions:
+      source: "https://api.github.com/repos/Winds-Studio/Leaf/releases"
+    resolver: { provider: leaf }
+    mods:
+      loader: bukkit
+      plugin_dir: plugins
+      activation:
+        mode: folder
+      # The stores this build's plugins come from. Modrinth is public and
+      # keyless; CurseForge needs an operator key and names the game by its
+      # slug. The instance's Minecraft version and this block's bukkit loader
+      # narrow both catalogues to the plugin section, so the Mods view offers
+      # plugins for this server's release, not every release of every project.
+      sources:
+        - provider: modrinth
+        - provider: curseforge
+          community: minecraft
+    variables:
+      motd: "A Leaf server"
+
+  - id: gale
+    name: Gale
+    description: >-
+      Gale is a Paper fork focused on performance and stability, with its own
+      patches for entity and chunk work. It keeps the Bukkit, Spigot and Paper
+      plugin API, so Paper plugins load. Choose it when a Paper server needs
+      more headroom without changing its plugins.
+    runtime: { kind: java, resolve: true }
+    versions:
+      source: "https://api.github.com/repos/GaleMC/Gale/releases"
+    resolver: { provider: gale }
+    mods:
+      loader: bukkit
+      plugin_dir: plugins
+      activation:
+        mode: folder
+      # The stores this build's plugins come from. Modrinth is public and
+      # keyless; CurseForge needs an operator key and names the game by its
+      # slug. The instance's Minecraft version and this block's bukkit loader
+      # narrow both catalogues to the plugin section, so the Mods view offers
+      # plugins for this server's release, not every release of every project.
+      sources:
+        - provider: modrinth
+        - provider: curseforge
+          community: minecraft
+    variables:
+      motd: "A Gale server"
+
+  - id: fabric
+    name: Fabric
+    description: >-
+      Fabric is a lightweight mod loader: it patches the vanilla server at
+      launch and loads mods from mods/. Choose it for a modded server that wants
+      fast updates after a Minecraft release.
+    runtime: { kind: java, resolve: true }
+    versions:
+      source: "https://meta.fabricmc.net/v2/versions/game"
+    resolver: { provider: fabric }
+    # A Fabric server reads the jars in mods/ and its mods' configuration in
+    # config/; the loader reads the whole directory, so there is no list.
+    mods:
+      loader: fabric
+      plugin_dir: mods
+      config_dir: config
+      activation:
+        mode: folder
+      sources:
+        - provider: modrinth
+        - provider: curseforge
+          community: minecraft
+    variables:
+      motd: "A Fabric server"
+
+  - id: forge
+    name: Forge
+    description: >-
+      Forge is the long-standing mod loader for large modpacks. Its server is
+      produced by Forge's own installer: the create resolves the recommended
+      build for the chosen Minecraft version, downloads that installer and runs
+      it with --installServer, and the installer patches the server and writes
+      the argument files this build's launch line reads.
+    runtime: { kind: java, resolve: true }
+    versions:
+      source: "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"
+    resolver: { provider: forge }
+    mods:
+      loader: forge
+      plugin_dir: mods
+      config_dir: config
+      activation:
+        mode: folder
+      sources:
+        - provider: modrinth
+        - provider: curseforge
+          community: minecraft
+    variables:
+      motd: "A Forge server"
+    # Forge's launch line is not the module's shared one: the server runs from
+    # the argument files its installer writes, and their path names both the
+    # Minecraft version and the Forge version. --port is how the allocation
+    # reaches the game: the server also reads server-port from
+    # server.properties, and an argument beats the file (measured on Forge
+    # 26.3: --port 25598 bound 25598 with server-port=25566 in the file).
+    args:
+      - -Xms512M
+      - "-Xmx{{ .memory_mb }}M"
+      - "@user_jvm_args.txt"
+      - "@libraries/net/minecraftforge/forge/{{ .game_version }}-{{ .loader_version }}/unix_args.txt"
+      - nogui
+      - --port
+      - "{{ .game_port }}"
+    windows_args:
+      - -Xms512M
+      - "-Xmx{{ .memory_mb }}M"
+      - "@user_jvm_args.txt"
+      - "@libraries/net/minecraftforge/forge/{{ .game_version }}-{{ .loader_version }}/win_args.txt"
+      - nogui
+      - --port
+      - "{{ .game_port }}"
+
+  - id: neoforge
+    name: NeoForge
+    description: >-
+      NeoForge is Forge's successor for Minecraft 1.20.2 and later, with its own
+      loader, API and installer. Choose it for a modern modpack that targets
+      NeoForge rather than Forge; the two are different loaders and a modpack
+      names one.
+    runtime: { kind: java, resolve: true }
+    versions:
+      source: "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge"
+    resolver: { provider: neoforge }
+    mods:
+      loader: neoforge
+      plugin_dir: mods
+      config_dir: config
+      activation:
+        mode: folder
+      sources:
+        - provider: modrinth
+        - provider: curseforge
+          community: minecraft
+    variables:
+      motd: "A NeoForge server"
+    args:
+      - -Xms512M
+      - "-Xmx{{ .memory_mb }}M"
+      - "@user_jvm_args.txt"
+      - "@libraries/net/neoforged/neoforge/{{ .loader_version }}/unix_args.txt"
+      - nogui
+      - --port
+      - "{{ .game_port }}"
+    windows_args:
+      - -Xms512M
+      - "-Xmx{{ .memory_mb }}M"
+      - "@user_jvm_args.txt"
+      - "@libraries/net/neoforged/neoforge/{{ .loader_version }}/win_args.txt"
+      - nogui
+      - --port
+      - "{{ .game_port }}"
+
+  - id: quilt
+    name: Quilt
+    description: >-
+      Quilt is a Fabric-compatible mod loader with its own loader and
+      installer. Quilt publishes no generated server launcher, so its installer
+      builds the server and writes quilt-server-launch.jar, which the launch
+      line below runs.
+    runtime: { kind: java, resolve: true }
+    versions:
+      source: "https://meta.quiltmc.org/v3/versions/game"
+    resolver: { provider: quilt }
+    mods:
+      loader: quilt
+      plugin_dir: mods
+      config_dir: config
+      activation:
+        mode: folder
+      sources:
+        - provider: modrinth
+        - provider: curseforge
+          community: minecraft
+    variables:
+      motd: "A Quilt server"
+    args:
+      - -Xms512M
+      - "-Xmx{{ .memory_mb }}M"
+      - -jar
+      - quilt-server-launch.jar
+      - nogui
+      - --port
+      - "{{ .game_port }}"
+
+  # The hybrid. Arclight is not a loader an operator combines with another: it
+  # is a server that runs Bukkit/Spigot plugins and one mod loader in the same
+  # process, so it belongs in this list as server software. Its build carries
+  # the loader, and the loader version is pinned by the build rather than
+  # chosen: 1.21.1 offers Forge, NeoForge and Fabric builds, 26.1.2 offers
+  # NeoForge and Fabric (its support-table Forge cell is "-"). The panel reads
+  # the pinned loader version from each build's release manifest and shows it
+  # in the build option, so the three controls stay honest without a fourth.
+  - id: arclight
+    name: Arclight
+    description: >-
+      Arclight is a hybrid server: it runs Bukkit/Spigot plugins and a mod
+      loader in one process. Choose it when a server needs plugins and mods
+      together. Its build fixes the loader (Forge, NeoForge or Fabric) and the
+      loader version; only Minecraft 1.21.1 and 26.1.2 are actively supported.
+    runtime: { kind: java, resolve: true }
+    versions:
+      source: "https://api.github.com/repos/IzzelAliz/Arclight/releases"
+    resolver: { provider: arclight }
+    # Arclight reads both directories, and a mods block names one of them. It
+    # manages plugins/: a Bukkit plugin loads on every Arclight build, while a
+    # jar in mods/ has to match the loader the build pins (Fabric, Forge or
+    # NeoForge), which a block fixed on the variant cannot name. Loader mods
+    # stay the operator's, placed in mods/ through the file manager.
+    mods:
+      loader: bukkit
+      plugin_dir: plugins
+      activation:
+        mode: folder
+      # The stores this build's plugins come from. Modrinth is public and
+      # keyless; CurseForge needs an operator key and names the game by its
+      # slug. The instance's Minecraft version and this block's bukkit loader
+      # narrow both catalogues to the plugin section, so the Mods view offers
+      # plugins for this server's release, not every release of every project.
+      sources:
+        - provider: modrinth
+        - provider: curseforge
+          community: minecraft
+    variables:
+      motd: "An Arclight server"
+
+runtime:
+  # Vanilla, Paper and Fabric write their engine to server.jar, so one
+  # platform-neutral argv covers those three. Forge, NeoForge and Quilt launch
+  # from files their installer writes and declare their own args above. The JVM
+  # is the one the panel provisioned for this instance: {{ .java }} renders to
+  # runtime/java-<release>-jre/bin/java (bin\java.exe on Windows), where the
+  # release is the one this Minecraft version's metadata names. The launch line
+  # therefore cannot drift onto whatever Java the host happens to have.
+  #
+  # --port is how the panel's allocation reaches the game. The server also
+  # reads server-port from server.properties, and an argument beats the file
+  # (measured on 26.3: --port 25598 bound that port with server-port=25566 in
+  # the file, and the property was not rewritten), so server-port is not bound
+  # and the allocated port is the only authority.
+  executable: "{{ .java }}"
+  windows_executable: "{{ .java }}"
+  args:
+    - -Xms512M
+    - "-Xmx{{ .memory_mb }}M"
+    - -jar
+    - server.jar
+    - nogui
+    - --port
+    - "{{ .game_port }}"
+  stop:
+    # Paper and vanilla both install a shutdown hook that saves the world and
+    # exits on SIGTERM. A large world takes longer than the default to flush.
+    signal: SIGTERM
+    timeout: 120s
+  ready_delay: 2s
+
+ports:
+  - { key: game, label: Game, default: 25565, protocol: tcp }
+
+# Java Edition is the one supported protocol whose first packet carries the
+# name the player typed. That lets one public listener own 25565 and route
+# survival.example.com and creative.example.com to different instances. The
+# gateway reads only the handshake and forwards it unchanged; the game keeps
+# its own authentication and version handling.
+gateway:
+  protocol: minecraft-java
+  port_key: game
+
+# The settings form's tabs, in the order they render. Every variable names one
+# of these; Performance is marked risky because a value there can keep the
+# server from starting (view-distance 32 on a small heap, or max-tick-time -1
+# with a hung world).
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Access
+  - name: Performance
+    risky: true
+
+variables:
+  # --- Server -------------------------------------------------------------
+  - key: accept_eula
+    label: Accept the Minecraft EULA
+    description: >-
+      The server refuses to start until eula.txt says true. Setting this is
+      your acceptance of https://aka.ms/MinecraftEULA. The panel writes the
+      key in the game's own eula.txt and leaves the rest of that file alone.
+    type: bool
+    default: false
+    group: Server
+    file: { path: eula.txt, format: properties, key: eula }
+  - key: motd
+    label: Message of the day
+    description: >-
+      The line players read in the server list. Each variant proposes its own
+      text; a value saved here replaces it.
+    type: string
+    default: A Minecraft Server
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 200
+      pattern: '^[^\x00\r\n]+$'
+    file: { path: server.properties, format: properties, key: motd }
+  - key: max_players
+    label: Maximum players
+    description: >-
+      How many players may be connected at the same time. An operator whose
+      permission group bypasses the limit can still join a full server.
+    type: int
+    default: 20
+    group: Server
+    validation: { min: 1, max: 500 }
+    file: { path: server.properties, format: properties, key: max-players }
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      Peaceful heals players and spawns no hostile mobs; hard turns on
+      starvation and the harshest damage rules.
+    type: select
+    default: easy
+    options: [peaceful, easy, normal, hard]
+    group: Server
+    file: { path: server.properties, format: properties, key: difficulty }
+  - key: gamemode
+    label: Game mode
+    description: The mode new players and respawning players start in.
+    type: select
+    default: survival
+    options: [survival, creative, adventure, spectator]
+    group: Server
+    file: { path: server.properties, format: properties, key: gamemode }
+  - key: force_gamemode
+    label: Force the game mode on join
+    description: >-
+      Put every player into the server's game mode when they join, instead of
+      the mode they were in when they left.
+    type: bool
+    default: false
+    group: Server
+    file: { path: server.properties, format: properties, key: force-gamemode }
+  - key: hardcore
+    label: Hardcore
+    description: >-
+      A hardcore world locks the difficulty and turns a dead player into a
+      spectator. The game records it in the world, so it applies when a world
+      is created, not to a world already under way.
+    type: bool
+    default: false
+    group: Server
+    file: { path: server.properties, format: properties, key: hardcore }
+  - key: level_name
+    label: World name
+    description: >-
+      The directory the world is stored in. The panel keeps it a plain
+      directory name, so the world stays inside the instance directory and the
+      backup includes it however it is renamed.
+    type: string
+    default: world
+    group: Server
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$'
+    file: { path: server.properties, format: properties, key: level-name }
+  - key: spawn_protection
+    label: Spawn protection
+    description: >-
+      Side length of the protected square around spawn, as 2x+1 blocks; only
+      operators may build there. Zero disables it.
+    type: int
+    default: 16
+    group: Server
+    validation: { min: 0, max: 1000 }
+    file: { path: server.properties, format: properties, key: spawn-protection }
+  - key: allow_flight
+    label: Allow flight
+    description: >-
+      Keep the server from kicking a player who is in the air. Survival
+      players cannot fly without a mod, and a mod that grants flight needs
+      this on.
+    type: bool
+    default: false
+    group: Server
+    file: { path: server.properties, format: properties, key: allow-flight }
+  - key: memory_mb
+    label: Java heap (MB)
+    description: >-
+      The maximum heap the JVM may use, passed as -Xmx. The process also needs
+      memory outside the heap, so leave the host room beyond this figure.
+    type: int
+    default: 2048
+    group: Server
+    validation: { min: 1024, max: 32768 }
+
+  # --- World --------------------------------------------------------------
+  - key: level_seed
+    label: World seed
+    description: >-
+      The seed for a new world. Blank picks a random one. The game records the
+      seed in the world, so changing it only matters when a world is created.
+    type: string
+    default: ""
+    group: World
+    validation: { max_length: 128, pattern: '^[^\x00\r\n]*$' }
+    file: { path: server.properties, format: properties, key: level-seed }
+  - key: level_type
+    label: World type
+    description: >-
+      The generator a new world is created with: minecraft:normal,
+      minecraft:flat, minecraft:large_biomes, minecraft:amplified, or a preset a
+      datapack adds. The game records it in the world, so it applies when a
+      world is created. The field is free text because the spelling follows the
+      release: 1.18 and older write default, flat, large_biomes and amplified
+      (1.12 and older in capitals), so the file's own value is what the panel
+      shows and saves.
+    type: string
+    default: minecraft:normal
+    group: World
+    validation: { max_length: 128, pattern: '^[^\x00\r\n]*$' }
+    file: { path: server.properties, format: properties, key: level-type }
+  - key: generate_structures
+    label: Generate structures
+    description: >-
+      Generate villages, temples and other structures in newly generated
+      chunks. Dungeons generate either way.
+    type: bool
+    default: true
+    group: World
+    file: { path: server.properties, format: properties, key: generate-structures }
+  - key: max_world_size
+    label: Maximum world border (blocks)
+    description: >-
+      How far the world border may be moved from the centre, in blocks. It caps
+      what the border commands can do; it does not shrink a world that already
+      reaches further.
+    type: int
+    default: 29999984
+    group: World
+    validation: { min: 1, max: 29999984 }
+    file: { path: server.properties, format: properties, key: max-world-size }
+  - key: pause_when_empty_seconds
+    label: Pause when empty
+    description: >-
+      Seconds without a player before the server pauses simulation. A negative
+      value keeps it running whether anyone is online or not.
+    type: int
+    default: 60
+    group: World
+    unit: seconds
+    validation: { min: -1, max: 86400 }
+    file: { path: server.properties, format: properties, key: pause-when-empty-seconds }
+
+  # --- Access -------------------------------------------------------------
+  - key: online_mode
+    label: Verify player accounts
+    description: >-
+      Ask Mojang to verify each connecting player. Turn it off only for a
+      server behind a proxy or on a private network: anyone can then join with
+      a client that was never authenticated.
+    type: bool
+    default: true
+    group: Access
+    file: { path: server.properties, format: properties, key: online-mode }
+  - key: white_list
+    label: Use the whitelist
+    description: >-
+      Only players on the whitelist may join, and operators are on it
+      automatically. Minecraft's own default is on, but a new instance has no
+      names on its list yet, so the panel's default leaves it off; turn it on
+      once the first operator is registered.
+    type: bool
+    default: false
+    group: Access
+    file: { path: server.properties, format: properties, key: white-list }
+  - key: enforce_whitelist
+    label: Enforce the whitelist on reload
+    description: >-
+      Kick players who are online but not on the whitelist after the server
+      reloads the list.
+    type: bool
+    default: false
+    group: Access
+    file: { path: server.properties, format: properties, key: enforce-whitelist }
+  - key: op_permission_level
+    label: Operator permission level
+    description: >-
+      The permission level /op grants: 4 is full control, 0 withholds every
+      management command.
+    type: int
+    default: 4
+    group: Access
+    validation: { min: 0, max: 4 }
+    file: { path: server.properties, format: properties, key: op-permission-level }
+  - key: function_permission_level
+    label: Function permission level
+    description: >-
+      The permission level a command inside a datapack function runs with.
+    type: int
+    default: 2
+    group: Access
+    validation: { min: 1, max: 4 }
+    file: { path: server.properties, format: properties, key: function-permission-level }
+  - key: enforce_secure_profile
+    label: Require a signed profile
+    description: >-
+      Refuse a player whose account has no Mojang-signed profile key. Turning
+      it off lets unsigned clients join, and their chat can no longer be
+      reported.
+    type: bool
+    default: true
+    group: Access
+    file: { path: server.properties, format: properties, key: enforce-secure-profile }
+  - key: prevent_proxy_connections
+    label: Refuse proxied connections
+    description: >-
+      Kick a player whose connection arrives from a different network than the
+      one the account's session server reports.
+    type: bool
+    default: false
+    group: Access
+    file: { path: server.properties, format: properties, key: prevent-proxy-connections }
+  - key: hide_online_players
+    label: Hide the player list
+    description: >-
+      Do not send the list of online players to clients asking for the server
+      status.
+    type: bool
+    default: false
+    group: Access
+    file: { path: server.properties, format: properties, key: hide-online-players }
+  - key: log_ips
+    label: Log player addresses
+    description: >-
+      Write players' IP addresses into the console log and the log files.
+    type: bool
+    default: true
+    group: Access
+    file: { path: server.properties, format: properties, key: log-ips }
+  - key: player_idle_timeout
+    label: Idle timeout (minutes)
+    description: >-
+      Minutes a player may idle before being kicked. Zero never kicks, and the
+      timer resets whenever the player acts.
+    type: int
+    default: 0
+    group: Access
+    validation: { min: 0, max: 1440 }
+    file: { path: server.properties, format: properties, key: player-idle-timeout }
+
+  # --- Performance --------------------------------------------------------
+  - key: view_distance
+    label: View distance
+    description: >-
+      Chunks sent to each client in every direction. Raising it costs
+      bandwidth and memory before it costs the CPU.
+    type: int
+    default: 10
+    group: Performance
+    validation: { min: 3, max: 32 }
+    file: { path: server.properties, format: properties, key: view-distance }
+  - key: simulation_distance
+    label: Simulation distance
+    description: >-
+      Chunks around a player that keep ticking: mobs, crops and redstone.
+      Usually the same as, or below, the view distance.
+    type: int
+    default: 10
+    group: Performance
+    validation: { min: 3, max: 32 }
+    file: { path: server.properties, format: properties, key: simulation-distance }
+  - key: entity_broadcast_range_percentage
+    label: Entity range (%)
+    description: >-
+      How far entities are sent to a client, as a percentage of the usual
+      range. Higher values send more entities and cost more bandwidth.
+    type: int
+    default: 100
+    group: Performance
+    validation: { min: 10, max: 1000 }
+    file: { path: server.properties, format: properties, key: entity-broadcast-range-percentage }
+  - key: max_tick_time
+    label: Watchdog tick limit
+    description: >-
+      The longest a single tick may take before the watchdog stops the server.
+      The default tolerates a badly loaded tick; -1 disables the watchdog and
+      leaves a hung server running.
+    type: int
+    default: 60000
+    group: Performance
+    unit: milliseconds
+    validation: { min: -1, max: 600000 }
+    file: { path: server.properties, format: properties, key: max-tick-time }
+  - key: network_compression_threshold
+    label: Compression threshold (bytes)
+    description: >-
+      Packets at least this large are compressed. -1 turns compression off and
+      0 compresses everything; a value below the network's packet size rarely
+      helps.
+    type: int
+    default: 256
+    group: Performance
+    validation: { min: -1, max: 65535 }
+    file: { path: server.properties, format: properties, key: network-compression-threshold }
+  - key: sync_chunk_writes
+    label: Synchronous chunk writes
+    description: >-
+      Write a chunk to disk before the server carries on. Turning it off is
+      faster and risks losing the newest chunks in a crash.
+    type: bool
+    default: true
+    group: Performance
+    file: { path: server.properties, format: properties, key: sync-chunk-writes }
+  - key: use_native_transport
+    label: Native packet transport
+    description: >-
+      Use the host's native packet path when the platform has one. It has no
+      effect where the platform does not.
+    type: bool
+    default: true
+    group: Performance
+    file: { path: server.properties, format: properties, key: use-native-transport }
+  - key: region_file_compression
+    label: Region compression
+    description: >-
+      The compression used for chunks inside region files. lz4 trades disk
+      space for faster reads and writes; none stops compressing new writes.
+      Existing chunks are not rewritten when this changes.
+    type: select
+    default: deflate
+    options: [deflate, lz4, none]
+    group: Performance
+    file: { path: server.properties, format: properties, key: region-file-compression }
+
+# No config: block. The two files the settings reach (server.properties and
+# eula.txt) are file-bound above, so the game's own file is the record: the
+# panel reads it for the form and rewrites only the keys an operator changes.
+# A whole-file template here would be refused by validation, and would
+# overwrite a hand edit or a mod's key that the binding exists to keep.
+
+console:
+  mode: stdin
+
+queries:
+  - { type: minecraft, port_key: game, timeout: 5s }
+
+# The world is not a fixed path: level-name can be anything, so the include is
+# the whole instance and the excludes are the engine files an install or update
+# replaces. Excluding server.jar also keeps a 55–62 MB download out of every
+# backup. `.arclight` and `.cache` are the bootstrap's own caches (a class cache
+# and a copy of the Arclight jar, about 11 MB each): an update rebuilds them.
+backup:
+  include: ["."]
+  exclude: [server.jar, versions, libraries, .fabric, .forge, .neoforge, .quilt, .arclight, .cache, logs, crash-reports, cache]
+
+health:
+  # The socket accepts connections long before the world is loaded, so the
+  # "Done" line is the readiness signal: it is printed once the server is
+  # accepting player logins.
+  type: none
+  log_pattern: 'Done \([0-9.]+s\)! For help'
+  ready_timeout: 10m

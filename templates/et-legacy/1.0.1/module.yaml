@@ -1,0 +1,576 @@
+schema: 1
+id: et-legacy
+name: "ET: Legacy"
+version: 1.0.1
+homepage: https://www.etlegacy.com/
+description: >-
+  ET: Legacy dedicated server, the maintained engine for Wolfenstein: Enemy
+  Territory. There is no Steam application for it: the engine is a tarball from
+  etlegacy.com and the game data is Splash Damage's free WolfET 2.60b release,
+  so the install is two downloads rather than a SteamCMD app. The engine
+  package carries the etlded server binary, the Legacy mod (qagame, the mod's
+  pk3 and the WolfAdmin Lua admin suite) and the mod's own sample configs, but
+  it deliberately ships no game data: pak0.pk3 from the 2.60b package is
+  required, and the panel installs it on both platforms from the publisher's own
+  package — the Linux Makeself `.run` read directly by the extract step, and the
+  Windows NSIS installer opened with the panel's pinned 7-Zip helper. Settings
+  are id Tech 3 console scripts of `set <cvar> "<value>"` lines. The panel writes
+  its own etmain/gamekeeper.cfg, executes it after the mod's shipped legacy.cfg
+  and before the map rotation, and edits only the cvars it declares: a vendor
+  update that replaces the sample files therefore cannot take the operator's
+  settings with it. One UDP port carries the game, the Quake 3 status query and
+  RCON, IPv4 and IPv6 on the same number.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    ET: Legacy publishes a Linux aarch64 archive, so an arm64 server may well be
+    possible, but nothing here was run on one: the module claims only the two
+    platforms it rendered and the x86_64 packages it installs. A future card
+    that wants the aarch64 archive also has to answer whether the Legacy mod's
+    game module ships for that architecture, because a server without it has no
+    gamecode and refuses to load a map.
+
+# Two downloads, no Steam app: the engine from etlegacy.com and the free
+# WolfET 2.60b game data from Splash Damage's CDN. Both URLs are version-pinned
+# with the publisher's own SHA-256 (the digest the download page prints), because
+# a file id changes with every release and a digest that moved with it would be
+# no check at all.
+install:
+  - type: download
+    url: "https://www.etlegacy.com/download/file/785"
+    path: etlegacy.tar.gz
+    sha256: "7f0d5aa3f630cbe6574592d1f41b2feb5542c5e7decada30f84251b3f8908018"
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://www.etlegacy.com/download/file/793"
+    path: etlegacy.zip
+    sha256: "b516a01af3da376a7ec355b7c9a72675ad7cf1e06f08d3b5b2453e0250d7cf79"
+    platforms: [windows-amd64]
+  # Both packages wrap everything in one versioned directory, so the release's
+  # own name never reaches the launch line: etlded, etmain/ and legacy/ land at
+  # the instance root.
+  - type: extract
+    archive: etlegacy.tar.gz
+    path: .
+    strip_components: 1
+    platforms: [linux-amd64]
+  - type: extract
+    archive: etlegacy.zip
+    path: .
+    strip_components: 1
+    platforms: [windows-amd64]
+  # The game data. Splash Damage ships it as a Makeself package inside a zip
+  # (Linux) and as an NSIS installer (Windows). Both are opened by the extract
+  # step: makeself reads the .run's own header and the tar stream it appends,
+  # and nsis asks the panel's provisioned 7-Zip helper for the package's
+  # etmain/ subtree. Either way the paks land in ./etmain, where the engine
+  # looks for them, and the 32-bit 2.60b game modules that come with them are
+  # never loaded because fs_game is a mod directory on every start. The
+  # publisher's archives are removed after they are unpacked: nothing reads
+  # them again, and together they are 526 MB.
+  - type: download
+    url: "https://cdn.splashdamage.com/downloads/games/wet/et260b.x86_full.zip"
+    path: wet260b.zip
+    sha256: "2a8fef8e8558efffcad658bb9a8b12df8740418b3514142350eba3b7641eb3e0"
+    platforms: [linux-amd64]
+  - type: extract
+    archive: wet260b.zip
+    path: .
+    paths: [et260b.x86_keygen_V03.run]
+    remove_archive: true
+    platforms: [linux-amd64]
+  - type: extract
+    archive: et260b.x86_keygen_V03.run
+    path: .
+    format: makeself
+    paths: [etmain]
+    remove_archive: true
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://cdn.splashdamage.com/downloads/games/wet/WolfET_2_60b_custom.exe"
+    path: WolfET_2_60b_custom.exe
+    sha256: "c1f31e3c31712d6d30dc7522b90094ffdf495b21f987e248aabd50a1132f84f7"
+    platforms: [windows-amd64]
+  - type: extract
+    archive: WolfET_2_60b_custom.exe
+    path: .
+    format: nsis
+    paths: [etmain]
+    remove_archive: true
+    platforms: [windows-amd64]
+
+# An update replaces the engine, never the data: the 2.60b pak files have not
+# changed since 2005, and re-fetching 276 MB on every update for the same bytes
+# is the wrong trade. What an update does overwrite is the engine package's own
+# sample files (etmain/etl_server.cfg, etmain/legacy.cfg, the four cycle files
+# and legacy/wolfadmin.toml), so a hand edit to one of those does not survive an
+# update — the panel's own etmain/gamekeeper.cfg is not in the package and does.
+update:
+  - type: download
+    url: "https://www.etlegacy.com/download/file/785"
+    path: etlegacy.tar.gz
+    sha256: "7f0d5aa3f630cbe6574592d1f41b2feb5542c5e7decada30f84251b3f8908018"
+    platforms: [linux-amd64]
+  - type: download
+    url: "https://www.etlegacy.com/download/file/793"
+    path: etlegacy.zip
+    sha256: "b516a01af3da376a7ec355b7c9a72675ad7cf1e06f08d3b5b2453e0250d7cf79"
+    platforms: [windows-amd64]
+  - type: extract
+    archive: etlegacy.tar.gz
+    path: .
+    strip_components: 1
+    platforms: [linux-amd64]
+  - type: extract
+    archive: etlegacy.zip
+    path: .
+    strip_components: 1
+    platforms: [windows-amd64]
+
+runtime:
+  # The dedicated server binary the package installs at the instance root.
+  # etlded runs headless on its own; the package's etl.x86_64 is the client and
+  # is never started here.
+  executable: etlded.x86_64
+  windows_executable: etlded.exe
+  # etmain/, legacy/ and the config files are resolved against the directory the
+  # process starts in.
+  working_dir: .
+  args:
+    # The engine resolves its own files against these two paths rather than the
+    # directory it happens to have been started in. Both are the instance root,
+    # so a log, the engine's SQLite database and a downloaded pk3 stay inside the
+    # instance the panel backs up and deletes.
+    - "+set"
+    - fs_basepath
+    - "{{ .install_dir }}"
+    - "+set"
+    - fs_homepath
+    - "{{ .install_dir }}"
+    # The game directory. The engine package ships no etmain game module, only
+    # the Legacy mod under legacy/, so this is the mod the archive installs —
+    # empty or etmain would leave the server with no gamecode at all.
+    - "+set"
+    - fs_game
+    - "{{ .mod }}"
+    # 2 announces the server to the master servers, 1 keeps it on the LAN.
+    - "+set"
+    - dedicated
+    - "{{ if .internet_server }}2{{ else }}1{{ end }}"
+    # The one socket the server opens. IPv4 and IPv6 carry the same number, as
+    # the engine's own sample does.
+    - "+set"
+    - net_port
+    - "{{ .game_port }}"
+    - "+set"
+    - net_port6
+    - "{{ .game_port }}"
+    # Before the panel's file, so a value both declare resolves to the panel's;
+    # legacy.cfg is where the mod's own gameplay defaults live, and without it
+    # WolfAdmin (the Lua admin suite the package ships) is never loaded.
+    - "+exec"
+    - legacy.cfg
+    # The panel's file: the only settings file this module writes.
+    - "+exec"
+    - gamekeeper.cfg
+    # Last, because the rotation starts the first map as it executes.
+    - "+exec"
+    - "{{ .rotation }}cycle.cfg"
+  stop:
+    # Measured on the reference install: SIGTERM prints "Server Shutdown
+    # (Received signal 15)", saves and exits 0. The timeout leaves room for the
+    # game log to flush.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # ET is id Tech 3: the game, the "getstatus" query every server browser speaks
+  # and RCON are all on this one UDP socket. There is no TCP listener, so no
+  # second protocol is declared for the same number.
+  - { key: game, label: Game, default: 27960, protocol: udp }
+
+health:
+  # The game module prints this line once the map is loaded and the gamecode is
+  # running; it is the engine's own, not the mod's, and it arrives before the
+  # first heartbeat. It repeats on every map change, and a start only needs the
+  # first one. There is no probe to pair it with: the status query is a Quake 3
+  # one, which this tree has no query type for (the same gap CoD4 records).
+  type: none
+  log_pattern: 'Game Initialization completed'
+  ready_timeout: 5m
+
+backup:
+  # The install is re-downloadable; what an operator cannot get back is the
+  # configuration and the maps. etmain/ holds every cfg the game reads plus any
+  # custom map or mod pk3 dropped in by hand, so the three 2.60b pak files are
+  # excluded by name — they are 218 MiB of unchanged vendor data on every
+  # backup. The mod directory is excluded whole except the files an operator
+  # edits: wolfadmin.toml is the admin suite's config, and luascripts/ is where
+  # an administrator's own Lua scripts go.
+  include:
+    - etmain
+    - legacy/wolfadmin.toml
+    - legacy/luascripts
+    - legacy/banners.toml
+    - legacy/greetings.toml
+    - legacy/rules.toml
+  exclude:
+    - etmain/pak0.pk3
+    - etmain/pak1.pk3
+    - etmain/pak2.pk3
+
+mods:
+  # ET loads one mod directory at a time through fs_game: the package's own is
+  # legacy/, and a third-party mod is a sibling directory the operator unpacks
+  # there. There is no ordered list, no Workshop and no Thunderstore community
+  # for this engine, so the Mods view offers the manual store and the mod choice
+  # is the `mod` variable.
+  loader: none
+  sources:
+    - provider: manual
+
+variable_groups:
+  - name: Server
+  - name: Gameplay
+  - name: Network
+  - name: Logging
+  - name: Launch
+
+variables:
+  # Two launch-line settings declare the pair their value becomes: the mod
+  # directory (`+set fs_game`) and the internet switch (`+set dedicated`, rendered
+  # as 2 or 1). The launch editor refuses an operator's duplicate of either, and
+  # the form labels both fields with the pair. `net_port` and `net_port6` render
+  # from the one allocation (`{{ .game_port }}`), which no variable carries — the
+  # module binds no dvar to it — so those pairs stay unclaimed; `fs_basepath` and
+  # `fs_homepath` render the literal instance path, and the `+exec` args name
+  # scripts rather than settings.
+
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the server browser. The game reads colour codes
+      in it — ^1 red, ^2 green, ^3 yellow, ^4 blue, ^5 cyan, ^6 pink, ^7 white,
+      ^0 black — which do not count toward the 26 visible characters its own
+      sample allows.
+    type: string
+    required: true
+    default: "ET: Legacy server"
+    group: Server
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: sv_hostname }
+    validation:
+      min_length: 1
+      max_length: 96
+      pattern: '^[^"\x00\r\n]+$'
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      Text shown in the corner of the join screen. Colour codes work here too.
+      Empty leaves the game's own MOTD out. Six further lines exist
+      (server_motd1 to server_motd5) and are not exposed; the game's sample file
+      documents them.
+    type: string
+    default: ""
+    group: Server
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: server_motd0 }
+    validation:
+      max_length: 96
+      pattern: '^[^"\x00\r\n]*$'
+
+  - key: max_clients
+    label: Player slots
+    description: >-
+      Slots the server admits, private slots included. The engine applies a
+      change at the next map, and lowering it below the number of players
+      connected ends their session.
+    type: int
+    default: 24
+    group: Server
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: sv_maxclients }
+    validation:
+      min: 2
+      max: 64
+    restart_required: true
+
+  - key: private_slots
+    label: Reserved slots
+    description: >-
+      Slots held back for the private password. 0 leaves every slot open to the
+      public. A player who does not send the private password is refused once
+      the public slots are full.
+    type: int
+    default: 0
+    group: Server
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: sv_privateclients }
+    validation:
+      min: 0
+      max: 16
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must enter to join. Empty leaves the server open. The
+      game stores it in plain text in its config, so this is an ordinary field
+      and not a masked secret. It is not the RCON password.
+    type: string
+    default: ""
+    group: Server
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: g_password }
+    validation:
+      max_length: 32
+      pattern: '^[^"\x00\r\n]*$'
+
+  - key: rcon_password
+    label: RCON password
+    description: >-
+      Password for the engine's own remote console, which ET answers on the game
+      port in the Quake 3 dialect. This panel's console uses the server's
+      standard input instead, so the field is optional; an operator who uses an
+      external RCON tool needs it. Stored in the config in plain text, and
+      redacted everywhere the panel reports a value.
+    type: password
+    group: Server
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: rconpassword, write_only: true }
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+
+  - key: pure_check
+    label: Verify client files
+    description: >-
+      Refuse a client whose pk3 files do not match the server's, which is what
+      keeps a modified data file out of a match. Off lets any client join with
+      any files, and the game's own sample turns it on.
+    type: bool
+    default: true
+    group: Server
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: sv_pure }
+
+  - key: friendly_fire
+    label: Friendly fire
+    description: >-
+      Let teammates damage each other. This is the Legacy mod's own cvar, and
+      the mod's shipped default turns it on.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: g_friendlyFire }
+
+  - key: team_force_balance
+    label: Force balanced teams
+    description: >-
+      Keep the two teams within one player of each other by moving a joining
+      player to the smaller side. Off lets a server fill up on one team.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: g_teamforcebalance }
+
+  - key: heavy_weapon_restriction
+    label: Heavy weapon limit
+    description: >-
+      Percentage of a team that may carry a heavy weapon at the same time, so 50
+      lets every second player pick one. 100 removes the limit, which is the
+      mod's own default.
+    type: int
+    default: 100
+    group: Gameplay
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: g_heavyWeaponRestriction }
+    validation:
+      min: 0
+      max: 100
+
+  - key: antilag
+    label: Antilag
+    description: >-
+      Rewind hit detection to the shooter's view, which is what makes a
+      high-ping player's shots land where they aimed. Off makes every player
+      lead their target. The mod's own default is on.
+    type: bool
+    default: true
+    group: Gameplay
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: g_antilag }
+
+  - key: max_lives
+    label: Lives per player
+    description: >-
+      Respawns a player gets. 0 is unlimited, which is how a public objective
+      server is normally run; a positive number turns a map into a round. The
+      mod also has per-team limits (g_alliedmaxlives, g_axismaxlives) that are
+      not exposed.
+    type: int
+    default: 0
+    group: Gameplay
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: g_maxlives }
+    validation:
+      min: 0
+      max: 100
+
+  - key: warmup
+    label: Warmup period
+    description: >-
+      Hold the match in warmup until enough players have joined, with respawns
+      and no scoring. Off starts the objective as soon as the map loads.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: g_doWarmup }
+
+  - key: min_players
+    label: Minimum players for a match
+    description: >-
+      How many players must be connected before a match counts as started. Only
+      read while warmup is on, and the mod's own value is 8.
+    type: int
+    default: 8
+    group: Gameplay
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: g_minGameClients }
+    validation:
+      min: 0
+      max: 64
+
+  - key: xp_save
+    label: Save experience between maps
+    description: >-
+      Keep a player's skills and experience across map changes and reconnects.
+      Off resets everyone at every map, which is the mod's default and what a
+      competitive server usually wants.
+    type: bool
+    default: false
+    group: Gameplay
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: g_xpSave }
+
+  - key: allow_download
+    label: Allow clients to download
+    description: >-
+      Let a client fetch a map, a model or a sound the server has and the client
+      lacks. Without it a player who does not own a custom map cannot join.
+    type: bool
+    default: true
+    group: Network
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: sv_allowDownload }
+
+  - key: www_download
+    label: HTTP downloads
+    description: >-
+      Send clients to the HTTP address below instead of letting them pull files
+      through the game port. Off leaves them on the server's own download, which
+      is slower but needs no web host.
+    type: bool
+    default: false
+    group: Network
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: sv_wwwDownload }
+
+  - key: www_base_url
+    label: HTTP download address
+    description: >-
+      Base address clients fetch files from when HTTP downloads are on. It has
+      to serve the game's file layout (the map's pk3 at the path the client
+      asks for). Empty with HTTP downloads on leaves the feature pointed at
+      nothing.
+    type: string
+    default: ""
+    group: Network
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: sv_wwwBaseURL }
+    validation:
+      max_length: 256
+      pattern: '^(|https?://[^"\x00\r\n ]+)$'
+
+  - key: advertise
+    label: Master server listing
+    description: >-
+      Who the server tells about itself. 1 sends the heartbeat every server
+      browser needs. 3 also reports match statistics to Trackbase, a third-party
+      service, which is why it is a choice and not an assumption.
+    type: select
+    default: "3"
+    options: ["1", "3"]
+    group: Network
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: sv_advert }
+
+  - key: log_file
+    label: Engine log
+    description: >-
+      Write the engine's console output to etconsole.log. 1 buffers it, 2 writes
+      it synchronised so a crash cannot lose the last lines, 0 writes no file.
+      The panel keeps its own console log either way.
+    type: select
+    default: "2"
+    options: ["0", "1", "2"]
+    group: Logging
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: logfile }
+
+  - key: game_log
+    label: Game log file
+    description: >-
+      File the Legacy mod logs kills, connections and weapon changes to, inside
+      the mod directory. Empty writes no game log. It is what a statistics
+      service or a log parser reads, and it is not the engine's console log.
+    type: string
+    default: ""
+    group: Logging
+    file: { path: etmain/gamekeeper.cfg, format: cod, key: g_log }
+    validation:
+      max_length: 64
+      pattern: '^[^"\x00\r\n]*$'
+
+  - key: mod
+    label: Mod directory
+    description: >-
+      Directory the engine loads as its game: legacy is the one the package
+      installs. A third-party mod is unpacked beside it under its own name and
+      entered here. Empty or etmain would leave the server without gamecode,
+      because this package ships no etmain game module.
+    type: string
+    required: true
+    default: legacy
+    group: Launch
+    flag: "+set fs_game"
+    validation:
+      min_length: 1
+      max_length: 32
+      pattern: '^[A-Za-z0-9_.-]+$'
+    restart_required: true
+
+  - key: rotation
+    label: Map rotation
+    description: >-
+      Which of the four map cycles the package ships is executed at start:
+      mapvote plays the next map by vote, campaign runs the campaign
+      objectives, objective cycles single maps, and lms is last-man-standing.
+      A cycle file the operator writes is not selectable here; the game's sample
+      documents the shape and can be copied to a new name.
+    type: select
+    default: mapvote
+    options: ["mapvote", "campaign", "objective", "lms"]
+    group: Launch
+    restart_required: true
+
+  - key: internet_server
+    label: Internet server
+    description: >-
+      On announces the server to the master servers and lets internet players
+      find it. Off marks it a LAN server: it still runs and takes connections,
+      and it is not listed anywhere.
+    type: bool
+    default: true
+    group: Launch
+    flag: "+set dedicated"
+    restart_required: true
+
+# The settings file is the panel's own, never the game's sample. The engine
+# executes the sample's cvars and the mod's legacy.cfg because the launch line
+# says so; the panel's file is executed after legacy.cfg and before the rotation,
+# so a cvar both declare resolves to the panel's value while every cvar the panel
+# does not declare keeps the mod's own. The reason the panel does not edit
+# etl_server.cfg directly is that the engine package ships it: an update unpacks
+# the sample over that file, and a settings page that lived in the package would
+# be reset by every update.
+
+console:
+  # etlded reads console commands from standard input, which is how an operator
+  # sends `status`, `map oasis` or `quit` from the panel. Measured on the
+  # reference install: `quit` on stdin prints "Server Shutdown (Server quit)".
+  mode: stdin

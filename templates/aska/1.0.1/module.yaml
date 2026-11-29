@@ -1,0 +1,482 @@
+schema: 1
+id: aska
+name: ASKA
+version: 1.0.1
+description: >-
+  ASKA dedicated server (SteamCMD app 3246670; the game is app 1898300). Sand
+  Sailor Studio ships the server as a Windows x86_64 Unity program — Steam
+  reports the tool as oslist windows with a single content depot — so the module
+  downloads the Windows depots on both platforms and runs the same binary:
+  natively on Windows, and under the panel's Wine wrapper on Linux. The server
+  keeps its worlds in the Windows LocalLow user directory, which on Windows is a
+  host directory shared by every server the account runs, and under Wine sits in
+  the instance's own prefix (`drive_c/users/<user>`); the module declares each
+  form for its platform, so a backup carries the world on either lane. One
+  launch argument names the settings file: -propertiesPath "server
+  properties.txt", a plain `key = value` file the server ships at its own root
+  whose keys are several words long (`steam query port`), so every setting this
+  module exposes is a key in that file rather than a flag. The server
+  authenticates to Steam with a game-server login token for the game's own app
+  id.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The depot carries a Windows x86_64 binary and nothing else — Steam reports
+    the app as oslist windows — so there is no native server to run on an arm64
+    host, and no arm64 Windows host was available to try the Windows build on.
+    On amd64 Linux the same binary runs under Wine, which this module declares;
+    an arm64 Linux host would need an emulated prefix, and nothing here
+    attempted one, so the module claims no arm64 platform.
+
+# SteamCMD installs the depot's contents at the top of the instance directory,
+# so the instance root is the directory that holds AskaServer.exe and the
+# server properties file next to it.
+steam:
+  app_id: 3246670
+  install_dir: .
+
+# Wine on Linux only. The module names the Windows program once and the panel
+# prepends the wrapper: it runs `wine AskaServer.exe …` in the instance root
+# with WINEPREFIX inside the instance on Linux, and the program itself on
+# Windows. Wine is the host's package; the panel probes `wine --version` after
+# an install and before every start and refuses a host that lacks it. No display
+# is declared: nothing measured a window, and a Unity dedicated server started
+# without a renderer is the shape this lane renders. The first real Linux start
+# is what would add one if the game proves it needs a seat.
+runtimes:
+  - kind: wine
+    platforms: [linux-amd64]
+
+runtime:
+  # The same program on both platforms; Wine on Linux, the binary itself on
+  # Windows. The instance root holds the server and its settings file.
+  executable: AskaServer.exe
+  windows_executable: AskaServer.exe
+  args:
+    # Two argv entries, not one: the panel's argv is a real argument list, so
+    # the file name reaches the game quoted as its own argument. Written as a
+    # single `-propertiesPath "server properties.txt"` entry, the quotes would
+    # be part of the argument and the game would look for a file whose name
+    # contains them. The path is relative because the process's working
+    # directory is the instance root, where the server keeps that file.
+    - -propertiesPath
+    - server properties.txt
+  env:
+    # The server tool's own app id is not what Steam authenticates: ASKA's
+    # server reads the game's app id from this variable, and every guide that
+    # gets a server listed sets it before starting the binary. Without it the
+    # process runs but never appears in the in-game list.
+    SteamAppId: "1898300"
+  stop:
+    # The server has no console protocol and no shutdown command: AMP starts it
+    # under a Windows console and stops it with Ctrl+C, which is the console
+    # break this signal delivers on Windows. On Linux the signal goes to the Wine
+    # process, and whether the game receives it as the same break is a fact the
+    # first real start proves. The world is saved on the game's own autosave
+    # cadence, so a stop is not guaranteed to save the last few minutes of play —
+    # the autosave setting is what bounds that.
+    signal: SIGINT
+    timeout: 30s
+  # No readiness line was observed for this module's verification tier, so the
+  # process merely has to survive its own startup. A Unity server that cannot
+  # load its world or its token exits inside this window.
+  ready_delay: 30s
+
+# Both port numbers live in server properties.txt (`steam game port`,
+# `steam query port`) and the server has no launch argument for either, so both
+# are declared ports whose numbers the file carries: the panel allocates each
+# one, writes it into the file the server reads and opens that same number. The
+# two are separate UDP ports — the game connection and Steam's server browser —
+# and the defaults are the module's (7777 and 27015). Before this shape the panel
+# reserved nothing, so two instances on one host had to be told apart by hand and
+# the conflict check never saw either number.
+ports:
+  - { key: game, label: Game, default: 7777, protocol: udp }
+  - { key: query, label: Steam query, default: 27015, protocol: udp }
+
+# A backup of the install directory alone would look complete and hold no
+# world: the server keeps its worlds in the per-user LocalLow folder. The
+# settings file is the second half of a world — it carries the `save id` that
+# names which save folder to load — so both halves are declared, one as an
+# instance path and one as data. The directory is written twice because the same
+# Windows path means two different places: on Windows it is the account's own
+# host folder, shared by every server that account runs, and under Wine it is
+# inside this instance's prefix. Only one entry applies per host platform.
+backup:
+  include:
+    - server properties.txt
+
+data:
+  paths:
+    - path: "%USERPROFILE%/AppData/LocalLow/Sand Sailor Studio/Aska/data/server"
+      platforms: [windows-amd64]
+      note: >-
+        Every ASKA server run by the same Windows account writes its worlds
+        here: this instance loads savegame_ plus the value of its own `save
+        id` setting. A backup holds all of them; a restore overlays them and
+        deletes none.
+    - name: server
+      path: "%USERPROFILE%/AppData/LocalLow/Sand Sailor Studio/Aska/data/server"
+      platforms: [linux-amd64]
+      wine_prefix: true
+      note: >-
+        The same Windows path inside this instance's Wine prefix, under the
+        profile directory Wine created: the world belongs to the instance, so a
+        backup carries it and deleting the instance removes it.
+
+variable_groups:
+  - name: Server
+  - name: Access
+  - name: Network
+  - name: Saving
+  - name: World
+  - name: Creatures and difficulty
+
+variables:
+  # Everything below is file-backed: the value is read from, and written to,
+  # the game's own `server properties.txt`. The keys are the game's, spaces and
+  # all, which is why the binding's format is kvp rather than properties.
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server is listed under in the in-game browser. The game falls
+      back to a generated name when the file's value is empty, so the panel
+      always writes one — an unnamed server is hard to find in a list of ASKA
+      servers.
+    type: string
+    required: true
+    default: Gamekeeper ASKA server
+    group: Server
+    file: { path: server properties.txt, format: kvp, key: server name }
+    validation:
+      min_length: 1
+      max_length: 120
+      pattern: '^[^\x00\r\n]+$'
+  - key: display_name
+    label: Display name for new worlds
+    description: >-
+      Name a newly generated world is created with. A world that already exists
+      keeps the name stored inside its save, so changing this only affects the
+      next world the server creates.
+    type: string
+    default: Gamekeeper ASKA world
+    group: Server
+    file: { path: server properties.txt, format: kvp, key: display name }
+    validation:
+      max_length: 120
+      pattern: '^[^\x00\r\n]*$'
+  - key: region
+    label: Region
+    description: >-
+      Region bucket the server is listed under. Default lets the server pick by
+      ping; naming a region pins the server there for players in the in-game
+      browser.
+    type: select
+    default: default
+    group: Server
+    options: ["default", "asia", "australia", "canada east", "europe", "hong kong", "india", "japan", "south america", "south korea", "turkey", "united arab emirates", "usa east", "usa south central", "usa west"]
+    file: { path: server properties.txt, format: kvp, key: region }
+  - key: save_id
+    label: Save ID
+    description: >-
+      Id of an existing world in the save directory to load; empty makes the
+      server generate a new world on the first join and write its id back into
+      this line. The id is the part of the save folder name after `savegame_`,
+      and a world's folder, its `meta` file and this line have to agree or the
+      server generates a fresh world instead of loading the old one.
+    type: string
+    default: ""
+    group: Server
+    file: { path: server properties.txt, format: kvp, key: save id }
+    validation:
+      max_length: 64
+      pattern: '^[A-Za-z0-9_-]*$'
+  - key: seed
+    label: World seed
+    description: >-
+      Seed the next generated world is built from. It only applies while a new
+      world is created: an existing save keeps the world it was generated with.
+      Empty means the server picks a random seed.
+    type: string
+    default: ""
+    group: Server
+    file: { path: server properties.txt, format: kvp, key: seed }
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+
+  - key: password
+    label: Join password
+    description: >-
+      Password a player must enter to join. Empty leaves the server open to
+      anyone who finds it. The game keeps it in plain text in this file, so the
+      panel stores it as an ordinary value rather than as a secret it could
+      redact.
+    type: string
+    default: ""
+    group: Access
+    file: { path: server properties.txt, format: kvp, key: password }
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+  - key: authentication_token
+    label: Steam game-server login token
+    description: >-
+      Game-server login token (GSLT) the server presents to Steam. It has to be
+      created for ASKA's own app id 1898300 — a token made for the server tool's
+      app id never registers the server. Without a valid token the server still
+      starts but stays invisible in the in-game list. The game keeps the token
+      in plain text in this file, so the panel stores it as an ordinary value
+      rather than as a secret it could redact.
+    type: string
+    required: true
+    group: Access
+    file: { path: server properties.txt, format: kvp, key: authentication token }
+    validation:
+      min_length: 8
+      max_length: 64
+      pattern: '^[A-Za-z0-9]+$'
+
+  # The two numbers below are the game's only port settings. Both are declared
+  # ports, so the panel allocates them, writes each into this file and opens the
+  # same number: two instances on one host get different numbers without an
+  # operator typing one, and the create refuses a collision.
+  - key: steam_game_port
+    label: Game port
+    description: >-
+      UDP port players connect to. The panel allocated it for this server and
+      wrote it into server properties.txt; it is shown read-only because a second
+      copy of the number here could disagree with the allocation, the firewall
+      rule and the join address.
+    type: int
+    group: Network
+    port: game
+    file: { path: server properties.txt, format: kvp, key: steam game port }
+  - key: steam_query_port
+    label: Steam query port
+    description: >-
+      UDP port the server answers Steam's server browser on. It is the panel's
+      allocation, written into server properties.txt and shown read-only; the
+      allocator keeps it apart from the game port and from every other
+      instance's, so the two numbers cannot be confused.
+    type: int
+    group: Network
+    port: query
+    file: { path: server properties.txt, format: kvp, key: steam query port }
+
+  - key: autosave_style
+    label: Autosave interval
+    description: >-
+      How often the server writes the world to disk. Every morning is the
+      game's own default and means once per in-game day, which is the only
+      automatic protection a crash or a stop gets. The fixed intervals trade
+      disk writes for a smaller loss window.
+    type: select
+    default: every morning
+    group: Saving
+    options: ["disabled", "every 5 minutes", "every 10 minutes", "every 15 minutes", "every 20 minutes", "every morning"]
+    file: { path: server properties.txt, format: kvp, key: autosave style }
+  - key: keep_server_world_alive
+    label: Keep the world running with no players
+    description: >-
+      Simulate the world while nobody is connected. Off is the game's own
+      default: an empty server pauses, so villagers, crops, seasons and raids
+      only advance while someone is playing.
+    type: bool
+    default: false
+    group: Saving
+    file: { path: server properties.txt, format: kvp, key: keep server world alive }
+
+  - key: mode
+    label: Gameplay mode
+    description: >-
+      Normal plays the game's intended balance. Custom unlocks the world and
+      creature settings in the groups below; while this is Normal the game
+      ignores their values, so switching back and forth does not lose them.
+    type: select
+    default: normal
+    group: World
+    options: ["normal", "custom"]
+    file: { path: server properties.txt, format: kvp, key: mode }
+  - key: terrain_aspect
+    label: Terrain aspect
+    description: >-
+      How broken the landscape is. Smooth is open and gentle, Rocky is steep and
+      hard to build on. Custom mode only; it shapes the next generated world, so
+      it does nothing to a world that already exists.
+    type: select
+    default: normal
+    group: World
+    options: ["smooth", "normal", "rocky"]
+    file: { path: server properties.txt, format: kvp, key: terrain aspect }
+  - key: terrain_height
+    label: Terrain height
+    description: >-
+      Height variation of the next generated world: Flat keeps it low and
+      buildable, Varied raises mountains and drops valleys. Custom mode only.
+    type: select
+    default: normal
+    group: World
+    options: ["flat", "normal", "varied"]
+    file: { path: server properties.txt, format: kvp, key: terrain height }
+  - key: starting_season
+    label: Starting season
+    description: >-
+      Season the next generated world begins in. Winter is the hard start the
+      game's survival chain is built around; Spring is the game's own default.
+      Custom mode only.
+    type: select
+    default: spring
+    group: World
+    options: ["spring", "summer", "autumn", "winter"]
+    file: { path: server properties.txt, format: kvp, key: starting season }
+  - key: day_length
+    label: Day length
+    description: >-
+      Length of one in-game day against the real clock. Longer days give a
+      small co-op group time to build and gather; the game's own value is
+      Default. Custom mode only.
+    type: select
+    default: default
+    group: World
+    options: ["minimum", "reduced", "default", "extended", "maximum"]
+    file: { path: server properties.txt, format: kvp, key: day length }
+  - key: year_length
+    label: Year length
+    description: >-
+      Length of the four-season cycle. A shorter year makes winters arrive
+      sooner, which is the usual way a small group raises the pressure without
+      touching creature settings. Custom mode only.
+    type: select
+    default: default
+    group: World
+    options: ["minimum", "reduced", "default", "extended", "maximum"]
+    file: { path: server properties.txt, format: kvp, key: year length }
+  - key: precipitation
+    label: Precipitation
+    description: >-
+      Rain and snow level, from 0 (dry) to 6 (sodden), with 3 the game's own
+      value. Custom mode only.
+    type: int
+    default: 3
+    group: World
+    file: { path: server properties.txt, format: kvp, key: precipitation }
+    validation:
+      min: 0
+      max: 6
+  - key: structure_decay
+    label: Structure decay
+    description: >-
+      How fast abandoned player structures decay. Lower keeps a group's
+      buildings standing through a long absence. Custom mode only.
+    type: select
+    default: medium
+    group: World
+    options: ["low", "medium", "high"]
+    file: { path: server properties.txt, format: kvp, key: structure decay }
+
+  - key: invasion_difficulty
+    label: Invasion difficulty
+    description: >-
+      Difficulty of the raids that attack the village, or off to disable them.
+      Custom mode only.
+    type: select
+    default: normal
+    group: Creatures and difficulty
+    options: ["off", "easy", "normal", "hard"]
+    file: { path: server properties.txt, format: kvp, key: invasion difficulty }
+  - key: monster_density
+    label: Monster density
+    description: >-
+      How crowded the world is with hostile creatures, or off to clear them out.
+      Custom mode only.
+    type: select
+    default: medium
+    group: Creatures and difficulty
+    options: ["off", "low", "medium", "high"]
+    file: { path: server properties.txt, format: kvp, key: monster density }
+  - key: monster_population
+    label: Monster population
+    description: >-
+      Overall number of hostile creatures the world holds. Custom mode only.
+    type: select
+    default: medium
+    group: Creatures and difficulty
+    options: ["low", "medium", "high"]
+    file: { path: server properties.txt, format: kvp, key: monster population }
+  - key: bear_population
+    label: Bear population
+    description: >-
+      Bear spawn density. Custom mode only.
+    type: select
+    default: medium
+    group: Creatures and difficulty
+    options: ["low", "medium", "high"]
+    file: { path: server properties.txt, format: kvp, key: bear population }
+  - key: herbivore_population
+    label: Herbivore population
+    description: >-
+      Deer and boar spawn density, which is what a village's food supply
+      depends on early. Custom mode only.
+    type: select
+    default: medium
+    group: Creatures and difficulty
+    options: ["low", "medium", "high"]
+    file: { path: server properties.txt, format: kvp, key: herbivore population }
+  - key: wulfar_population
+    label: Wulfar population
+    description: >-
+      Wulfar spawn density: the hostile tribe that raids villages. Custom mode
+      only.
+    type: select
+    default: medium
+    group: Creatures and difficulty
+    options: ["low", "medium", "high"]
+    file: { path: server properties.txt, format: kvp, key: wulfar population }
+
+install:
+  # The app's one content depot is the Windows build (oslist windows), so a
+  # Linux host must be told to install it: SteamCMD otherwise picks the host
+  # platform and writes only the Linux redistributables, with no server. The
+  # module carries its own plan, so the flag sits on the step rather than on
+  # steam.
+  - { type: steamcmd, force_platform: windows }
+
+update:
+  - { type: steamcmd, validate: true, force_platform: windows }
+
+console:
+  # The server reads no console commands and prints its log to standard output,
+  # which the panel captures anyway. Offering an input box would promise a
+  # console the game does not have.
+  mode: none
+
+health:
+  # No probe and no readiness line: the query port is a declared port, but the
+  # server speaks no A2S on it, so there is nothing to poll; and at this module's
+  # tier nobody has watched a real server print a line that means "ready". A
+  # pattern invented from another panel's console configuration would fail starts
+  # on a healthy server, so the module waits for the process to survive its own
+  # startup instead.
+  type: none
+
+mods:
+  # ASKA has no official mod support and no Steam Workshop. The community
+  # builds BepInEx IL2CPP plugins published on Thunderstore under the aska
+  # community, and the server loads whatever sits in its plugin directory —
+  # there is no activation list for the panel to order, so the Mods view shows
+  # the folder.
+  loader: bepinex
+  plugin_dir: BepInEx/plugins
+  config_dir: BepInEx/config
+  patcher_dir: BepInEx/patchers
+  providers: [thunderstore]
+  sources:
+    - provider: thunderstore
+      community: aska
+  activation:
+    mode: folder
+
+workshop:
+  enabled: false

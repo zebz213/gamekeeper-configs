@@ -1,0 +1,269 @@
+schema: 1
+id: starbound
+name: Starbound
+version: 1.1.0
+homepage: https://playstarbound.com/
+description: >-
+  Starbound dedicated server, the build inside the game's own Steam app 211820
+  (the depots are shared: 211821 is the 907 MB asset depot and 211825 the Linux
+  binary). The server takes no arguments at all: every setting is a member of
+  storage/starbound_server.config, the JSON document the server writes for
+  itself on its first start, so the module binds keys in that file and renders
+  no whole document. The game socket and the RCON socket are file-backed too. On
+  Linux the server must run from 211820/linux and on Windows from 211820/win64,
+  because it resolves its storage directory as ../storage from the working
+  directory; both builds share the one storage/starbound_server.config, so the
+  bindings are the same on either platform and only the working directory moves.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    App 211820 lists a Linux x86-64 depot (211825) and Windows depots (211822,
+    211823) beside the shared asset depot (211821), and no arm64 depot. No arm64
+    host is claimed.
+# The Windows build is the depot's win64/starbound_server.exe, started from
+# 211820/win64, which the community template's App.ExecutableWin and
+# App.WorkingDir name. `../storage` from there is the same 211820/storage the
+# Linux build writes, so the bindings need no platform override.
+
+# Read from api.steamcmd.net/v1/info/211820 on 2026-11-18: type Game (not a
+# Tool), public build 16302742. Depot 211825 is the Linux build (219,902,104
+# bytes) and 211821 the shared assets (907,077,290), so a Linux install measures
+# 1,126,979,394 bytes - the figure the catalogue row carries. The application
+# carries no freetodownload flag: SteamCMD needs an account that owns Starbound,
+# and an anonymous login fetches nothing.
+steam:
+  app_id: 211820
+  install_dir: 211820
+
+install:
+  # The server writes its config and its universe under storage/, which the
+  # panel's binding needs to exist before the first start.
+  - { type: mkdir, path: 211820/storage }
+  - { type: steamcmd, app_id: 211820 }
+update:
+  - { type: steamcmd, app_id: 211820, validate: true }
+
+runtime:
+  executable: 211820/linux/starbound_server
+  # The Windows build is the same server under win64 in the same depot.
+  windows_executable: 211820/win64/starbound_server.exe
+  # The build resolves ../storage and ../assets from the working directory, so it
+  # has to be the directory holding the binary — platform/linux or platform/win64.
+  working_dir: 211820/linux
+  working_dirs: { windows-amd64: 211820/win64 }
+  env:
+    # The server reports itself to Steam as the game it is.
+    SteamAppId: "211820"
+  # No arguments: the launch line is the executable alone. Every setting this
+  # module declares is a member of the config file below.
+  stop:
+    # The server closes its universe and writes on SIGTERM.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # The game socket carries game traffic (UDP) and the Steam query response on
+  # the same number, so one key covers both and the TCP side is left to the host
+  # rule. RCON is Source RCON on its own TCP port and is enabled by the file.
+  - { key: game, label: Game and query traffic, protocol: udp, default: 21025 }
+  - { key: rcon, label: RCON, protocol: tcp, default: 21026 }
+
+variable_groups:
+  - name: Identity
+  - name: Access
+  - name: Gameplay
+  - name: Network
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Identity
+  #
+  # No variable carries a flag: this build reads no arguments, and the panel's
+  # file binding is the only way a setting reaches it.
+  # ---------------------------------------------------------------------------
+  - key: server_name
+    label: Server name
+    description: >-
+      Name the server shows in the in-game server list, bound to serverName in
+      storage/starbound_server.config.
+    type: string
+    required: true
+    default: "Gamekeeper Starbound"
+    group: Identity
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[^"\x00\r\n]+$'
+    file: { path: 211820/storage/starbound_server.config, format: json, key: serverName }
+
+  - key: server_fidelity
+    label: Server fidelity
+    description: >-
+      How much simulation the server runs, bound to serverFidelity. automatic
+      lets the build decide from the load; the other four are fixed levels.
+    type: select
+    default: automatic
+    options: ["automatic", "minimum", "low", "medium", "high"]
+    group: Gameplay
+    file: { path: 211820/storage/starbound_server.config, format: json, key: serverFidelity }
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits at once, bound to maxPlayers. The game's own
+      default is eight.
+    type: int
+    default: 8
+    group: Gameplay
+    validation: { min: 1, max: 64 }
+    file: { path: 211820/storage/starbound_server.config, format: json, key: maxPlayers }
+
+  - key: max_team_size
+    label: Maximum team size
+    description: >-
+      Players one party may hold, bound to maxTeamSize.
+    type: int
+    default: 4
+    group: Gameplay
+    validation: { min: 1, max: 32 }
+    file: { path: 211820/storage/starbound_server.config, format: json, key: maxTeamSize }
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: allow_anonymous_connections
+    label: Allow anonymous connections
+    description: >-
+      Let players who are not listed in serverUsers join, bound to
+      allowAnonymousConnections. Off turns the server into a closed one, where
+      every player needs an entry and a password.
+    type: bool
+    default: true
+    group: Access
+    file: { path: 211820/storage/starbound_server.config, format: json, key: allowAnonymousConnections }
+
+  - key: allow_admin_commands
+    label: Allow admin commands
+    description: >-
+      Let a listed administrator use the cheat and player-management commands,
+      bound to allowAdminCommands.
+    type: bool
+    default: true
+    group: Access
+    file: { path: 211820/storage/starbound_server.config, format: json, key: allowAdminCommands }
+
+  - key: allow_admin_commands_from_anyone
+    label: Let every player run admin commands
+    description: >-
+      Give every connected player the administrator commands, bound to
+      allowAdminCommandsFromAnyone. It is the setting to leave off on a server
+      anyone else can reach.
+    type: bool
+    default: false
+    group: Access
+    file: { path: 211820/storage/starbound_server.config, format: json, key: allowAdminCommandsFromAnyone }
+
+  - key: rcon_server_password
+    label: RCON password
+    description: >-
+      Password a Source RCON client presents, bound to rconServerPassword. Empty
+      writes an empty string, which is the shipped default; the RCON listener is
+      then open to anyone who can reach the port, so set one when the port is
+      published. The panel masks the field.
+    type: password
+    group: Access
+    validation: { max_length: 64 }
+    file: { path: 211820/storage/starbound_server.config, format: json, key: rconServerPassword, write_only: true }
+
+  - key: run_rcon_server
+    label: Run the RCON listener
+    description: >-
+      Open the Source RCON socket, bound to runRconServer. Off means the panel
+      cannot send console commands; the server's log still reaches it.
+    type: bool
+    default: true
+    group: Access
+    file: { path: 211820/storage/starbound_server.config, format: json, key: runRconServer }
+
+  - key: run_query_server
+    label: Answer Steam queries
+    description: >-
+      Run the query listener, bound to runQueryServer. It shares the game port,
+      so no separate allocation is needed; the shipped file leaves it off.
+    type: bool
+    default: false
+    group: Network
+    file: { path: 211820/storage/starbound_server.config, format: json, key: runQueryServer }
+
+  # ---------------------------------------------------------------------------
+  # Gameplay
+  # ---------------------------------------------------------------------------
+  - key: client_ip_joinable
+    label: Join by IP address
+    description: >-
+      Let a client reach the server by address, bound to clientIPJoinable. Off
+      leaves Steam's friend list and server browser as the only way in.
+    type: bool
+    default: false
+    group: Network
+    file: { path: 211820/storage/starbound_server.config, format: json, key: clientIPJoinable }
+
+  - key: client_p2p_joinable
+    label: Join over peer-to-peer
+    description: >-
+      Let a client reach the server over Steam's peer-to-peer network, bound to
+      clientP2PJoinable. On is what makes the server appear in a friend's list.
+    type: bool
+    default: true
+    group: Network
+    file: { path: 211820/storage/starbound_server.config, format: json, key: clientP2PJoinable }
+
+  # ---------------------------------------------------------------------------
+  # Network
+  #
+  # The two sockets are the panel's allocation carried into the file: this build
+  # takes no launch line, so the file is the only place either number reaches it.
+  # ---------------------------------------------------------------------------
+  - key: game_server_port
+    label: Game port
+    description: >-
+      Port game and query traffic binds, bound to gameServerPort. The file also
+      carries queryServerPort, which the server keeps equal to it; the module
+      does not bind that key, so leave it alone.
+    type: int
+    group: Network
+    port: game
+    file: { path: 211820/storage/starbound_server.config, format: json, key: gameServerPort }
+
+  - key: rcon_server_port
+    label: RCON port
+    description: >-
+      Port the Source RCON listener binds, bound to rconServerPort.
+    type: int
+    group: Network
+    port: rcon
+    file: { path: 211820/storage/starbound_server.config, format: json, key: rconServerPort }
+
+health:
+  # Readiness is the universe server's own line once it is listening for client
+  # connections. The log prefixes it with [Info] and the class, so the pattern
+  # is matched anywhere in the line.
+  type: none
+  log_pattern: 'UniverseServer: listening for incoming TCP connections on'
+  interval: 1s
+  ready_timeout: 5m
+
+console:
+  # The server answers its own commands on standard input.
+  mode: stdin
+
+mods:
+  # Workshop mods are Steam subscriptions the server loads on start; the panel
+  # does not manage the subscription list.
+  loader: none
+
+backup:
+  # The universe, the players and the config all live under storage/.
+  include:
+    - 211820/storage

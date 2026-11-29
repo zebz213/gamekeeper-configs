@@ -1,0 +1,350 @@
+schema: 1
+id: necesse
+name: Necesse
+version: 1.0.1
+homepage: https://necessegame.com/
+description: >-
+  Necesse dedicated server, the free Steam Tool app 1169370 for game app
+  1169040. The depot carries its own Java runtime under jre/bin/, so no host
+  Java is installed. The launch line is the vendor launcher's own JVM options
+  around -jar Server.jar -nogui, plus -localdir so the world and settings stay
+  under the app directory, -world so a first start creates the named world
+  instead of waiting on a prompt, and -port as the only number it passes. The
+  operator surface is cfg/server.cfg, a single SERVER = { } block of
+  key = value lines; the module renders the whole document because no binding
+  format addresses this block key by key, and it writes values bare because
+  the parser keeps quotes as part of the value. Readiness is the server's own
+  "Started server using port" line.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam app 1169370 lists Linux depot 1169375 on x86-64 and Windows depots
+    1169372 and 1169373, and the bundled Java runtime under jre/ is an x86-64
+    build on both: the Linux jre/bin/java is an ELF 64-bit executable and the
+    Windows depot carries the same runtime as jre/bin/java.exe beside its
+    DLLs. No arm64 host is claimed.
+
+# Read from api.steamcmd.net/v1/info/1169370 on 2026-11-18: type Tool
+# ("Necesse Dedicated Server"), freetodownload 1, public build 24926481. Depot
+# 1169375 is the Linux build (190,802,249 bytes) and 1169372 plus 1169373 the
+# Windows ones; 1006 is the borrowed Linux Steam library depot (111,284,048)
+# from app 1007. A Linux install therefore measures 302,086,297 bytes, the
+# figure the catalogue row carries; the installed tree measured 289 MiB on
+# CT201 on 2026-11-19, and the Windows depot measured 238 MiB. The server
+# authenticates as the game, app 1169040, which is also what a client matches
+# on.
+steam:
+  app_id: 1169370
+  install_dir: 1169370
+
+install:
+  - { type: steamcmd, app_id: 1169370 }
+  # The render writes cfg/server.cfg, so the directory the game reads it from
+  # has to exist before the first start. The game creates the file itself when
+  # it is absent, but then it would be the game's default, not the panel's.
+  - { type: mkdir, path: 1169370/cfg }
+update:
+  - { type: steamcmd, app_id: 1169370, validate: true }
+
+runtime:
+  # The Java runtime the depot ships, relative to the instance root.
+  executable: 1169370/jre/bin/java
+  windows_executable: 1169370/jre/bin/java.exe
+  working_dir: 1169370
+  # No environment: the runtime is found under jre/, the LWJGL natives are
+  # INTERNAL (inside lib/lwjgl-*-natives-linux.jar, the server's own log line
+  # says so), and the server starts and binds its socket without
+  # LD_LIBRARY_PATH or SteamAppId set (measured on 1.3.3).
+  args:
+    # The JVM options the vendor's own StartServer-nogui.sh and
+    # StartServer-nogui.bat pass, unchanged; the two launchers carry the same
+    # list, so one argv runs on both platforms.
+    - -XX:+UnlockExperimentalVMOptions
+    - -XX:+UseG1GC
+    - -XX:+ExplicitGCInvokesConcurrent
+    - -XX:G1NewSizePercent=20
+    - -XX:G1ReservePercent=20
+    - -XX:MaxGCPauseMillis=50
+    - -XX:G1HeapRegionSize=32M
+    # The vendor launcher sets no heap and lets the JVM size itself from the
+    # host; the module pins it so two instances on one host cannot both grow
+    # into the machine's memory.
+    - -Xms512M
+    - "-Xmx{{ .memory_mb }}M"
+    - -jar
+    - Server.jar
+    - -nogui
+    # -localdir is the vendor's own switch: without it the world, cfg/ and
+    # logs/ land in the service account's ~/.config/Necesse, where no backup
+    # reaches them and two instances share one set.
+    - -localdir
+    # A first start without -world asks "Type a name for the world to create"
+    # on standard input and never reaches a listening socket (measured on
+    # 1.3.3). With it, the world is created at saves/worlds/<name>.zip on the
+    # first start and loaded on every later one.
+    - -world
+    - "{{ .world_name }}"
+    # The only number the launch line carries. Every other setting is in
+    # cfg/server.cfg, which the module renders with this same port in it so a
+    # hand start is not stale.
+    - -port
+    - "{{ .game_port }}"
+  stop:
+    # The server does not catch SIGTERM: a signal ends the process with no save
+    # line. Measured: quit on standard input writes "Starting world save" and
+    # "Completed world save before stopping server" before it exits. The
+    # supervisor writes the line, waits up to the timeout, and signals only a
+    # server that ignores it; the game also writes the world while it runs, so
+    # the fallback loses at most the time since the last write.
+    command: quit
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # The only socket the server binds is the game socket, UDP. A LAN discovery
+  # socket is opened on an ephemeral port and is not declared.
+  - { key: game, label: Game traffic, protocol: udp, default: 14159 }
+
+variable_groups:
+  - name: Server
+  - name: World
+  - name: Access
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: memory_mb
+    label: Java heap (MB)
+    description: >-
+      The maximum heap the JVM may use, passed as -Xmx. The vendor launcher
+      sets no heap and lets the JVM size itself from the host, which is the
+      wrong number on a machine that runs other instances.
+    type: int
+    default: 2048
+    group: Server
+    validation: { min: 1024, max: 16384 }
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      Message a player sees when joining, written to cfg/server.cfg as MOTD.
+      The server reads the value to the end of the line and keeps quotes
+      literally, so a comma, brace, quote or line break is not accepted here.
+    type: string
+    default: ""
+    group: Server
+    validation:
+      max_length: 256
+      pattern: '^[^,{}"\\\r\n]*$'
+
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, written to cfg/server.cfg as slots. The
+      game's own file documents the range as 1 to 250.
+    type: int
+    default: 10
+    group: Server
+    validation: { min: 1, max: 250 }
+
+  - key: language
+    label: Server language
+    description: >-
+      Language the server uses for the occasional message it writes to the
+      log, written to cfg/server.cfg as language. The build ships its
+      translations with the game.
+    type: string
+    default: "en"
+    group: Server
+    validation:
+      min_length: 2
+      max_length: 5
+      pattern: '^[a-z]{2}(_[A-Z]{2})?$'
+
+  - key: max_client_latency
+    label: Client latency ceiling (seconds)
+    description: >-
+      A client above this latency is dropped, written to cfg/server.cfg as
+      maxClientLatencySeconds.
+    type: int
+    default: 30
+    group: Server
+    validation: { min: 1, max: 120 }
+
+  - key: log_enabled
+    label: Write log files
+    description: >-
+      Writes a log file per server start under logs/, written to
+      cfg/server.cfg as logging.
+    type: bool
+    default: true
+    group: Server
+
+  - key: zip_saves
+    label: Compress saves
+    description: >-
+      Writes each world as one .zip under saves/worlds/ instead of a
+      directory, written to cfg/server.cfg as zipSaves. Measured on 1.3.3:
+      on, a new world is ShapeWorld.zip; off, it is a directory of the same
+      name. The game's own comment in the file says the opposite.
+    type: bool
+    default: true
+    group: Server
+
+  # ---------------------------------------------------------------------------
+  # World
+  # ---------------------------------------------------------------------------
+  - key: world_name
+    label: World name
+    description: >-
+      The world the server loads or creates, passed as -world. The first
+      start creates saves/worlds/<name>.zip; later starts load it. Changing
+      this name starts a different world and leaves the old save in place.
+    type: string
+    default: "world"
+    group: World
+    validation:
+      min_length: 1
+      max_length: 32
+      pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]*$'
+
+  - key: pause_when_empty
+    label: Pause when empty
+    description: >-
+      Stops the world while nobody is connected, written to cfg/server.cfg as
+      pauseWhenEmpty.
+    type: bool
+    default: true
+    group: World
+
+  - key: strict_server_authority
+    label: Strict server authority
+    description: >-
+      Checks client actions, written to cfg/server.cfg as
+      strictServerAuthority. Off gives a smoother experience for clients; on
+      is the stricter server, and the game recommends it only when it is
+      needed.
+    type: bool
+    default: false
+    group: World
+
+  - key: unload_settlements
+    label: Unload empty settlements
+    description: >-
+      Unloads a player's settlement once nobody is near it instead of keeping
+      it loaded, written to cfg/server.cfg as unloadSettlements.
+    type: bool
+    default: false
+    group: World
+
+  - key: unload_levels_cooldown
+    label: Level unload cooldown (seconds)
+    description: >-
+      Seconds an empty level waits before it is unloaded, written to
+      cfg/server.cfg as unloadLevelsCooldown.
+    type: int
+    default: 30
+    group: World
+    validation: { min: 0, max: 600 }
+
+  - key: dropped_items_life_minutes
+    label: Dropped item lifetime (minutes)
+    description: >-
+      How long an item on the ground survives, written to cfg/server.cfg as
+      droppedItemsLifeMinutes. 0 or less keeps it indefinitely.
+    type: int
+    default: 0
+    group: World
+    validation: { min: 0, max: 1440 }
+
+  - key: max_settlements_per_player
+    label: Settlements per player (-1 for unlimited)
+    description: >-
+      Settlement cap for one player, written to cfg/server.cfg as
+      maxSettlementsPerPlayer. -1 or less leaves it unlimited.
+    type: int
+    default: -1
+    group: World
+    validation: { min: -1, max: 1000 }
+
+  - key: max_settlers_per_settlement
+    label: Settlers per settlement (-1 for unlimited)
+    description: >-
+      Settler cap for one settlement, written to cfg/server.cfg as
+      maxSettlersPerSettlement. -1 or less leaves it unlimited.
+    type: int
+    default: -1
+    group: World
+    validation: { min: -1, max: 1000 }
+
+  # ---------------------------------------------------------------------------
+  # Access
+  # ---------------------------------------------------------------------------
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must present, written to cfg/server.cfg as password.
+      Empty leaves the server open. The parser keeps quotes as part of the
+      value, so a "quoted" password is not accepted here.
+    type: password
+    group: Access
+    validation:
+      max_length: 64
+      pattern: '^[^,{}"\\\r\n]*$'
+
+# The whole settings file: the game's block is one SERVER = { } document whose
+# entries are "key = value," lines with a trailing comma and a // comment
+# convention, which no binding format addresses key by key. Values are written
+# bare: the parser does not strip quotes (measured on 1.3.3 - password = "x"
+# started the server with the password including both quote characters), so a
+# quote would become part of the value rather than delimiting it. The port is
+# the panel's allocation written into the block, so the file and the launch
+# line cannot disagree about it, and MOTD is last without a comma, the shape
+# the game's own default file uses.
+config:
+  - path: 1169370/cfg/server.cfg
+    mode: "0644"
+    template: |
+      SERVER = {
+      	port = {{ .game_port }},
+      	slots = {{ .max_players }},
+      	password = {{ .join_password }},
+      	maxClientLatencySeconds = {{ .max_client_latency }},
+      	pauseWhenEmpty = {{ .pause_when_empty }},
+      	strictServerAuthority = {{ .strict_server_authority }},
+      	logging = {{ .log_enabled }},
+      	language = {{ .language }},
+      	unloadLevelsCooldown = {{ .unload_levels_cooldown }},
+      	droppedItemsLifeMinutes = {{ .dropped_items_life_minutes }},
+      	unloadSettlements = {{ .unload_settlements }},
+      	maxSettlementsPerPlayer = {{ .max_settlements_per_player }},
+      	maxSettlersPerSettlement = {{ .max_settlers_per_settlement }},
+      	zipSaves = {{ .zip_saves }},
+      	MOTD = {{ .motd }}
+      }
+
+health:
+  # Readiness is the server's own line once the world is loaded. The build
+  # prefixes it with a timestamp and appends the password clause when one is
+  # set, so the pattern matches the middle of the line.
+  type: none
+  log_pattern: 'Started server using port'
+  interval: 2s
+  ready_timeout: 5m
+
+console:
+  # The server reads commands from standard input and answers on standard
+  # output; "quit" is its own shutdown command and the only path that writes
+  # a save before exiting.
+  mode: stdin
+
+backup:
+  # The build comes back with app_update 1169370. What an operator cannot get
+  # back is the world, the settings file the module writes, and the mods the
+  # save was made with (a save records its mod list and needs it to load).
+  include:
+    - 1169370/saves
+    - 1169370/cfg
+    - 1169370/mods

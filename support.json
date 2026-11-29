@@ -2,7 +2,7 @@
   {
     "slug": "abiotic-factor",
     "name": "Abiotic Factor",
-    "support": "basic-limited",
+    "support": "limited",
     "platforms": [
       "windows"
     ]
@@ -72,8 +72,9 @@
   {
     "slug": "aska",
     "name": "ASKA",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
+      "linux",
       "windows"
     ]
   },
@@ -89,23 +90,25 @@
   {
     "slug": "assetto-corsa-competizione",
     "name": "Assetto Corsa Competizione",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
+      "linux",
       "windows"
     ]
   },
   {
     "slug": "astro-colony",
     "name": "Astro Colony",
-    "support": "limited",
+    "support": "full",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
     "slug": "astroneer",
     "name": "Astroneer",
-    "support": "basic",
+    "support": "full",
     "platforms": [
       "linux",
       "windows"
@@ -141,9 +144,10 @@
   {
     "slug": "beasts-of-bermuda",
     "name": "Beasts of Bermuda",
-    "support": "limited",
+    "support": "full",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
@@ -158,8 +162,9 @@
   {
     "slug": "blackwake",
     "name": "Blackwake",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
+      "linux",
       "windows"
     ]
   },
@@ -175,73 +180,82 @@
   {
     "slug": "call-of-duty-4-modern-warfare",
     "name": "Call of Duty 4: Modern Warfare",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
+      "linux",
       "windows"
     ]
   },
   {
     "slug": "call-of-duty-black-ops-ii-plutonium-mod",
     "name": "Call of Duty: Black Ops II (Plutonium Mod)",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
+      "linux",
       "windows"
     ]
   },
   {
     "slug": "call-of-duty-black-ops-plutonium-mod",
     "name": "Call of Duty: Black Ops (Plutonium Mod)",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
+      "linux",
       "windows"
     ]
   },
   {
     "slug": "call-of-duty-modern-warfare-2-2009",
     "name": "Call of Duty: Modern Warfare 2 (2009)",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
+      "linux",
       "windows"
     ]
   },
   {
     "slug": "call-of-duty-modern-warfare-3-2011",
     "name": "Call of Duty: Modern Warfare 3 (2011)",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
+      "linux",
       "windows"
     ]
   },
   {
     "slug": "call-of-duty-modern-warfare-3-2011-plutonium-mod",
     "name": "Call of Duty: Modern Warfare 3 (2011 - Plutonium Mod)",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
+      "linux",
       "windows"
     ]
   },
   {
     "slug": "call-of-duty-world-at-war-plutonium-mod",
     "name": "Call of Duty: World at War (Plutonium Mod)",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
+      "linux",
       "windows"
     ]
   },
   {
     "slug": "carrier-command-2",
     "name": "Carrier Command 2",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
+      "linux",
       "windows"
     ]
   },
   {
     "slug": "chivalry-medieval-warfare",
     "name": "Chivalry: Medieval Warfare",
-    "support": "limited",
+    "support": "full",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
@@ -265,24 +279,27 @@
   {
     "slug": "conan-exiles-enhanced",
     "name": "Conan Exiles Enhanced",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
     "slug": "conan-exiles-legacy",
     "name": "Conan Exiles (Legacy)",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
+      "linux",
       "windows"
     ]
   },
   {
     "slug": "contagion",
     "name": "Contagion",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
+      "linux",
       "windows"
     ]
   },
@@ -352,7 +369,7 @@
   {
     "slug": "creativerse",
     "name": "Creativerse",
-    "support": "basic",
+    "support": "full",
     "platforms": [
       "linux",
       "windows"
@@ -370,8 +387,9 @@
   {
     "slug": "cubic-odyssey",
     "name": "Cubic Odyssey",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
+      "linux",
       "windows"
     ]
   },
@@ -396,9 +414,10 @@
   {
     "slug": "day-of-dragons",
     "name": "Day of Dragons",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
@@ -485,9 +504,10 @@
   {
     "slug": "draconia",
     "name": "Draconia",
-    "support": "limited",
+    "support": "full",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
@@ -630,14 +650,24 @@
   {
     "slug": "frozen-flame",
     "name": "Frozen Flame",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
     "slug": "garrys-mod",
     "name": "Garry's Mod",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "generic",
+    "name": "Generic executable",
     "support": "basic",
     "platforms": [
       "linux",
@@ -745,9 +775,10 @@
   {
     "slug": "insurgency-sandstorm",
     "name": "Insurgency: Sandstorm",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
@@ -779,9 +810,10 @@
   {
     "slug": "killing-floor-2",
     "name": "Killing Floor 2",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
@@ -832,7 +864,7 @@
   {
     "slug": "minecraft-bedrock",
     "name": "Minecraft Bedrock",
-    "support": "basic",
+    "support": "full",
     "platforms": [
       "linux",
       "windows"
@@ -868,9 +900,10 @@
   {
     "slug": "mordhau",
     "name": "Mordhau",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
@@ -884,10 +917,11 @@
   },
   {
     "slug": "mount-and-blade-ii-bannerlord",
-    "name": "Mount & Blade II: Bannerlord Dedicated Server",
-    "support": "basic-limited",
+    "name": "Mount \u0026 Blade II: Bannerlord Dedicated Server",
+    "support": "basic",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
@@ -1033,6 +1067,15 @@
     ]
   },
   {
+    "slug": "openrct2",
+    "name": "OpenRCT2",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
     "slug": "openttd",
     "name": "OpenTTD",
     "support": "basic",
@@ -1077,6 +1120,15 @@
     ]
   },
   {
+    "slug": "portal-knights",
+    "name": "Portal Knights",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
     "slug": "post-scriptum",
     "name": "Post Scriptum",
     "support": "basic",
@@ -1088,7 +1140,7 @@
   {
     "slug": "pre-fortress-2",
     "name": "Pre-Fortress 2",
-    "support": "basic",
+    "support": "full",
     "platforms": [
       "linux",
       "windows"
@@ -1135,6 +1187,42 @@
     "support": "basic-limited",
     "platforms": [
       "linux"
+    ]
+  },
+  {
+    "slug": "redm",
+    "name": "RedM",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "reign-of-kings",
+    "name": "Reign Of Kings",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "renegade-x",
+    "name": "Renegade X",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "rimworld-together-rimworld-server",
+    "name": "Rimworld Together - RimWorld Server",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
     ]
   },
   {
@@ -1207,6 +1295,15 @@
     ]
   },
   {
+    "slug": "scp-secret-laboratory",
+    "name": "SCP: Secret Laboratory",
+    "support": "full",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
     "slug": "scum",
     "name": "SCUM",
     "support": "basic",
@@ -1218,6 +1315,15 @@
   {
     "slug": "seven-days-to-die",
     "name": "7 Days to Die",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "skyrim-together-reborn",
+    "name": "Skyrim Together Reborn",
     "support": "basic",
     "platforms": [
       "linux",
@@ -1269,6 +1375,15 @@
     ]
   },
   {
+    "slug": "space-engineers-torch-api",
+    "name": "Space Engineers (Torch API)",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
     "slug": "space-station-14",
     "name": "Space Station 14",
     "support": "basic",
@@ -1287,8 +1402,26 @@
     ]
   },
   {
+    "slug": "star-wars-jedi-knight-jedi-academy",
+    "name": "STAR WARS Jedi Knight - Jedi Academy",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
     "slug": "starbound",
     "name": "Starbound",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "stardew-valley",
+    "name": "Stardew Valley",
     "support": "basic-limited",
     "platforms": [
       "linux"
@@ -1322,8 +1455,35 @@
     ]
   },
   {
+    "slug": "stormworks",
+    "name": "Stormworks: Build and Rescue",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
     "slug": "subnautica-nitrox-mod",
     "name": "Subnautica (Nitrox Mod) Dedicated Server",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "subsistence",
+    "name": "Subsistence",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "sunkenland",
+    "name": "Sunkenland",
     "support": "basic",
     "platforms": [
       "linux",
@@ -1342,6 +1502,15 @@
   {
     "slug": "synergy",
     "name": "Synergy",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "tarkov-fika-mod-legacy-and-4-0-0",
+    "name": "Tarkov (Fika Mod)",
     "support": "basic",
     "platforms": [
       "linux",
@@ -1394,6 +1563,24 @@
     ]
   },
   {
+    "slug": "terratech-worlds",
+    "name": "TerraTech Worlds",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "tes3mp-the-elder-scrolls-iii-morrowind-server",
+    "name": "TES3MP (The Elder Scrolls III: Morrowind Server)",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
     "slug": "the-forest",
     "name": "The Forest",
     "support": "basic",
@@ -1423,6 +1610,15 @@
   {
     "slug": "the-lord-of-the-rings-return-to-moria",
     "name": "The Lord of the Rings: Return to Moria",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "titanfall-2",
+    "name": "Titanfall 2",
     "support": "basic",
     "platforms": [
       "linux",
@@ -1466,8 +1662,35 @@
     ]
   },
   {
+    "slug": "unreal-tournament-2004",
+    "name": "Unreal Tournament 2004",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "unreal-tournament-99",
+    "name": "Unreal Tournament 99",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
     "slug": "unturned",
     "name": "Unturned",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "v-rising",
+    "name": "V Rising",
     "support": "basic",
     "platforms": [
       "linux",
@@ -1540,6 +1763,15 @@
   {
     "slug": "wreckfest",
     "name": "Wreckfest",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
+    "slug": "wurm-unlimited",
+    "name": "Wurm Unlimited",
     "support": "basic",
     "platforms": [
       "linux",

@@ -1,0 +1,302 @@
+schema: 1
+id: terraria
+name: Terraria
+version: 1.0.1
+homepage: https://terraria.org/
+description: >-
+  Terraria dedicated server, shipped inside the game's own Steam app 105600. The
+  server is the .NET binary beside the client in the depot, started with -server
+  and told which document to read with -config; the player count and the port sit
+  on the launch line as well as in serverconfig.txt, which is a flat key=value
+  file the module binds. A world is created on the first start from the size and
+  name the file carries and loaded from then on. Readiness is the server's own
+  listening line.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    Steam app 105600 publishes a Linux depot (105602) and a Windows depot
+    (105601), both x86-64 .NET builds, and no arm64 depot. No card has attempted
+    it under an emulator, so this module claims no arm64 host.
+
+# Read from api.steamcmd.net/v1/info/105600 on 2026-11-18: type game ("Terraria"),
+# public build 24893155. Depot 105602 is the Linux build (831,365,954 bytes) and
+# 105601 the Windows one (803,964,902); the app lists no shared content depot and
+# no borrowed Steam library depot, so a Linux install measures 831,365,954 bytes,
+# the figure the catalogue row carries.
+#
+# The app is a paid game, not a free Tool: `freetodownload` is absent from its
+# metadata, so an anonymous SteamCMD login cannot fetch it. The install step is
+# the same one every other module runs, but SteamCMD has to be logged in as an
+# account that owns Terraria - see the page's Install section.
+steam:
+  app_id: 105600
+  install_dir: .
+
+install:
+  - { type: steamcmd, app_id: 105600 }
+update:
+  - { type: steamcmd, app_id: 105600, validate: true }
+
+runtime:
+  # The depot's own binary names under each platform's tree. The Linux build is
+  # the wrapper script the server download ships, which sets the loader path and
+  # runs TerrariaServer.bin.x86_64.
+  executable: TerrariaServer
+  windows_executable: TerrariaServer.exe
+  # The server resolves serverconfig.txt and the world directory against the
+  # directory the process starts in.
+  working_dir: .
+  env:
+    # The .NET build loads its native shim from linux64/ beside the binary, which
+    # a plain invocation does not search.
+    LD_LIBRARY_PATH: "{{ .install_dir }}/linux64"
+    SteamAppId: "105600"
+  args:
+    # The vendor's own line: -server runs it headless, -players and -port repeat
+    # what serverconfig.txt already says so an operator cannot drift them apart
+    # by editing only one, and -config names the document the module binds.
+    - -server
+    - -players
+    - "{{ .max_players }}"
+    - -port
+    - "{{ .game_port }}"
+    - -config
+    - serverconfig.txt
+  stop:
+    # The server reads "exit" on standard input; the timeout covers a process
+    # that stopped answering that.
+    signal: SIGTERM
+    timeout: 30s
+
+ports:
+  # One TCP socket carries the game. Terraria has no query or RCON listener of
+  # its own; the panel's console is standard input.
+  - { key: game, label: Game traffic, protocol: tcp, default: 7777 }
+
+variable_groups:
+  - name: World
+  - name: Server
+  - name: Launch
+    risky: true
+
+variables:
+  # ---------------------------------------------------------------------------
+  # World
+  #
+  # Every variable in this group and the next is one line in serverconfig.txt, a
+  # flat key=value file with no sections. The module binds the keys an operator
+  # changes and leaves the rest of the file, comments included, to the file
+  # manager.
+  # ---------------------------------------------------------------------------
+  - key: world_name
+    label: World name
+    description: >-
+      Name of the world file, written to serverconfig.txt as worldname. The game
+      reads <worldpath>/<worldname>.wld and creates it on the first start when
+      autocreate is set.
+    type: string
+    required: true
+    default: "Terraria"
+    group: World
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9 _-]+$'
+    file:
+      path: serverconfig.txt
+      format: kvp
+      key: worldname
+
+  - key: world_path
+    label: World directory
+    description: >-
+      Directory the world files live in, written to serverconfig.txt as
+      worldpath. It is relative to the instance directory.
+    type: string
+    default: "Worlds"
+    group: World
+    validation:
+      min_length: 1
+      max_length: 128
+      pattern: '^[A-Za-z0-9 _./-]+$'
+    file:
+      path: serverconfig.txt
+      format: kvp
+      key: worldpath
+
+  - key: autocreate
+    label: World size on creation
+    description: >-
+      Creates a world of this size when none exists, written to serverconfig.txt
+      as autocreate: 0 off, 1 small, 2 medium, 3 large. It is read only when the
+      world file is missing.
+    type: select
+    default: "2"
+    options: ["0", "1", "2", "3"]
+    group: World
+    file:
+      path: serverconfig.txt
+      format: kvp
+      key: autocreate
+
+  - key: world_seed
+    label: World seed
+    description: >-
+      Seed a newly created world is generated from, written to serverconfig.txt
+      as seed. It is read only on the first start; a world that already exists
+      ignores it.
+    type: string
+    default: ""
+    group: World
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: serverconfig.txt
+      format: kvp
+      key: seed
+
+  - key: difficulty
+    label: Difficulty
+    description: >-
+      Difficulty of a newly created world, written to serverconfig.txt as
+      difficulty: 0 Classic, 1 Expert, 2 Master, 3 Journey.
+    type: select
+    default: "0"
+    options: ["0", "1", "2", "3"]
+    group: World
+    file:
+      path: serverconfig.txt
+      format: kvp
+      key: difficulty
+
+  # ---------------------------------------------------------------------------
+  # Server
+  # ---------------------------------------------------------------------------
+  - key: max_players
+    label: Player slots
+    description: >-
+      Players the server admits, written to serverconfig.txt as maxplayers and
+      repeated on the launch line as -players.
+    type: int
+    default: 8
+    group: Server
+    validation: { min: 1, max: 255 }
+    file:
+      path: serverconfig.txt
+      format: kvp
+      key: maxplayers
+
+  - key: listen_port
+    label: Game port
+    description: >-
+      TCP socket the server listens on, written to serverconfig.txt as port and
+      repeated on the launch line as -port. The panel's port allocation is the
+      only number: the field is read-only.
+    type: int
+    group: Server
+    port: game
+    file:
+      path: serverconfig.txt
+      format: kvp
+      key: port
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must present, written to serverconfig.txt as password.
+      Empty leaves the server open.
+    type: password
+    group: Server
+    validation:
+      max_length: 32
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: serverconfig.txt
+      format: kvp
+      key: password
+      write_only: true
+
+  - key: motd
+    label: Message of the day
+    description: >-
+      Message a player sees on joining, written to serverconfig.txt as motd.
+    type: string
+    default: "Welcome to the server"
+    group: Server
+    validation:
+      max_length: 256
+      pattern: '^[^\x00\r\n]*$'
+    file:
+      path: serverconfig.txt
+      format: kvp
+      key: motd
+
+  - key: language
+    label: Language
+    description: >-
+      Language the server answers in, written to serverconfig.txt as language.
+      The value is the game's own locale tag, for example en-US.
+    type: string
+    default: "en-US"
+    group: Server
+    validation:
+      max_length: 16
+      pattern: '^[A-Za-z-]+$'
+    file:
+      path: serverconfig.txt
+      format: kvp
+      key: language
+
+  # ---------------------------------------------------------------------------
+  # Launch
+  # ---------------------------------------------------------------------------
+  - key: npc_stream
+    label: NPC update radius
+    description: >-
+      Distance in tiles NPC updates are sent at, written to serverconfig.txt as
+      npcstream. The game's own default is 60.
+    type: int
+    default: 60
+    group: Launch
+    validation: { min: 30, max: 300 }
+    file:
+      path: serverconfig.txt
+      format: kvp
+      key: npcstream
+
+  - key: secure
+    label: Cheat protection
+    description: >-
+      Adds the server's cheat protection, written to serverconfig.txt as secure.
+      The file spells the value 1 or 0, which is why the choices are those rather
+      than a switch.
+    type: select
+    default: "0"
+    options: ["1", "0"]
+    group: Launch
+    file:
+      path: serverconfig.txt
+      format: kvp
+      key: secure
+
+health:
+  # Readiness is the server's own line once the listener is up. It prints the
+  # port it bound, so the pattern matches the words rather than the number.
+  type: none
+  log_pattern: 'Listening on port'
+  interval: 2s
+  ready_timeout: 5m
+
+console:
+  # The server reads console commands from standard input and answers on
+  # standard output; "exit" is its own shutdown command.
+  mode: stdin
+
+backup:
+  # The build and the shipped content come back with app_update 105600. What an
+  # operator cannot get back is the world and the settings file the panel edits.
+  include:
+    - Worlds
+    - serverconfig.txt

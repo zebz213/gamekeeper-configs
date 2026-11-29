@@ -1,0 +1,191 @@
+schema: 1
+id: tarkov-fika-mod-legacy-and-4-0-0
+name: "Tarkov (Fika Mod)"
+version: 1.0.0
+homepage: https://wiki.project-fika.com/
+description: >-
+  A co-op Escape from Tarkov server built from SPT (Single Player Tarkov) 4.0.13
+  and the Fika server mod 2.3.5, both pinned by digest. Neither the game nor the
+  server is installable from Steam: SPT is a tagged release of its own project,
+  and the Escape from Tarkov game tree it runs over is the operator's licensed
+  copy, prepared at the exact EFT build the release requires (0.16.9-40087)
+  with SPT's downgrade patcher. The module installs the SPT tree into
+  server/EFT, creates that folder as the drop target, and the page names the EFT
+  files the operator copies in beside the SPT folder. SPT is a .NET 9
+  application; the panel provisions the pinned ASP.NET Core runtime and sets
+  DOTNET_ROOT, so nothing here downloads a runtime. The settings the panel owns
+  are the SPT server's own http.json: the bind address, the game port, the
+  backend port and request logging.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    SPT's release archive ships x64 apphosts only (SPT.Server.exe and
+    SPT.Server.Linux), and the EFT game tree it runs is a Windows x64 build. No
+    arm64 host was attempted, so no arm64 platform is claimed.
+
+# SPT 4.0.13 is the current tagged release of the 4.0.0+ line:
+#   https://github.com/sp-tarkov/build/releases/tag/4.0.13
+# Asset SPT-4.0.13-40087-2891fd4.7z, 219,807,500 bytes, sha256 036d7f06…fd16,
+# fetched and measured on 2026-11-21; it unpacks to 921,759,134 bytes in 1,217
+# members (BepInEx/ and SPT/ at the root, plus the SPT.Server apphosts). The
+# release itself states it requires EFT 0.16.9-40087 and the .NET 9 runtime and
+# ASP.NET Core 9 runtime.
+#
+# Fika's server mod is the matching 4.0.x line: Fika-Server-CSharp v2.3.5,
+# asset Fika.Server.Release.2.3.5.zip, 1,665,628 bytes, sha256 440abdb5…99c8,
+# 2,314,306 bytes unpacked; its members are SPT/user/mods/fika-server/… and it
+# adds the co-op layer to the same tree.
+#
+# The legacy SPT 3.11 line is deliberately not installed: AMP builds it from
+# source with Node.js and Git LFS, which an install plan cannot express, and its
+# server layout differs (SPT.Server.exe at the tree root, no SPT/ folder). The
+# page says the module covers the 4.0.0+ line only.
+#
+# The Escape from Tarkov tree is not fetched. The operator copies it into
+# server/EFT, beside the SPT/ folder, at the build the release names; a copy
+# from Steam app 3932890 works once it is patched down to 0.16.9-40087. No
+# install step can verify or fetch that tree, which is why the catalogue row is
+# operator-supplied.
+install:
+  # The folder SPT runs from and the drop target for the operator's EFT copy:
+  # the game files sit beside SPT/ in the same directory.
+  - { type: mkdir, path: server/EFT }
+  - type: download
+    url: "https://github.com/sp-tarkov/build/releases/download/4.0.13/SPT-4.0.13-40087-2891fd4.7z"
+    path: .packages/SPT-4.0.13-40087-2891fd4.7z
+    sha256: "036d7f062a13547ca7591bde02c5111e9b791d29906bd5c4c4d8cbf60734fd16"
+  - type: extract
+    archive: .packages/SPT-4.0.13-40087-2891fd4.7z
+    path: server/EFT
+    # The 7z was built on Windows and records no unix mode; the Linux apphost
+    # has to be left executable or the first start fails on a permission error.
+    executable: ["SPT/SPT.Server.Linux"]
+  - type: download
+    url: "https://github.com/project-fika/Fika-Server-CSharp/releases/download/v2.3.5/Fika.Server.Release.2.3.5.zip"
+    path: .packages/Fika.Server.Release.2.3.5.zip
+    sha256: "440abdb5d3ae342a1a6f886aea7c1b4d46877d6c7976d9975a4aa07acdf799c8"
+  - type: extract
+    archive: .packages/Fika.Server.Release.2.3.5.zip
+    path: server/EFT
+
+# The openmw-style config is not touched: SPT keeps its own config tree under
+# SPT/SPT_Data/configs. Only http.json is declared, because it is the file the
+# launch and the operator's port allocation depend on; everything else is an
+# SPT setting the page leaves to the file and the game's own tooling.
+runtimes:
+  - kind: dotnet
+    versions: [9]
+    framework: aspnetcore
+
+runtime:
+  # SPT.Server.Linux and SPT.Server.exe are the release's framework-dependent
+  # apphosts; the panel provisions the runtime and sets the absolute
+  # DOTNET_ROOT, so the module names no dotnet path of its own.
+  executable: server/EFT/SPT/SPT.Server.Linux
+  windows_executable: server/EFT/SPT/SPT.Server.exe
+  working_dir: server/EFT/SPT
+  env:
+    # SPT's own launcher disables virtual-terminal escape sequences on a
+    # redirected console; the dedicated server prints plain lines with it set.
+    DISABLE_VIRTUAL_TERMINAL: "1"
+  stop:
+    # The server keeps its profile and world state in SPT/user and shuts down
+    # on SIGTERM on Linux. Windows has no SIGTERM: the supervisor's console stop
+    # (CTRL_BREAK) is the same orderly exit the server's own console `exit`
+    # command takes.
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # SPT listens for the launcher and for Fika peers on one TCP port (http.json
+  # `port`). Fika's optional NAT-punch server is a second UDP listener; it is
+  # disabled until the operator enables it in Fika's own generated config, and
+  # the port is declared so the allocation is reserved when they do.
+  - { key: game, label: SPT server, default: 6969, protocol: tcp }
+  - { key: nat, label: Fika NAT punch, default: 6970, protocol: udp }
+
+health:
+  # No probe: SPT's listener is HTTP but its startup line and the path a probe
+  # could use were not measured on a real install here. The page says a start
+  # reports ready on the supervisor's delay.
+  type: none
+
+console:
+  # SPT.Server reads its console commands from standard input, which is what
+  # the panel's console attaches to.
+  mode: stdin
+
+backup:
+  # The SPT release and the Fika mod come back with the install steps. What an
+  # operator cannot recover is the profile and mod data the server writes under
+  # SPT/user, the settings files, and the BepInEx configuration the client-side
+  # server plugins read. The Escape from Tarkov tree is licensed game content
+  # the operator copied in, not state this panel owns, and is excluded so a
+  # backup stays small.
+  include:
+    - server/EFT/SPT/user
+    - server/EFT/SPT/SPT_Data/configs
+    - server/EFT/BepInEx/config
+  exclude:
+    - server/EFT/SPT/SPT_Data/database
+
+# SPT's server mods are folders under SPT/user/mods; BepInEx plugin order is a
+# client concern. There is no Workshop, no community store and no ordered
+# activation list for the server, so the manual store is the whole declaration.
+mods:
+  loader: none
+  sources:
+    - provider: manual
+
+variable_groups:
+  - name: Server
+  - name: Network
+
+variables:
+  - key: bind_address
+    label: Bind address
+    description: >-
+      The interface SPT's HTTP listener binds to, written to ip in http.json.
+      0.0.0.0 is every interface, which is what remote Fika peers need; the
+      release default 127.0.0.1 only accepts a launcher on the same host.
+    type: string
+    default: "0.0.0.0"
+    group: Network
+    validation:
+      max_length: 15
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+    file: { path: server/EFT/SPT/SPT_Data/configs/http.json, format: json, key: ip }
+  - key: port
+    label: Game port
+    description: >-
+      The TCP port SPT listens on for the launcher and Fika peers, written to
+      port in http.json. The panel allocates the number and keeps the file in
+      step with the allocation.
+    type: int
+    group: Network
+    port: game
+    file: { path: server/EFT/SPT/SPT_Data/configs/http.json, format: json, key: port }
+  - key: backend_port
+    label: Backend port
+    description: >-
+      The second port SPT's own backend listener uses, written to backendPort
+      in http.json. The release default matches the game port (6969); a host
+      that forwards one number to both keeps them equal.
+    type: int
+    default: 6969
+    group: Network
+    validation:
+      min: 1
+      max: 65535
+    file: { path: server/EFT/SPT/SPT_Data/configs/http.json, format: json, key: backendPort }
+  - key: log_requests
+    label: Log HTTP requests
+    description: >-
+      Whether SPT writes every HTTP request to its console and log, written to
+      logRequests in http.json. The release default is on; off makes a busy
+      server's log readable at the cost of per-request detail.
+    type: bool
+    default: true
+    group: Server
+    file: { path: server/EFT/SPT/SPT_Data/configs/http.json, format: json, key: logRequests }
