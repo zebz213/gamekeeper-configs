@@ -3490,18 +3490,6 @@
       ],
       "versions": [
         {
-          "version": "1.0.1",
-          "path": "templates/minecraft-bedrock/1.0.1/module.yaml",
-          "sha256": "994e6156c7bf21e027e3f27468bc2252b662022e097efed46ababd2fc29099c1",
-          "size": 21981,
-          "publishedAt": "2026-11-29T21:49:24Z",
-          "support": "full",
-          "platforms": [
-            "linux",
-            "windows"
-          ]
-        },
-        {
           "version": "1.0.0",
           "path": "templates/minecraft-bedrock/1.0.0/module.yaml",
           "sha256": "5d244831444f0879c693a117bd1f94bf331a1f1d1155759a9a4cc9bbd4c7945d",
