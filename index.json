@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-11-30T15:00:19Z",
+  "generatedAt": "2026-12-10T07:58:28Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -3527,6 +3527,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.7.0",
+          "path": "templates/minecraft-java-edition/1.7.0/module.yaml",
+          "sha256": "50bb5cdac7d9365690a5dfeb9c65bcecc6613bbd0fc1febc1b724d59002b01ae",
+          "size": 35676,
+          "publishedAt": "2026-12-10T07:58:28Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.6.0",
           "path": "templates/minecraft-java-edition/1.6.0/module.yaml",
