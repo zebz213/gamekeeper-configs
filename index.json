@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-16T06:09:14Z",
+  "generatedAt": "2026-12-17T07:13:14Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -116,6 +116,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.2",
+          "path": "templates/archean/1.0.2/module.yaml",
+          "sha256": "c3f6f2a3bff27d14410f0bc74ad34517bf72c24ecf8bde31959f2a35ba4202cf",
+          "size": 13763,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.1",
           "path": "templates/archean/1.0.1/module.yaml",
           "sha256": "046217082f72faccb44957b40db739750a3678f5294c1285dc9a6e8b1f59abea",
@@ -188,6 +200,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.1.2",
+          "path": "templates/ark-survival-evolved/1.1.2/module.yaml",
+          "sha256": "c99957e9d56363fe85b429fd07f86397816d384b65aa14efcef268f7a21d6271",
+          "size": 26726,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.1.1",
           "path": "templates/ark-survival-evolved/1.1.1/module.yaml",
@@ -495,6 +519,18 @@
       ],
       "versions": [
         {
+          "version": "1.1.1",
+          "path": "templates/barotrauma/1.1.1/module.yaml",
+          "sha256": "47fbd720fb5f73c12f5ed6928dffc7c42ab31c0aa7c124358e0324f06d313a9c",
+          "size": 34311,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.1.0",
           "path": "templates/barotrauma/1.1.0/module.yaml",
           "sha256": "622237154e80c930f847fa59eaf1a3f5e0cddb224b6c9b04ea2766d3836cd43c",
@@ -596,6 +632,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.1.2",
+          "path": "templates/black-mesa/1.1.2/module.yaml",
+          "sha256": "942e1f9661c71b4685ee077c76edc60c7a7862e0a579db148d4191cdddb7bc56",
+          "size": 19443,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.1.1",
           "path": "templates/black-mesa/1.1.1/module.yaml",
@@ -977,6 +1025,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.2",
+          "path": "templates/carrier-command-2/1.0.2/module.yaml",
+          "sha256": "5e3499ee341cdadc471a805ade3ce172220a7ab8ba839cbd0805b0b506f4e573",
+          "size": 14807,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.1",
           "path": "templates/carrier-command-2/1.0.1/module.yaml",
           "sha256": "8649463b2be2012025fe6ff66ed212a6e88b2220853d78480fa3ae517b7aa5dd",
@@ -1014,6 +1074,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.1.1",
+          "path": "templates/chivalry-medieval-warfare/1.1.1/module.yaml",
+          "sha256": "b400f2b5e6618e948752e7d3cdfb2ce85d089c36d15886dfea80c484eaf96730",
+          "size": 30768,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.1.0",
           "path": "templates/chivalry-medieval-warfare/1.1.0/module.yaml",
@@ -1079,6 +1151,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.2",
+          "path": "templates/colony-survival/1.0.2/module.yaml",
+          "sha256": "2f9e00e26de3f84d2c499f59a7b2d74e13c643dc520f709d0bdf65b8f36e005a",
+          "size": 14281,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.1",
           "path": "templates/colony-survival/1.0.1/module.yaml",
           "sha256": "e1a7097b59513b3bbea991dac80e4639158bc8bfb0ce56d6525703ed63cb92e0",
@@ -1116,6 +1200,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.1.1",
+          "path": "templates/conan-exiles-enhanced/1.1.1/module.yaml",
+          "sha256": "6ed0c473016f07f8eec880eb40e8192a6a22106e132a6c1f516bd3d80d0de623",
+          "size": 41256,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.1.0",
           "path": "templates/conan-exiles-enhanced/1.1.0/module.yaml",
@@ -1155,6 +1251,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.2",
+          "path": "templates/conan-exiles-legacy/1.0.2/module.yaml",
+          "sha256": "175fdc9c7be1bef865dbc0e2d03e8b8313d836faae1eb7f5b2a97b6c55b1bcb5",
+          "size": 31685,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.1",
           "path": "templates/conan-exiles-legacy/1.0.1/module.yaml",
           "sha256": "bc947f865c5a076fbff76d076108c41ee9817d9bc8ea25301ec3ee9365b1efe1",
@@ -1192,6 +1300,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/contagion/1.0.2/module.yaml",
+          "sha256": "5e6e6fe40f0dee234a97df3e10376eeb89ffe10a05fb58a9fe9bc36359b50521",
+          "size": 21306,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/contagion/1.0.1/module.yaml",
@@ -1446,6 +1566,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/craftopia/1.0.2/module.yaml",
+          "sha256": "e42fe1c334f0e0949369362826c59c15884a6de9258e26b8cc21682f18d0f515",
+          "size": 18758,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/craftopia/1.0.1/module.yaml",
@@ -1966,6 +2098,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/dota-2/1.0.2/module.yaml",
+          "sha256": "f4f07459c14803b7f6386fb95beebd105837ebc0173ffcc40a22b481f74506ff",
+          "size": 19392,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/dota-2/1.0.1/module.yaml",
@@ -2596,6 +2740,17 @@
       ],
       "versions": [
         {
+          "version": "0.1.2",
+          "path": "templates/foundry/0.1.2/module.yaml",
+          "sha256": "c95bb8f6e56e238bd43179b04cf2e24a54706e00e17c396a4a42f92f258aff5b",
+          "size": 14370,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic-limited",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
           "version": "0.1.1",
           "path": "templates/foundry/0.1.1/module.yaml",
           "sha256": "c62cd294684f7a18d75e5e7f3b5a6d9872ba20ab7f25f3bb7992c2ce06b7f499",
@@ -2669,6 +2824,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/garrys-mod/1.0.2/module.yaml",
+          "sha256": "30fcc574132a1120aad78b364f9c7bc0f98b2d30788329f4131560ee0c8d0dc4",
+          "size": 23511,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/garrys-mod/1.0.1/module.yaml",
@@ -2984,6 +3151,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/hurtworld/1.0.2/module.yaml",
+          "sha256": "93493e5b64352c2a97967ba8a817bfb6d9f2fc9e7ea4d6e0e25b2debac955ff0",
+          "size": 16443,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/hurtworld/1.0.1/module.yaml",
@@ -3640,6 +3819,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.2",
+          "path": "templates/miscreated/1.0.2/module.yaml",
+          "sha256": "ba7d506110066bc6491c8a1b635282db66b9111b6a9f04abc697f31c3541ec8d",
+          "size": 26101,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.1",
           "path": "templates/miscreated/1.0.1/module.yaml",
           "sha256": "e9a9ca0cde3e117fec7edcdd54a0b88a5f5bb3b3c5eccff81553e54b321a46ed",
@@ -3868,6 +4059,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.1",
+          "path": "templates/myth-of-empires/1.0.1/module.yaml",
+          "sha256": "79a4cea7c766e0eb19edbe80072359390e72204107fcb9841f590f64e000ef77",
+          "size": 16144,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.0",
           "path": "templates/myth-of-empires/1.0.0/module.yaml",
           "sha256": "4d739f2d5ef940f4a92247d5e5d0640d4ec3f2c89d0a2046026ecc6587e15ea9",
@@ -3930,6 +4133,17 @@
         "linux"
       ],
       "versions": [
+        {
+          "version": "1.0.1",
+          "path": "templates/nebulous-fleet-command/1.0.1/module.yaml",
+          "sha256": "04f8933aac05e0a4eff41c063558d0a445ab955fa3807139688dfe041bd3d2cc",
+          "size": 13346,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic-limited",
+          "platforms": [
+            "linux"
+          ]
+        },
         {
           "version": "1.0.0",
           "path": "templates/nebulous-fleet-command/1.0.0/module.yaml",
@@ -4069,6 +4283,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.4",
+          "path": "templates/no-more-room-in-hell/1.0.4/module.yaml",
+          "sha256": "9d519bd8bdda90fa6977fe40f30fef3dafab0ad41a2f4c625b6279ac1042284c",
+          "size": 37777,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.3",
           "path": "templates/no-more-room-in-hell/1.0.3/module.yaml",
@@ -6714,6 +6940,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/wreckfest/1.0.2/module.yaml",
+          "sha256": "f3681442b91d5044a2a248121c8f559a601d27b20ac4b213262a8abd44e063f4",
+          "size": 14882,
+          "publishedAt": "2026-12-17T07:13:14Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/wreckfest/1.0.1/module.yaml",
