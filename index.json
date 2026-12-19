@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-17T10:03:15Z",
+  "generatedAt": "2026-12-19T12:48:49Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -3202,6 +3202,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.2",
+          "path": "templates/hytale/1.0.2/module.yaml",
+          "sha256": "665b44c25811aaee01225bd1b92f826a672b3783efb99da5348a4bb72ef432aa",
+          "size": 11603,
+          "publishedAt": "2026-12-19T12:48:49Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.1",
           "path": "templates/hytale/1.0.1/module.yaml",
           "sha256": "a7e3eb86bca290c66c721cfc6a3b88945a6d4b22e85358b1b57bdbc41d05cb2d",
@@ -3719,6 +3731,18 @@
       ],
       "versions": [
         {
+          "version": "1.7.3",
+          "path": "templates/minecraft-java-edition/1.7.3/module.yaml",
+          "sha256": "cf5886b66d0f58e15d7bde7ea21241c316f74aec9020f01cf8cc19d69bbe716e",
+          "size": 37622,
+          "publishedAt": "2026-12-19T12:48:49Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.7.2",
           "path": "templates/minecraft-java-edition/1.7.2/module.yaml",
           "sha256": "219661666dd525a2b0886ea4a8a8118561659d29d7d263f2850cdde5d6838dea",
@@ -4181,6 +4205,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/necesse/1.0.2/module.yaml",
+          "sha256": "78ad1b5c6f6eaf0a4efd80286ae5ddcf53cffdada2f716ed0b7723ff1c2423a1",
+          "size": 13627,
+          "publishedAt": "2026-12-19T12:48:49Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/necesse/1.0.1/module.yaml",
