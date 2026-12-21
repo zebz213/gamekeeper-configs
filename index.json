@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-19T12:48:49Z",
+  "generatedAt": "2026-12-21T23:49:13Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -682,6 +682,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/blackwake/1.0.2/module.yaml",
+          "sha256": "742a601e642edde6c70eba0ef18d893430f802ef8a2dfa0a4a9b44cb5f2564b6",
+          "size": 17854,
+          "publishedAt": "2026-12-21T23:49:13Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/blackwake/1.0.1/module.yaml",

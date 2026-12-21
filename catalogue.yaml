@@ -717,13 +717,21 @@ games:
       display is a measured requirement, not a precaution, and the panel seats
       it itself — the old lane's blocker was that the xvfb-run wrapper owned the
       stop signal, which is a wrapper the module does not ship. Both SteamCMD
-      steps force the Windows depots. templates/blackwake/module.yaml binds the
+      steps force the Windows depots: the Steam client library depot is per
+      platform, and an unforced Linux-host install takes depot 1006
+      (steamclient.so) instead of 1004 (steamclient64.dll) — measured: the
+      player then logs "Steam Game Server failed to start.", binds only UDP
+      25001 and never answers A2S. templates/blackwake/module.yaml binds the
       18 keys the server's own generated Server.cfg documents and leaves the
       nine it writes without documentation, plus the stale `gamemode` key the
       guide still lists, in the file manager. Both port numbers are panel
       allocations written into that file, readiness waits for the log line and
-      an A2S probe. Tier stays rendered: the Wine run proved the facts, not an
-      instance this module created.
+      an A2S probe. Tier stays rendered: no Windows host has run the build. The
+      linux-amd64 Wine lane was taken through the panel end to end on 2026-11-20
+      — install (depot 1004, 67,863,136 bytes downloaded, Admin.txt and Mod.txt
+      created empty), start, the two-signal readiness gate, an A2S reply carrying
+      the panel's own server name, and a stop that released both sockets and left
+      no Xvfb — while windows-amd64 is still rendered only.
   - name: "Broke Protocol"
     slug: "broke-protocol"
     module: generic
