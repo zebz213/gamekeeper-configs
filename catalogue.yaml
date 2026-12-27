@@ -4326,9 +4326,9 @@ games:
   # Built-in templates/project-zomboid/module.yaml: Linux only, because the
   # vendor's Windows Java line differs in its class path and library path and a
   # module has one argv list. The depot ships its own JRE, so no host runtime is
-  # needed. The sandbox rules in <profile>_SandboxVars.lua are a Lua table the
-  # config reader does not parse as a keyed file, so the module binds
-  # Zomboid/Server/servertest.ini and leaves them to the file manager.
+  # needed. The module binds Zomboid/Server/servertest.ini and declares
+  # config_dir: Zomboid/Server, so the sandbox table and spawn lists beside it
+  # are per-profile configuration files (Lua validated, deployed whole).
   - name: "Project Zomboid"
     slug: "project-zomboid"
     module: generic
