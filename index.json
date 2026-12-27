@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-27T06:38:38Z",
+  "generatedAt": "2026-12-27T07:25:30Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -200,6 +200,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.2.0",
+          "path": "templates/ark-survival-evolved/1.2.0/module.yaml",
+          "sha256": "67181748a98000c8b8d16990b3501aecc69eab77d11bf226ccd0a7266ba0ff24",
+          "size": 26889,
+          "publishedAt": "2026-12-27T07:25:30Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.1.2",
           "path": "templates/ark-survival-evolved/1.1.2/module.yaml",
@@ -645,6 +657,18 @@
       ],
       "versions": [
         {
+          "version": "1.2.0",
+          "path": "templates/black-mesa/1.2.0/module.yaml",
+          "sha256": "13024ff545b779b433f7717df1fa100bc549f03eb12754b9c4a5afaab6dfdf93",
+          "size": 19606,
+          "publishedAt": "2026-12-27T07:25:30Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.1.2",
           "path": "templates/black-mesa/1.1.2/module.yaml",
           "sha256": "942e1f9661c71b4685ee077c76edc60c7a7862e0a579db148d4191cdddb7bc56",
@@ -1049,6 +1073,18 @@
       ],
       "versions": [
         {
+          "version": "1.1.0",
+          "path": "templates/carrier-command-2/1.1.0/module.yaml",
+          "sha256": "d7932c4342fa75babb67c4f053e9ca8ef6fe45b1dc235179db608b21f8832c8d",
+          "size": 14970,
+          "publishedAt": "2026-12-27T07:25:30Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.2",
           "path": "templates/carrier-command-2/1.0.2/module.yaml",
           "sha256": "5e3499ee341cdadc471a805ade3ce172220a7ab8ba839cbd0805b0b506f4e573",
@@ -1225,6 +1261,18 @@
       ],
       "versions": [
         {
+          "version": "1.2.0",
+          "path": "templates/conan-exiles-enhanced/1.2.0/module.yaml",
+          "sha256": "beb3867e7dec8b74d8783464c79d846a7d80863611b414f93a334a677551a8b7",
+          "size": 41419,
+          "publishedAt": "2026-12-27T07:25:30Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.1.1",
           "path": "templates/conan-exiles-enhanced/1.1.1/module.yaml",
           "sha256": "6ed0c473016f07f8eec880eb40e8192a6a22106e132a6c1f516bd3d80d0de623",
@@ -1274,6 +1322,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.1.0",
+          "path": "templates/conan-exiles-legacy/1.1.0/module.yaml",
+          "sha256": "242944a760a00dbf17e1acab34d38e3d98d73540532358eff87a28c96399bb81",
+          "size": 31848,
+          "publishedAt": "2026-12-27T07:25:30Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.2",
           "path": "templates/conan-exiles-legacy/1.0.2/module.yaml",
@@ -2047,6 +2107,18 @@
       ],
       "versions": [
         {
+          "version": "1.1.0",
+          "path": "templates/dont-starve-together/1.1.0/module.yaml",
+          "sha256": "cc045801a854aa0912adfc4af127093cd64dabe1322a5259a7d36145610a7d98",
+          "size": 21025,
+          "publishedAt": "2026-12-27T07:25:30Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.1",
           "path": "templates/dont-starve-together/1.0.1/module.yaml",
           "sha256": "85f63973364eed820eee820fde5a3e223240aefca2e04688dd4d9ed2bee1b799",
@@ -2764,6 +2836,17 @@
       ],
       "versions": [
         {
+          "version": "0.2.0",
+          "path": "templates/foundry/0.2.0/module.yaml",
+          "sha256": "851101954159d584d0e0dfb71bf7d5f7f6a2b183df3f5738315b25a4657a9aa5",
+          "size": 14533,
+          "publishedAt": "2026-12-27T07:25:30Z",
+          "support": "basic-limited",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
           "version": "0.1.2",
           "path": "templates/foundry/0.1.2/module.yaml",
           "sha256": "c95bb8f6e56e238bd43179b04cf2e24a54706e00e17c396a4a42f92f258aff5b",
@@ -3176,6 +3259,18 @@
       ],
       "versions": [
         {
+          "version": "1.1.0",
+          "path": "templates/hurtworld/1.1.0/module.yaml",
+          "sha256": "8a85f85877702a7523248db30f0f7145ce116cac974ec8f18038d22e00391d9e",
+          "size": 16606,
+          "publishedAt": "2026-12-27T07:25:30Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.2",
           "path": "templates/hurtworld/1.0.2/module.yaml",
           "sha256": "93493e5b64352c2a97967ba8a817bfb6d9f2fc9e7ea4d6e0e25b2debac955ff0",
@@ -3500,6 +3595,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.3.0",
+          "path": "templates/killing-floor-2/1.3.0/module.yaml",
+          "sha256": "d8e2c0d9f4efd0da82896f8f2cc0fc9d9391dd8622c9423b8cd1a4345ab0c59e",
+          "size": 19867,
+          "publishedAt": "2026-12-27T07:25:30Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.2.0",
           "path": "templates/killing-floor-2/1.2.0/module.yaml",
@@ -3878,6 +3985,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.1.0",
+          "path": "templates/miscreated/1.1.0/module.yaml",
+          "sha256": "69770098ac3d78c5d18e985f0bd0ef6ca2c3684944ece2c229786f10ea0a0cd2",
+          "size": 26264,
+          "publishedAt": "2026-12-27T07:25:30Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.2",
           "path": "templates/miscreated/1.0.2/module.yaml",
@@ -7034,6 +7153,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.1.0",
+          "path": "templates/wreckfest/1.1.0/module.yaml",
+          "sha256": "acb359a77a02252bad6adfc0e0ca0ae5bd225b2b3e315d73701093ca99bfb4f0",
+          "size": 15045,
+          "publishedAt": "2026-12-27T07:25:30Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.2",
           "path": "templates/wreckfest/1.0.2/module.yaml",
