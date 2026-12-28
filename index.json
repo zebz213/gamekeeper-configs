@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-27T18:48:53Z",
+  "generatedAt": "2026-12-28T08:16:53Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -115,6 +115,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.3",
+          "path": "templates/archean/1.0.3/module.yaml",
+          "sha256": "8e73431ef1d61f882f9977c50a8d252f62ed16c02d045ae303a26c2971b51ae2",
+          "size": 14027,
+          "publishedAt": "2026-12-28T08:16:53Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.2",
           "path": "templates/archean/1.0.2/module.yaml",
@@ -656,6 +668,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.2.1",
+          "path": "templates/black-mesa/1.2.1/module.yaml",
+          "sha256": "292dd1467fa10ff848ee9cbaaf46f832f1916a8e2af11c3e28fb49f00f2470e4",
+          "size": 19868,
+          "publishedAt": "2026-12-28T08:16:53Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.2.0",
           "path": "templates/black-mesa/1.2.0/module.yaml",
@@ -1210,6 +1234,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.3",
+          "path": "templates/colony-survival/1.0.3/module.yaml",
+          "sha256": "a6b15696ee3befe3d1f95c6ab90f048bf53b5c59e0196af07b5695879846b3ff",
+          "size": 14573,
+          "publishedAt": "2026-12-28T08:16:53Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.2",
           "path": "templates/colony-survival/1.0.2/module.yaml",
@@ -2932,6 +2968,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.3",
+          "path": "templates/garrys-mod/1.0.3/module.yaml",
+          "sha256": "3ccd005790a35a7e55c9ef6e6ef34c55c2e333c825c7de752a9710b710d870df",
+          "size": 23764,
+          "publishedAt": "2026-12-28T08:16:53Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.2",
           "path": "templates/garrys-mod/1.0.2/module.yaml",
           "sha256": "30fcc574132a1120aad78b364f9c7bc0f98b2d30788329f4131560ee0c8d0dc4",
@@ -4250,6 +4298,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.2",
+          "path": "templates/myth-of-empires/1.0.2/module.yaml",
+          "sha256": "ea092c8d37f836d2a47654a77f46e5f34cbd671d4604e9033b5791ceb4641474",
+          "size": 16447,
+          "publishedAt": "2026-12-28T08:16:53Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.1",
           "path": "templates/myth-of-empires/1.0.1/module.yaml",
           "sha256": "79a4cea7c766e0eb19edbe80072359390e72204107fcb9841f590f64e000ef77",
@@ -4486,6 +4546,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.5",
+          "path": "templates/no-more-room-in-hell/1.0.5/module.yaml",
+          "sha256": "f5621e45acc723618c1a5a62413df46e034160541b43fe83e1f0b6b09adcbb86",
+          "size": 38010,
+          "publishedAt": "2026-12-28T08:16:53Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.4",
           "path": "templates/no-more-room-in-hell/1.0.4/module.yaml",
