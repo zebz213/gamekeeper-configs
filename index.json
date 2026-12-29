@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-29T19:01:16Z",
+  "generatedAt": "2026-12-29T19:29:35Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -3367,23 +3367,37 @@
     {
       "slug": "humanitz",
       "name": "HumanitZ",
-      "summary": "HumanitZ dedicated server, the free Steam Tool app 2728330 for the game app 1766060. The depot is one Unreal shipping build, HumanitZServer, which takes the game and query sockets ",
-      "description": "HumanitZ dedicated server, the free Steam Tool app 2728330 for the game app 1766060. The depot is one Unreal shipping build, HumanitZServer, which takes the game and query sockets and the server name on the command line and reads its rules from HumanitZServer/GameServerSettings.ini, the sectioned file the game's own REF_GameServerSettings.ini documents. This module claims linux-amd64 only: the vendor's template installs Linux from Steam's `linuxbranch` branch and Windows from the public one, the schema carries one branch per module, and a Windows module is therefore a separate change rather than a guess. Readiness is the engine's own initialisation line, and the panel's console is Source RCON on RConPort.",
+      "summary": "HumanitZ dedicated server, the free Steam Tool app 2728330 for the game app 1766060. The app's one content depot holds two builds: `linuxbranch` is the Linux Unreal shipping server",
+      "description": "HumanitZ dedicated server, the free Steam Tool app 2728330 for the game app 1766060. The app's one content depot holds two builds: `linuxbranch` is the Linux Unreal shipping server and the public branch is the Windows one, so each platform's install step names its own branch. The server takes the game and query sockets and the server name on the command line and reads its rules from HumanitZServer/GameServerSettings.ini, the sectioned file the game's own REF_GameServerSettings.ini documents. Readiness is the engine's own initialisation line, and the panel's console is Source RCON on RConPort.",
       "category": "game",
-      "support": "basic-limited",
+      "support": "basic",
       "platforms": [
-        "linux"
+        "linux",
+        "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/humanitz/1.0.2/module.yaml",
+          "sha256": "8ae56a8c1fe72a2bd297326c3a770d14a446405be885c3f6b868c4625025fed0",
+          "size": 42196,
+          "publishedAt": "2026-12-29T19:29:35Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/humanitz/1.0.1/module.yaml",
           "sha256": "aa748d86edc93e1b31ef7f0928f02ef2d5a8e7ce53aa5fee0603c5f2e26aadb4",
           "size": 41248,
           "publishedAt": "2026-11-29T21:49:24Z",
-          "support": "basic-limited",
+          "support": "basic",
           "platforms": [
-            "linux"
+            "linux",
+            "windows"
           ]
         },
         {
@@ -3392,9 +3406,10 @@
           "sha256": "112cd8bb3084b1a84c0487d91e8ee7693d7bb877c72eaa8ee9a2334a3028ac68",
           "size": 41131,
           "publishedAt": "2026-11-20T03:05:39Z",
-          "support": "basic-limited",
+          "support": "basic",
           "platforms": [
-            "linux"
+            "linux",
+            "windows"
           ]
         }
       ]
@@ -4805,22 +4820,36 @@
       "slug": "open-mp-grand-theft-auto-san-andreas-server",
       "name": "open.mp - Grand Theft Auto: San Andreas Server",
       "summary": "open.mp is the community continuation of San Andreas Multiplayer: a server for Grand Theft Auto - San Andreas that speaks SA-MP's network protocol and runs the Pawn gamemodes the S",
-      "description": "open.mp is the community continuation of San Andreas Multiplayer: a server for Grand Theft Auto - San Andreas that speaks SA-MP's network protocol and runs the Pawn gamemodes the SA-MP community already writes. The server it publishes is a 32-bit x86 Linux program — no release carries an x86_64 asset — so the module declares the host's i386 runtime, the panel reports the missing loader and libraries instead of the kernel's \"cannot execute\", and every setting lives in config.json, a real JSON document the module edits member by member so keys it does not declare survive a save.",
+      "description": "open.mp is the community continuation of San Andreas Multiplayer: a server for Grand Theft Auto - San Andreas that speaks SA-MP's network protocol and runs the Pawn gamemodes the SA-MP community already writes. The server it publishes is a 32-bit x86 program for Linux and for Windows — no release carries an x86_64 asset — so on Linux the module declares the host's i386 runtime (the panel reports the missing loader and libraries instead of the kernel's \"cannot execute\") and on Windows the x86 executable runs under WoW64 with no declaration. Every setting lives in config.json, a real JSON document the module edits member by member so keys it does not declare survive a save.",
       "category": "game",
-      "support": "basic-limited",
+      "support": "basic",
       "platforms": [
-        "linux"
+        "linux",
+        "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/open-mp-grand-theft-auto-san-andreas-server/1.0.2/module.yaml",
+          "sha256": "8351fa379d4f27e6036cd247320818ef88fcd742042d4ed0dfca479f8279defa",
+          "size": 18133,
+          "publishedAt": "2026-12-29T19:29:35Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/open-mp-grand-theft-auto-san-andreas-server/1.0.1/module.yaml",
           "sha256": "8cadd029799290e24a9ca47a7b9ab299f98e6712c866b39f846af10ebcfc0c12",
           "size": 16460,
           "publishedAt": "2026-11-29T21:49:24Z",
-          "support": "basic-limited",
+          "support": "basic",
           "platforms": [
-            "linux"
+            "linux",
+            "windows"
           ]
         },
         {
@@ -4829,9 +4858,10 @@
           "sha256": "14733894062c2a8c28b677da7714acebc629937d2e47c43e7085b1f99c2e64df",
           "size": 16424,
           "publishedAt": "2026-11-20T03:05:39Z",
-          "support": "basic-limited",
+          "support": "basic",
           "platforms": [
-            "linux"
+            "linux",
+            "windows"
           ]
         }
       ]
@@ -5626,22 +5656,36 @@
       "slug": "romestead",
       "name": "Romestead",
       "summary": "Romestead dedicated server, the free Steam Tool app 4763510 for game app 1805320. The depot carries one shared content tree, 4763511, with no platform filter: it holds a .NET build",
-      "description": "Romestead dedicated server, the free Steam Tool app 4763510 for game app 1805320. The depot carries one shared content tree, 4763511, with no platform filter: it holds a .NET build started through the runtime the depot ships in Dotnet/ and a Windows launcher beside it. The Linux build runs 4763510/Dotnet/dotnet with Server.dll as its argument, while the Windows Server.exe takes no argument at all, and a module carries one argument list - so this module claims Linux only and the Windows gap is recorded in the catalogue row. Settings are the flat config.json in the app directory, which the game itself creates on first start; the module renders the operator keys the vendor template exposes and leaves the rest of the document to the game.",
+      "description": "Romestead dedicated server, the free Steam Tool app 4763510 for game app 1805320. The depot carries one shared content tree, 4763511, with no platform filter: it holds a .NET build started through the runtime the depot ships in Dotnet/ and a Windows launcher beside it. The Linux build runs 4763510/Dotnet/dotnet with Server.dll as its argument, while the Windows Server.exe takes no argument at all, which the module states with an explicitly empty `windows_args: []`. Settings are the flat config.json in the app directory, which the game itself creates on first start; the module renders the operator keys the vendor template exposes and leaves the rest of the document to the game.",
       "category": "game",
-      "support": "basic-limited",
+      "support": "basic",
       "platforms": [
-        "linux"
+        "linux",
+        "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.1",
+          "path": "templates/romestead/1.0.1/module.yaml",
+          "sha256": "1d9a5e8357259c7a4b32faa14d5e21ce5ff159296af7a5f0c8e7e1222ddb2885",
+          "size": 7603,
+          "publishedAt": "2026-12-29T19:29:35Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.0",
           "path": "templates/romestead/1.0.0/module.yaml",
           "sha256": "9a22a3c8f1449df7f368ed963e62e56300ddaad25e0bb224d7ae4ab2415ece2a",
           "size": 7456,
           "publishedAt": "2026-11-20T03:05:39Z",
-          "support": "basic-limited",
+          "support": "basic",
           "platforms": [
-            "linux"
+            "linux",
+            "windows"
           ]
         }
       ]
@@ -5702,22 +5746,36 @@
       "slug": "san-andreas-multiplayer",
       "name": "San Andreas Multiplayer",
       "summary": "San Andreas Multiplayer (SA-MP) is the original multiplayer modification for Grand Theft Auto - San Andreas: a dedicated server that runs Pawn gamemodes and admits the retail game'",
-      "description": "San Andreas Multiplayer (SA-MP) is the original multiplayer modification for Grand Theft Auto - San Andreas: a dedicated server that runs Pawn gamemodes and admits the retail game's client. The published Linux server is a 32-bit x86 program, so the module declares the host's i386 runtime and the panel reports the missing loader and libraries instead of the kernel's \"cannot execute\". Every operator setting is one `key value` line in server.cfg, a space-separated file with no quoting and no sections; the module binds each key in place, so an undeclared line and the operator's own additions survive a save. The shipped tarball carries the server, the gamemodes, the filterscripts and the scriptfiles directory an operator builds on.",
+      "description": "San Andreas Multiplayer (SA-MP) is the original multiplayer modification for Grand Theft Auto - San Andreas: a dedicated server that runs Pawn gamemodes and admits the retail game's client. The published Linux and Windows servers are both 32-bit x86 programs, so on Linux the module declares the host's i386 runtime and the panel reports the missing loader and libraries instead of the kernel's \"cannot execute\", while Windows runs the exe under WoW64. Every operator setting is one `key value` line in server.cfg, a space-separated file with no quoting and no sections; the module binds each key in place, so an undeclared line and the operator's own additions survive a save. Both shipped archives carry the server, the gamemodes, the filterscripts and the scriptfiles directory an operator builds on.",
       "category": "game",
-      "support": "basic-limited",
+      "support": "basic",
       "platforms": [
-        "linux"
+        "linux",
+        "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/san-andreas-multiplayer/1.0.2/module.yaml",
+          "sha256": "79d9a188b5fb1eca9094d7e51cbc9863e119803f4b03542afc7fdda0502fd772",
+          "size": 18203,
+          "publishedAt": "2026-12-29T19:29:35Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/san-andreas-multiplayer/1.0.1/module.yaml",
           "sha256": "fb0b46aad6b4ca7249ff64f7ac6d20462dd245720fc141356faf3f99549c2dea",
           "size": 16495,
           "publishedAt": "2026-11-29T21:49:24Z",
-          "support": "basic-limited",
+          "support": "basic",
           "platforms": [
-            "linux"
+            "linux",
+            "windows"
           ]
         },
         {
@@ -5726,9 +5784,10 @@
           "sha256": "323d2db94504470496d41575280ccf040bdf59ebe5dae50e7640e713734fa256",
           "size": 16477,
           "publishedAt": "2026-11-20T03:05:39Z",
-          "support": "basic-limited",
+          "support": "basic",
           "platforms": [
-            "linux"
+            "linux",
+            "windows"
           ]
         }
       ]
@@ -5762,23 +5821,37 @@
     {
       "slug": "satisfactory",
       "name": "Satisfactory",
-      "summary": "Satisfactory dedicated server, the free Steam Tool app 1690800 for game app 526870. The Linux depot carries the Unreal shipping build, started with the project name and the two soc",
-      "description": "Satisfactory dedicated server, the free Steam Tool app 1690800 for game app 526870. The Linux depot carries the Unreal shipping build, started with the project name and the two sockets on the launch line. The settings are Unreal ini keys under [/Script/...] sections in three files, so each one is bound in place. Only the Linux claim is made: the Windows build keeps the same files under Saved/Config/WindowsServer/, one path a binding cannot address for both platforms.",
+      "summary": "Satisfactory dedicated server, the free Steam Tool app 1690800 for game app 526870. The Tool carries a Linux and a Windows Unreal shipping build, both started with the project name",
+      "description": "Satisfactory dedicated server, the free Steam Tool app 1690800 for game app 526870. The Tool carries a Linux and a Windows Unreal shipping build, both started with the project name and the two sockets on the launch line. The settings are Unreal ini keys under [/Script/...] sections in three files, so each one is bound in place; the game keeps those files under Saved/Config/LinuxServer/ on Linux and Saved/Config/WindowsServer/ on Windows, and each binding names both paths.",
       "category": "game",
-      "support": "basic-limited",
+      "support": "basic",
       "platforms": [
-        "linux"
+        "linux",
+        "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.1",
+          "path": "templates/satisfactory/1.0.1/module.yaml",
+          "sha256": "1e83ebb445540653103076b2ac92dad1cd44df482cf09553717282a14190dabe",
+          "size": 7464,
+          "publishedAt": "2026-12-29T19:29:35Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.0",
           "path": "templates/satisfactory/1.0.0/module.yaml",
           "sha256": "678ac0333076170fda65c25678f1a2c23cbe10c9d684f584906d96bcad0f5fde",
           "size": 6764,
           "publishedAt": "2026-11-20T03:05:39Z",
-          "support": "basic-limited",
+          "support": "basic",
           "platforms": [
-            "linux"
+            "linux",
+            "windows"
           ]
         }
       ]
@@ -6042,23 +6115,37 @@
     {
       "slug": "soulmask",
       "name": "Soulmask",
-      "summary": "Soulmask dedicated server, the free Steam Tool app 3017300 (the Linux build; the Windows build is a separate Tool, 3017310) for game app 2646460. The depot carries the Unreal shipp",
-      "description": "Soulmask dedicated server, the free Steam Tool app 3017300 (the Linux build; the Windows build is a separate Tool, 3017310) for game app 2646460. The depot carries the Unreal shipping build under WS/Binaries/Linux/, and the server takes every setting on the command line: there is no settings file. The map and its game-mode query string come first as one positional token, then the four sockets, the three passwords the game reads from argv, the player cap and the database and backup intervals. Readiness is the engine's own line once the world is up.",
+      "summary": "Soulmask dedicated server, the free Steam Tool app 3017300 for the Linux build and the separate free Tool app 3017310 for the Windows one, for game app 2646460. Each depot carries ",
+      "description": "Soulmask dedicated server, the free Steam Tool app 3017300 for the Linux build and the separate free Tool app 3017310 for the Windows one, for game app 2646460. Each depot carries the Unreal shipping build under WS/Binaries/\u003cplatform\u003e/, and the server takes every setting on the command line: there is no settings file. The map and its game-mode query string come first as one positional token, then the four sockets, the three passwords the game reads from argv, the player cap and the database and backup intervals. Readiness is the engine's own line once the world is up.",
       "category": "game",
-      "support": "basic-limited",
+      "support": "basic",
       "platforms": [
-        "linux"
+        "linux",
+        "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.1",
+          "path": "templates/soulmask/1.0.1/module.yaml",
+          "sha256": "c1cfee9ea3e65820584e902e19863afdeb9f156a90b75825470c898c62a782aa",
+          "size": 10211,
+          "publishedAt": "2026-12-29T19:29:35Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.0",
           "path": "templates/soulmask/1.0.0/module.yaml",
           "sha256": "9be92f1d38537c7e5cd2dc7d36ee1ca98aa52491a2d546cc250c7c4d19c9b4c5",
           "size": 9909,
           "publishedAt": "2026-11-20T03:05:39Z",
-          "support": "basic-limited",
+          "support": "basic",
           "platforms": [
-            "linux"
+            "linux",
+            "windows"
           ]
         }
       ]
@@ -6220,23 +6307,37 @@
     {
       "slug": "stardew-valley",
       "name": "Stardew Valley",
-      "summary": "Stardew Valley's dedicated server is the game itself with SMAPI and the DedicatedServer mod layered over it. The install takes the paid game's Linux depot into server/, runs SMAPI'",
-      "description": "Stardew Valley's dedicated server is the game itself with SMAPI and the DedicatedServer mod layered over it. The install takes the paid game's Linux depot into server/, runs SMAPI's own installer against that tree and unpacks the mod's release beside it; the launch line is SMAPI's launcher, which opens an X window even in server mode, so the module carries `display: xvfb` rather than a wrapper. The mod's `Mods/DedicatedServer/config.json` is the whole settings surface: the farm it hosts and the socket, the co-op size, the farm-creation options and the password-protection switches.",
+      "summary": "Stardew Valley's dedicated server is the game itself with SMAPI and the DedicatedServer mod layered over it. The install takes the paid game's depot for the host platform into serv",
+      "description": "Stardew Valley's dedicated server is the game itself with SMAPI and the DedicatedServer mod layered over it. The install takes the paid game's depot for the host platform into server/, runs SMAPI's own installer against that tree and unpacks the mod's release beside it; the launch line is SMAPI's launcher, which on Linux opens an X window even in server mode (so the module carries `display: xvfb`) and on Windows is `StardewModdingAPI.exe`. The mod's `Mods/DedicatedServer/config.json` is the whole settings surface: the farm it hosts and the socket, the co-op size, the farm-creation options and the password-protection switches.",
       "category": "game",
-      "support": "basic-limited",
+      "support": "basic",
       "platforms": [
-        "linux"
+        "linux",
+        "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.1",
+          "path": "templates/stardew-valley/1.0.1/module.yaml",
+          "sha256": "76d6f1672e57193684fd7bc7af7f3533a81310e3c026816fc2d6114a9946bab3",
+          "size": 24254,
+          "publishedAt": "2026-12-29T19:29:35Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.0",
           "path": "templates/stardew-valley/1.0.0/module.yaml",
           "sha256": "9d3413e44177d1466f6644c00b5164aaa0bda735b5f1b8357c01fd507b0192e7",
           "size": 22520,
           "publishedAt": "2026-11-29T21:49:24Z",
-          "support": "basic-limited",
+          "support": "basic",
           "platforms": [
-            "linux"
+            "linux",
+            "windows"
           ]
         }
       ]

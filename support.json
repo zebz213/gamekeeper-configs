@@ -731,9 +731,10 @@
   {
     "slug": "humanitz",
     "name": "HumanitZ",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
@@ -1025,9 +1026,10 @@
   {
     "slug": "open-mp-grand-theft-auto-san-andreas-server",
     "name": "open.mp - Grand Theft Auto: San Andreas Server",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
@@ -1247,9 +1249,10 @@
   {
     "slug": "romestead",
     "name": "Romestead",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
@@ -1273,9 +1276,10 @@
   {
     "slug": "san-andreas-multiplayer",
     "name": "San Andreas Multiplayer",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
@@ -1290,9 +1294,10 @@
   {
     "slug": "satisfactory",
     "name": "Satisfactory",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
@@ -1370,9 +1375,10 @@
   {
     "slug": "soulmask",
     "name": "Soulmask",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {
@@ -1423,9 +1429,10 @@
   {
     "slug": "stardew-valley",
     "name": "Stardew Valley",
-    "support": "basic-limited",
+    "support": "basic",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {

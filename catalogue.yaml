@@ -3116,10 +3116,12 @@ games:
     install_size_bytes: 1551595843
     status: rendered
     notes: >-
-      linux-amd64 only, because the vendor template installs Linux from Steam's
-      linuxbranch and Windows from public, and a module carries one branch (an
-      install step has a platform filter but no branch; filed as a schema gap).
-      templates/humanitz/module.yaml runs the Unreal shipping binary from the
+      templates/humanitz/module.yaml claims linux-amd64 and windows-amd64: the
+      app's one content depot ships a different build per branch, so the
+      linuxbranch step is filtered to linux-amd64, the public branch step to
+      windows-amd64, and Steamworks SDK Redist (app 1007, depot 1004) installs
+      into HumanitZServer/Binaries/Win64 on Windows (a Windows install measures
+      1,353,094,276 bytes). The module runs the Unreal shipping binary from the
       install root with -Port, -QueryPort, -SteamServerName and -stdout, carries
       the vendor template's LD_LIBRARY_PATH=./linux64 and SteamAppId=1766060,
       and binds 68 keys of HumanitZServer/GameServerSettings.ini (13 under
@@ -3961,29 +3963,34 @@ games:
     # libm/libdl/librt/libpthread and no C++ library; the components/*.so files
     # have the same shape. A host without the i386 runtime is refused at install
     # and start with apt install lib32gcc-s1 lib32stdc++6 lib32atomic1 (the
-    # package set the module declares through linux32). A Windows-only module is
-    # possible because WoW64 runs the win-x86 build, and that is a product
-    # decision for the owner rather than this lane.
+    # package set the module declares through linux32). The module now claims
+    # linux-amd64 and windows-amd64: the win-x86 zip is 35,597,296 bytes, sha256
+    # db44b6cedc78e79fa4c7470ec81186ad9e880ad34529ae78fddfea70ec603223, holds
+    # one Server/ tree of 156 entries with Server/omp-server.exe (PE32 x86) and
+    # the same config.json layout; Windows runs it under WoW64, so linux32 is
+    # scoped to linux-amd64.
     runtime:
       linux: linux32
     install_size_bytes: 121919351
     status: rendered
     notes: >-
-      templates/open-mp-grand-theft-auto-san-andreas-server/module.yaml pins the
-      v1.6.7.3218 x86 tarball (32,109,734 bytes, sha256 0f7bfe70…f7f1329),
-      extracts its Server/ tree into the instance root (85 files, 121,919,351
-      bytes) and declares linux32, so the panel checks the i386 interpreter,
-      libstdc++ and libatomic after the install and before every start. It
-      claims linux-amd64 only: the win-x86 zip would run under WoW64, which is
-      the owner's decision. omp-server runs from the instance root with
+      templates/open-mp-grand-theft-auto-san-andreas-server/module.yaml claims
+      linux-amd64 and windows-amd64 with one pinned download/extract pair per
+      platform: the v1.6.7.3218 Linux x86 tarball (32,109,734 bytes, sha256
+      0f7bfe70…f7f1329; Server/ tree of 85 files, 121,919,351 bytes) and the
+      Windows x86 zip (35,597,296 bytes, sha256 db44b6ce…0ec603223; Server/
+      tree of 156 entries with omp-server.exe). The linux32 declaration is
+      scoped to linux-amd64, so the panel checks the i386 interpreter,
+      libstdc++ and libatomic on Linux only; Windows runs the PE32 exe under
+      WoW64. omp-server / omp-server.exe runs from the instance root with
       SteamAppId=12120; the module edits config.json member by member (22
       bindings across name, website, players, bots, password, listing, the
       network and game objects, RCON and logging), including the two allocated
       sockets network.port and artwork.port, and leaves the pawn.main_scripts
       array to the file manager because a key binding cannot address an array.
       Readiness is the legacy network component's own "Legacy Network started
-      on" line; the console is standard input. The install and both renders
-      were verified locally; no server was installed or started.
+      on" line; the console is standard input. Both renders were verified
+      locally; no server was installed or started.
   - name: "OpenRA - Dune 2000"
     slug: "openra-dune-2000"
     module: generic
@@ -4643,11 +4650,10 @@ games:
       with Server.dll, DOTNET_ROOT and XDG_DATA_HOME inside the instance, and
       renders the whole flat 4763510/config.json with the single UDP game socket
       8050 as the panel's allocation; readiness is the server's "Server ready..."
-      line. linux-amd64 only: one argument list cannot serve both builds, because
-      the Windows 4763510/Server.exe takes no argument where the bundled .NET host
-      needs Server.dll, and the schema has no windows_args. The Windows build is a
-      gap for a later card (a second module or a windows_args field). Documented in
-      docs/games/romestead.md.
+      line. It claims linux-amd64 and windows-amd64: the same shared depot carries
+      both launchers, and the module expresses the Windows launcher's empty argv
+      with windows_args: [] beside windows_executable: 4763510/Server.exe. The
+      Windows lane is rendered, not run. Documented in docs/games/romestead.md.
   - name: "RuneScape: Dragonwilds"
     slug: "runescape-dragonwilds"
     module: generic
@@ -4693,16 +4699,28 @@ games:
     # Ubuntu). The install and start refuse a host without the i386 interpreter
     # and libraries with that exact command, instead of the kernel's "cannot
     # execute: required file not found".
+    #
+    # 2026-12-29: the Windows server archive is pinned too —
+    # https://files.samp-sc.com/samp037_svr_R2-1-1_win32.zip, 2,094,241 bytes,
+    # last modified 2023-09-11, sha256
+    # e12e7483d4df0349f52e2c5f47d6afd3f782acbc2bbb19fa61adced3bfff2d90 — with
+    # 194 entries at the root (no wrapper directory) and samp-server.exe as the
+    # server. The module claims linux-amd64 and windows-amd64; linux32 is scoped
+    # to linux-amd64 because Windows runs the x86 exe under WoW64.
     runtime:
       linux: linux32
     install_size_bytes: 3707890
     status: rendered
     notes: >-
-      templates/san-andreas-multiplayer/module.yaml pins the community's R2-1
-      tarball (1,539,725 bytes, sha256 f8ead0b1…dd697a53), extracts its samp03/
-      tree into the instance root (97 files, 3,707,890 bytes) and declares
-      linux32. It claims linux-amd64 only. samp03svr runs from the instance root
-      with no arguments and reads server.cfg, which the module edits through the
+      templates/san-andreas-multiplayer/module.yaml claims linux-amd64 and
+      windows-amd64 with one pinned download/extract pair per platform: the
+      R2-1 Linux tarball (1,539,725 bytes, sha256 f8ead0b1…dd697a53; samp03/
+      tree of 97 files, 3,707,890 bytes) and the R2-1-1 Windows zip (2,094,241
+      bytes, sha256 e12e7483…fff2d90; 194 entries at the root, no wrapper,
+      samp-server.exe). The linux32 declaration is scoped to linux-amd64;
+      Windows runs the exe under WoW64. samp03svr / samp-server.exe runs from
+      the instance root with no arguments and reads server.cfg, which the
+      module edits through the
       new format: space binding — one `key value` line per setting, the value
       written bare because the server keeps everything after the first space,
       quotes included. Twenty-two keys are bound (hostname, maxplayers, maxnpc,
@@ -4737,17 +4755,19 @@ games:
     # Checked 2026-11-18: the free Tool app 1690800 carries Linux depot 1690802
     # (2,796,485,071 bytes) plus the borrowed Linux Steam library depot 1006
     # (111,284,048) = 2,907,769,119 bytes. The Windows depot 1690801 is
-    # 15,528,180,638, but its server keeps the same ini files under
-    # Saved/Config/WindowsServer/, one path a binding cannot address for both
-    # platforms, so the module claims Linux only.
+    # 15,528,180,638 bytes; its server keeps the same ini files under
+    # Saved/Config/WindowsServer/, and each binding declares both paths with
+    # file.paths so one module covers both platforms.
     steam_app_id: 1690800
     install_size_bytes: 2907769119
     status: rendered
     notes: >-
       templates/satisfactory/module.yaml binds six Unreal ini keys across
-      Game.ini, ServerSettings.ini and Engine.ini under Saved/Config/LinuxServer/,
-      and passes both sockets on the launch line. Windows is a recorded gap: it
-      would need a second module with WindowsServer/ paths.
+      Game.ini, ServerSettings.ini and Engine.ini, with a per-platform file path
+      (Saved/Config/LinuxServer/ on Linux, Saved/Config/WindowsServer/ on
+      Windows), and passes both sockets on the launch line. It claims
+      linux-amd64 and windows-amd64; the Windows depot is 15.5 GB and has not
+      been installed on a Windows host.
   - name: "SCP: Secret Laboratory"
     slug: "scp-secret-laboratory"
     module: generic
@@ -4947,25 +4967,27 @@ games:
     module: generic
     amp_notes: null
     # Checked 2026-11-18: the vendor template downloads a *different* app per
-    # platform, so one manifest cannot carry both. Tool 3017300 ("Soulmask
-    # Dedicated Server For Linux", freetodownload 1) holds depot 3017301,
-    # 2,142,951,089 bytes, and borrows the Linux Steam library depot 1006
-    # (111,284,048): a Linux install measures 2,254,235,137 bytes. Tool 3017310 is
-    # the vendor's Windows build (depot 3017311, 5,689,541,481 bytes). The server
-    # is a UE5 `WSServer-Linux-Shipping` build with no settings file: the map
-    # token, four sockets, three passwords and every interval are argv.
+    # platform, and SteamCMD's per-step app_id carries both in one manifest.
+    # Tool 3017300 ("Soulmask Dedicated Server For Linux", freetodownload 1)
+    # holds depot 3017301, 2,142,951,089 bytes, and borrows the Linux Steam
+    # library depot 1006 (111,284,048): a Linux install measures 2,254,235,137
+    # bytes. Tool 3017310 is the vendor's Windows build (depot 3017311,
+    # 5,689,541,481 bytes). The server is a UE5 shipping build with no settings
+    # file: the map token, four sockets, three passwords and every interval are
+    # argv.
     steam_app_id: 3017300
     install_size_bytes: 2254235137
     status: rendered
-    # The Windows Tool 3017310 is a second application, so it belongs to a
-    # Windows module of its own; this one claims linux-amd64.
     notes: >-
       templates/soulmask/module.yaml is argument-backed and binds no file: the
       launch line carries the map with its game-mode query string, the game,
       query, telnet-console and RCON sockets, the player cap, the two database
-      write intervals and the world-backup interval. The join, GM-panel and RCON
-      passwords are the game's argv-only secrets, so they are declared as
-      passwords and reach the process table, which the page says.
+      write intervals and the world-backup interval. It claims linux-amd64 and
+      windows-amd64 with a platform-filtered SteamCMD step per Tool (3017300 on
+      Linux, 3017310 on Windows) and the platform's own shipping executable.
+      The join, GM-panel and RCON passwords are the game's argv-only secrets, so
+      they are declared as passwords and reach the process table, which the page
+      says.
   - name: "Space Engineers"
     slug: "space-engineers"
     # Checked 2026-11-18: the vendor template runs the Windows SpaceEngineersDedicated.exe under a winescript, so this is a Wine title for a dedicated card.
@@ -5113,14 +5135,16 @@ games:
     # api.steamcmd.net on 2026-11-21: app 413150 is common.type "Game" with no
     # common.freetodownload. Depot 413153 is the Linux build (708,901,690
     # bytes); 413151 is Windows and 413152 macOS. The module claims linux-amd64
-    # only: the install runs SMAPI 4.5.2's own Linux installer against the game
-    # tree and unpacks the DedicatedServer mod v1.2.8 beside it, and the Windows
-    # lane exists only as the vendor's PowerShell script (expand
-    # internal/windows/install.dat, copy Stardew Valley.deps.json over
-    # StardewModdingAPI.deps.json), which the step vocabulary cannot express. The
-    # launch line is server/StardewModdingAPI with the module-level display: xvfb
-    # the vendor's xvfb-run stands for. T1 stays blocked until an account owning
-    # 413150 is staged.
+    # and windows-amd64: the install runs SMAPI 4.5.2's own installer for each
+    # platform (internal/linux/SMAPI.Installer, internal/windows/
+    # SMAPI.Installer.exe, same --install --game-path --no-prompt arguments)
+    # against the game tree and unpacks the DedicatedServer mod v1.2.8 beside
+    # it. On Windows a redirect links %APPDATA%/StardewValley to
+    # server/StardewValley, the directory XDG_CONFIG_HOME names on Linux, so the
+    # world stays in the instance and the backup. The launch line is
+    # server/StardewModdingAPI (.exe on Windows) with the module-level
+    # display: xvfb, which resolves on linux-amd64 only. T1 stays blocked until
+    # an account owning 413150 is staged.
     module: generic
     amp_notes: null
     steam_app_id: 413150
@@ -5131,15 +5155,16 @@ games:
     install_size_bytes: 750888456
     status: rendered
     notes: >-
-      templates/stardew-valley/module.yaml installs the paid game's Linux depot
-      into server/, runs SMAPI 4.5.2's installer (--install --game-path
-      <instance>/server --no-prompt, gated on the StardewModdingAPI file it
-      writes) and unpacks the DedicatedServer mod v1.2.8 with the release's own
-      config.json over the copy the zip carries. Both releases are pinned by tag,
-      asset and SHA-256; the 38 bound members of
-      Mods/DedicatedServer/config.json are the whole settings surface. Rendering
-      is the only tier: installing needs a Steam account that owns 413150, and
-      none is staged.
+      templates/stardew-valley/module.yaml installs the paid game's depot for
+      the host platform into server/, runs SMAPI 4.5.2's installer
+      (--install --game-path <instance>/server --no-prompt, gated on the
+      StardewModdingAPI file or .exe it writes) and unpacks the DedicatedServer
+      mod v1.2.8 with the release's own config.json over the copy the zip
+      carries. Both releases are pinned by tag, asset and SHA-256; the 38 bound
+      members of Mods/DedicatedServer/config.json are the whole settings
+      surface. Windows adds the SMAPI installer exe and a roaming-AppData
+      redirect into server/StardewValley. Rendering is the only tier: installing
+      needs a Steam account that owns 413150, and none is staged.
   - name: "Starmade"
     slug: "starmade"
     # Checked 2026-11-18: the server is whatever build the publisher index names, unpacked over the previous tree, and the JDK comes from Adoptium at `latest`, so there is no digest to pin and it belongs to a card that decides both.
