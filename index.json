@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-28T08:16:53Z",
+  "generatedAt": "2026-12-29T06:52:16Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -402,6 +402,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/assetto-corsa-competizione/1.0.2/module.yaml",
+          "sha256": "9a83bcfc99e5b94817b6a356802aa9ae046ea7fe457c64b88756c7e26cf82122",
+          "size": 34816,
+          "publishedAt": "2026-12-29T06:52:16Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/assetto-corsa-competizione/1.0.1/module.yaml",
@@ -1535,6 +1547,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.2",
+          "path": "templates/counter-strike-2/1.0.2/module.yaml",
+          "sha256": "ba2842429806a20d0854a5e28d76a64fa8a662ab23401bf490e98214c91c3523",
+          "size": 19208,
+          "publishedAt": "2026-12-29T06:52:16Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.1",
           "path": "templates/counter-strike-2/1.0.1/module.yaml",
           "sha256": "2d7c7665a19837db66c7e16c282c2e982c04e6dbd44814569260a08ce36f786c",
@@ -1610,6 +1634,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/counter-strike-global-offensive/1.0.2/module.yaml",
+          "sha256": "1e6ee8b897cce7a94b7bc37ebf307df6e30933ed6e06fb47e683f6e6cff4f6b3",
+          "size": 22364,
+          "publishedAt": "2026-12-29T06:52:16Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/counter-strike-global-offensive/1.0.1/module.yaml",
@@ -1888,6 +1924,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/day-of-defeat-source/1.0.2/module.yaml",
+          "sha256": "71b0bbc1f0bedc658cda311640802aea6f178152e5c2baf68eefc1b72485c341",
+          "size": 37668,
+          "publishedAt": "2026-12-29T06:52:16Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/day-of-defeat-source/1.0.1/module.yaml",
