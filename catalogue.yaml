@@ -5050,8 +5050,15 @@ games:
       panel reported it running (health: none); after the world load all four
       sockets were bound - udp 8777 game, udp 27015 query, tcp 19000 RCON, tcp
       18888 echo on 127.0.0.1 - then it stopped cleanly and the instance was
-      deleted. The Windows Tool 3017310 (5.7 GB) is rendered, not installed or
-      run.
+      deleted. The Windows lane (Tool 3017310, 5.7 GB) was verified on WinGSM
+      (Windows 10, windows-amd64, 2026-12-29): the first two-step attempt
+      exited 0 about 1.5 s after "Loading text-based GConfig" because the
+      package ships steamclient64.dll, tier0_s64.dll and vstdlib_s64.dll only
+      at the install root, so SteamGameServer init failed; adding app 1007
+      (Steamworks SDK Redist, the vendor template's own Windows update stage)
+      into WS/Binaries/Win64 (the plan's third step) fixed it — 1.0.2
+      installed, started, bound all four sockets after the world load, stopped
+      cleanly and the instance was deleted.
 
   - name: "Space Engineers"
     slug: "space-engineers"
