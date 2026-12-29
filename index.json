@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-29T07:20:15Z",
+  "generatedAt": "2026-12-29T08:36:16Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -5170,6 +5170,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.2",
+          "path": "templates/pre-fortress-2/1.0.2/module.yaml",
+          "sha256": "5855cd0eaa1f9ee4b68590c4fc21ca7769b85cb2903a90f6c94de618471105c1",
+          "size": 25399,
+          "publishedAt": "2026-12-29T08:36:16Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.1",
           "path": "templates/pre-fortress-2/1.0.1/module.yaml",
           "sha256": "0066ab3be243bb73feafbac010cf5a529f74dd12622992911fdf9e7629f292a6",
@@ -5747,6 +5759,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.1",
+          "path": "templates/scp-secret-laboratory/1.0.1/module.yaml",
+          "sha256": "56e97e825e5d385f88a598a9ffc881c584870b7a25b2358940452cbd746eb979",
+          "size": 17702,
+          "publishedAt": "2026-12-29T08:36:16Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.0",
           "path": "templates/scp-secret-laboratory/1.0.0/module.yaml",
@@ -6438,6 +6462,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.2",
+          "path": "templates/synergy/1.0.2/module.yaml",
+          "sha256": "4937c5f1e82475313300f678cf0599624619d5a5865a61868f7d3af4d2f05665",
+          "size": 15854,
+          "publishedAt": "2026-12-29T08:36:16Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.1",
           "path": "templates/synergy/1.0.1/module.yaml",
           "sha256": "9a1c52a351bd7d24b95f91920c364679abe0fb054c162bbfd2b5a56809127df7",
@@ -6475,6 +6511,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.1",
+          "path": "templates/tarkov-fika-mod-legacy-and-4-0-0/1.0.1/module.yaml",
+          "sha256": "dcae16afad11b8777a1a053f71d51bd039e2494710f7fa908f4531075616c9d8",
+          "size": 8804,
+          "publishedAt": "2026-12-29T08:36:16Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.0",
           "path": "templates/tarkov-fika-mod-legacy-and-4-0-0/1.0.0/module.yaml",
@@ -6539,6 +6587,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/team-fortress-2-classified/1.0.2/module.yaml",
+          "sha256": "ec93edec9666b8c11d6097db6e5f912e0dd822deab02ef020eae9e1da86867a1",
+          "size": 18254,
+          "publishedAt": "2026-12-29T08:36:16Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/team-fortress-2-classified/1.0.1/module.yaml",
@@ -7023,6 +7083,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.1",
+          "path": "templates/turbo-sliders-unlimited/1.0.1/module.yaml",
+          "sha256": "d2ef7c28cd44c8e29a8794ad822e6b01bdbc999361971936f0b5e86f7301176c",
+          "size": 4835,
+          "publishedAt": "2026-12-29T08:36:16Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.0",
           "path": "templates/turbo-sliders-unlimited/1.0.0/module.yaml",
