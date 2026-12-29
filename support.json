@@ -2,7 +2,7 @@
   {
     "slug": "abiotic-factor",
     "name": "Abiotic Factor",
-    "support": "limited",
+    "support": "full",
     "platforms": [
       "windows"
     ]
@@ -592,7 +592,7 @@
   {
     "slug": "factorio",
     "name": "Factorio",
-    "support": "limited",
+    "support": "full",
     "platforms": [
       "linux"
     ]
@@ -1158,9 +1158,10 @@
   {
     "slug": "project-zomboid",
     "name": "Project Zomboid",
-    "support": "limited",
+    "support": "full",
     "platforms": [
-      "linux"
+      "linux",
+      "windows"
     ]
   },
   {

@@ -4323,10 +4323,10 @@ games:
     runtime:
       linux: mono
     status: rendered
-  # Built-in templates/project-zomboid/module.yaml: Linux only, because the
-  # vendor's Windows Java line differs in its class path and library path and a
-  # module has one argv list. The depot ships its own JRE, so no host runtime is
-  # needed. The module binds Zomboid/Server/servertest.ini and declares
+  # Built-in templates/project-zomboid/module.yaml: Linux and Windows. The depot
+  # ships its own JRE, so no host runtime is needed; on Windows the launch line
+  # mirrors the vendor's StartServer64.bat (windows_executable, windows_args).
+  # The module binds Zomboid/Server/servertest.ini and declares
   # config_dir: Zomboid/Server, so the sandbox table and spawn lists beside it
   # are per-profile configuration files (Lua validated, deployed whole).
   - name: "Project Zomboid"
