@@ -5211,16 +5211,23 @@ games:
     # api.steamcmd.net on 2026-11-21: app 413150 is common.type "Game" with no
     # common.freetodownload. Depot 413153 is the Linux build (708,901,690
     # bytes); 413151 is Windows and 413152 macOS. The module claims linux-amd64
-    # and windows-amd64: the install runs SMAPI 4.5.2's own installer for each
-    # platform (internal/linux/SMAPI.Installer, internal/windows/
-    # SMAPI.Installer.exe, same --install --game-path --no-prompt arguments)
-    # against the game tree and unpacks the DedicatedServer mod v1.2.8 beside
-    # it. On Windows a redirect links %APPDATA%/StardewValley to
-    # server/StardewValley, the directory XDG_CONFIG_HOME names on Linux, so the
-    # world stays in the instance and the backup. The launch line is
-    # server/StardewModdingAPI (.exe on Windows) with the module-level
-    # display: xvfb, which resolves on linux-amd64 only. T1 stays blocked until
-    # an account owning 413150 is staged.
+    # and windows-amd64: Linux runs SMAPI 4.5.2's internal/linux/SMAPI.Installer
+    # (--install --game-path --no-prompt, gated on until_file); on Windows the
+    # installer exe dies at Console.Clear() when stdout is a pipe, so the plan
+    # unpacks the installer's own install.dat bundle, symlinks
+    # StardewModdingAPI.deps.json to Stardew Valley.deps.json and puts Mesa
+    # 26.3.3 llvmpipe opengl32.dll/libglapi.dll/libgallium_wgl.dll into server/
+    # (the VM's OpenGL 1.1 fails MonoGame's framebuffer check), then unpacks the
+    # DedicatedServer mod v1.2.8 beside it. On Windows a redirect links
+    # %APPDATA%/StardewValley to server/StardewValley, the directory
+    # XDG_CONFIG_HOME names on Linux, so the world stays in the instance and the
+    # backup. The launch line is server/StardewModdingAPI (.exe on Windows) with
+    # the module-level display: xvfb, which resolves on linux-amd64 only.
+    # Measured 2026-12-29 on WinGSM: the windows lane installed and ran with a
+    # GOG 1.6.15 copy overriding the template (steam/steamcmd removed), first
+    # start created VerifyFarm, second hosted it and matched the readiness line,
+    # UDP 24642 bound. The Linux lane stays rendered only (needs an owning
+    # account).
     module: generic
     amp_notes: null
     steam_app_id: 413150
@@ -5232,15 +5239,19 @@ games:
     status: rendered
     notes: >-
       templates/stardew-valley/module.yaml installs the paid game's depot for
-      the host platform into server/, runs SMAPI 4.5.2's installer
-      (--install --game-path <instance>/server --no-prompt, gated on the
-      StardewModdingAPI file or .exe it writes) and unpacks the DedicatedServer
-      mod v1.2.8 with the release's own config.json over the copy the zip
-      carries. Both releases are pinned by tag, asset and SHA-256; the 38 bound
-      members of Mods/DedicatedServer/config.json are the whole settings
-      surface. Windows adds the SMAPI installer exe and a roaming-AppData
-      redirect into server/StardewValley. Rendering is the only tier: installing
-      needs a Steam account that owns 413150, and none is staged.
+      the host platform into server/, layers SMAPI 4.5.2 over it (Linux runs
+      the vendor installer; Windows unpacks the installer's install.dat bundle,
+      links the deps file and adds Mesa's llvmpipe OpenGL DLLs because the
+      installer exe dies at Console.Clear() on a piped stdout) and unpacks the
+      DedicatedServer mod v1.2.8 with the release's own config.json over the
+      copy the zip carries. Both releases are pinned by tag, asset and SHA-256;
+      the 38 bound members of Mods/DedicatedServer/config.json are the whole
+      settings surface. Windows adds a roaming-AppData redirect into
+      server/StardewValley. The Windows lane is runtime-verified (WinGSM,
+      2026-12-29) with a GOG 1.6.15 copy standing in for depot 413151: install,
+      first-start farm creation, the readiness line
+      "[DedicatedServer] Hosting ... on co-op", UDP 24642 bound. Linux stays
+      rendered only: installing needs a Steam account that owns 413150.
   - name: "Starmade"
     slug: "starmade"
     # Checked 2026-11-18: the server is whatever build the publisher index names, unpacked over the previous tree, and the JDK comes from Adoptium at `latest`, so there is no digest to pin and it belongs to a card that decides both.

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-29T20:49:29Z",
+  "generatedAt": "2026-12-29T22:41:44Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -5537,6 +5537,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.1",
+          "path": "templates/renegade-x/1.0.1/module.yaml",
+          "sha256": "6bff6745cf16b2bff809f2b6b313ed9f5141cf7136adea7bb3618309e11f2295",
+          "size": 13437,
+          "publishedAt": "2026-12-29T22:41:44Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.0",
           "path": "templates/renegade-x/1.0.0/module.yaml",
           "sha256": "1b74cb2729a85a495b2a5d156c9dcae65ba9e87edec2091fa5b01b0d114897b3",
@@ -6332,7 +6344,7 @@
       "slug": "stardew-valley",
       "name": "Stardew Valley",
       "summary": "Stardew Valley's dedicated server is the game itself with SMAPI and the DedicatedServer mod layered over it. The install takes the paid game's depot for the host platform into serv",
-      "description": "Stardew Valley's dedicated server is the game itself with SMAPI and the DedicatedServer mod layered over it. The install takes the paid game's depot for the host platform into server/, runs SMAPI's own installer against that tree and unpacks the mod's release beside it; the launch line is SMAPI's launcher, which on Linux opens an X window even in server mode (so the module carries `display: xvfb`) and on Windows is `StardewModdingAPI.exe`. The mod's `Mods/DedicatedServer/config.json` is the whole settings surface: the farm it hosts and the socket, the co-op size, the farm-creation options and the password-protection switches.",
+      "description": "Stardew Valley's dedicated server is the game itself with SMAPI and the DedicatedServer mod layered over it. The install takes the paid game's depot for the host platform into server/, lays SMAPI over that tree (SMAPI's own installer on Linux; on Windows the same bundle unpacked, because SMAPI's Windows installer clears the console and exits when stdout is a pipe) and unpacks the mod's release beside it; the launch line is SMAPI's launcher, which on Linux opens an X window even in server mode (so the module carries `display: xvfb`) and on Windows is `StardewModdingAPI.exe` with Mesa's llvmpipe opengl32.dll beside it (the only OpenGL a headless Windows host offers). The mod's `Mods/DedicatedServer/config.json` is the whole settings surface: the farm it hosts and the socket, the co-op size, the farm-creation options and the password-protection switches.",
       "category": "game",
       "support": "basic",
       "platforms": [
@@ -6340,6 +6352,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/stardew-valley/1.0.2/module.yaml",
+          "sha256": "2ea1fde6076ac5c67c2bb0437fe58faa5db466f7f44802584ae4e60476aeadf8",
+          "size": 27248,
+          "publishedAt": "2026-12-29T22:41:44Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/stardew-valley/1.0.1/module.yaml",
@@ -6684,6 +6708,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/tarkov-fika-mod-legacy-and-4-0-0/1.0.2/module.yaml",
+          "sha256": "2187e2ccc73c66c7b4f18ede31758ff093e5ce30fe7a12e3382c13beb76b0fda",
+          "size": 8815,
+          "publishedAt": "2026-12-29T22:41:44Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/tarkov-fika-mod-legacy-and-4-0-0/1.0.1/module.yaml",
