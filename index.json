@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-29T20:20:14Z",
+  "generatedAt": "2026-12-29T20:27:52Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -6128,7 +6128,7 @@
       "slug": "soulmask",
       "name": "Soulmask",
       "summary": "Soulmask dedicated server, the free Steam Tool app 3017300 for the Linux build and the separate free Tool app 3017310 for the Windows one, for game app 2646460. Each depot carries ",
-      "description": "Soulmask dedicated server, the free Steam Tool app 3017300 for the Linux build and the separate free Tool app 3017310 for the Windows one, for game app 2646460. Each depot carries the Unreal shipping build under WS/Binaries/\u003cplatform\u003e/, and the server takes every setting on the command line: there is no settings file. The map and its game-mode query string come first as one positional token, then the four sockets, the three passwords the game reads from argv, the player cap and the database and backup intervals. Readiness is the engine's own line once the world is up.",
+      "description": "Soulmask dedicated server, the free Steam Tool app 3017300 for the Linux build and the separate free Tool app 3017310 for the Windows one, for game app 2646460. Each depot carries the Unreal shipping build under WS/Binaries/\u003cplatform\u003e/, and the server takes every setting on the command line: there is no settings file. The Windows package omits the Steam client libraries beside its exe, so the Windows plan adds Steamworks SDK Redist (app 1007) into WS/Binaries/Win64. The map and its game-mode query string come first as one positional token, then the four sockets, the three passwords the game reads from argv, the player cap and the database and backup intervals. Readiness is the engine's own line once the world is up.",
       "category": "game",
       "support": "full",
       "platforms": [
@@ -6136,6 +6136,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/soulmask/1.0.2/module.yaml",
+          "sha256": "01d089b21f9d7138d86088520b88b99bbee16f3ebb714918a4fe5ab2330403e9",
+          "size": 11106,
+          "publishedAt": "2026-12-29T20:27:52Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/soulmask/1.0.1/module.yaml",
