@@ -4336,7 +4336,12 @@ games:
     # Linux depot 380873 (219,066,950), shared content 380871 (6,849,662,987)
     # and borrowed depot 1006 (111,284,048), from app 380870's public build.
     install_size_bytes: 7180013985
-    status: rendered
+    # runtime-verified on linux-amd64: installed and started through the panel on
+    # CT201 (2026-12-28) — the Build 42.23 depot under this module's launch line
+    # reached SERVER STARTED, nine Workshop items reported installed (no second
+    # download) and their mods loaded, and the per-profile configuration files
+    # (sandbox, spawn) are edited and deployed through the Configuration tab.
+    status: runtime-verified
   - name: "Puck"
     slug: "puck"
     module: generic

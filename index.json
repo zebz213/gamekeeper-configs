@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-29T06:52:16Z",
+  "generatedAt": "2026-12-29T07:03:14Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -5170,7 +5170,7 @@
       "summary": "Project Zomboid dedicated server, Steam app 380870, authenticating as the game app 108600. The depot ships its own Java runtime under jre64/, so the launch line is java with the ve",
       "description": "Project Zomboid dedicated server, Steam app 380870, authenticating as the game app 108600. The depot ships its own Java runtime under jre64/, so the launch line is java with the vendor's system properties and the zombie.network GameServer class, the Steam socket on -port and the direct socket on -udpport. The operator surface is Zomboid/Server/servertest.ini, a flat key=value file the module binds the keys an operator changes. The files beside it — the sandbox Lua table and the spawn lists — are per-profile configuration files: the profile's Configuration tab edits them whole and a deploy writes them back. Readiness is the server's own SERVER STARTED line.",
       "category": "game",
-      "support": "basic-limited",
+      "support": "limited",
       "platforms": [
         "linux"
       ],
@@ -5181,7 +5181,7 @@
           "sha256": "4c528e2d555a3b2d6cc7a2dba1c12fc16de32b17b0199fd28834f555cb471f3c",
           "size": 14623,
           "publishedAt": "2026-12-27T08:33:29Z",
-          "support": "basic-limited",
+          "support": "limited",
           "platforms": [
             "linux"
           ]
@@ -5192,7 +5192,7 @@
           "sha256": "52d5601ddc8d1a7615aa8abac869895896da3deca1b926bd888dbde299e9d250",
           "size": 13887,
           "publishedAt": "2026-12-24T09:31:11Z",
-          "support": "basic-limited",
+          "support": "limited",
           "platforms": [
             "linux"
           ]
@@ -5203,7 +5203,7 @@
           "sha256": "8bae72dd55e51fd3476c3ec2ff2b2aa1828df58c55b691a55f804cbb708b35da",
           "size": 12403,
           "publishedAt": "2026-12-24T08:46:09Z",
-          "support": "basic-limited",
+          "support": "limited",
           "platforms": [
             "linux"
           ]
@@ -5214,7 +5214,7 @@
           "sha256": "b6b7cd2eef29f8e233723dcc24ebb8085a2488d5dce18af9dee8b217ceeea7da",
           "size": 12284,
           "publishedAt": "2026-11-29T21:49:24Z",
-          "support": "basic-limited",
+          "support": "limited",
           "platforms": [
             "linux"
           ]
@@ -5225,7 +5225,7 @@
           "sha256": "74ca538c3d8c1090a105292af5eff5ecd3432166ed17d597f2e881c770d6e801",
           "size": 12238,
           "publishedAt": "2026-11-20T03:05:39Z",
-          "support": "basic-limited",
+          "support": "limited",
           "platforms": [
             "linux"
           ]
