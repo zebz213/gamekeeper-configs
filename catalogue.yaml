@@ -4815,14 +4815,18 @@ games:
       Game.ini, ServerSettings.ini and Engine.ini, with a per-platform file path
       (Saved/Config/LinuxServer/ on Linux, Saved/Config/WindowsServer/ on
       Windows), and passes both sockets on the launch line. It claims
-      linux-amd64 and windows-amd64; the Windows depot is 15.5 GB and has not
-      been installed on a Windows host.
+      linux-amd64 and windows-amd64.
       Verified at runtime on Linux, CT104, 2026-12-29 (throwaway panel 2.7.2 at
       b8621101): v1.0.1 installed (2.9 GB), started
       1690800/Engine/Binaries/Linux/FactoryServer-Linux-Shipping with the
       rendered seven-entry argv, bound udp and tcp 7777 and tcp 8888, reported
       running (health: none), stopped cleanly and the instance was deleted. The
-      Windows depot (15.5 GB) is rendered, not installed or run.
+      Windows lane was verified on WinGSM (Windows 10, windows-amd64,
+      2026-12-29): the 15.5 GB Windows depot installed, FactoryServer-Win64-
+      Shipping.exe started with the rendered argv, bound udp and tcp 7777 and
+      tcp 8888, logged "Engine is initialized. Leaving FEngineLoop::Init()" and
+      the startup-complete message, stopped cleanly and the instance was
+      deleted.
 
   - name: "SCP: Secret Laboratory"
     slug: "scp-secret-laboratory"
