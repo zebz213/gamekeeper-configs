@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-29T19:56:14Z",
+  "generatedAt": "2026-12-29T20:20:14Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -4822,7 +4822,7 @@
       "summary": "open.mp is the community continuation of San Andreas Multiplayer: a server for Grand Theft Auto - San Andreas that speaks SA-MP's network protocol and runs the Pawn gamemodes the S",
       "description": "open.mp is the community continuation of San Andreas Multiplayer: a server for Grand Theft Auto - San Andreas that speaks SA-MP's network protocol and runs the Pawn gamemodes the SA-MP community already writes. The server it publishes is a 32-bit x86 program for Linux and for Windows — no release carries an x86_64 asset — so on Linux the module declares the host's i386 runtime (the panel reports the missing loader and libraries instead of the kernel's \"cannot execute\") and on Windows the x86 executable runs under WoW64 with no declaration. Every setting lives in config.json, a real JSON document the module edits member by member so keys it does not declare survive a save.",
       "category": "game",
-      "support": "basic",
+      "support": "full",
       "platforms": [
         "linux",
         "windows"
@@ -4834,7 +4834,7 @@
           "sha256": "8351fa379d4f27e6036cd247320818ef88fcd742042d4ed0dfca479f8279defa",
           "size": 18133,
           "publishedAt": "2026-12-29T19:29:35Z",
-          "support": "basic",
+          "support": "full",
           "platforms": [
             "linux",
             "windows"
@@ -4846,7 +4846,7 @@
           "sha256": "8cadd029799290e24a9ca47a7b9ab299f98e6712c866b39f846af10ebcfc0c12",
           "size": 16460,
           "publishedAt": "2026-11-29T21:49:24Z",
-          "support": "basic",
+          "support": "full",
           "platforms": [
             "linux",
             "windows"
@@ -4858,7 +4858,7 @@
           "sha256": "14733894062c2a8c28b677da7714acebc629937d2e47c43e7085b1f99c2e64df",
           "size": 16424,
           "publishedAt": "2026-11-20T03:05:39Z",
-          "support": "basic",
+          "support": "full",
           "platforms": [
             "linux",
             "windows"
@@ -5760,7 +5760,7 @@
       "summary": "San Andreas Multiplayer (SA-MP) is the original multiplayer modification for Grand Theft Auto - San Andreas: a dedicated server that runs Pawn gamemodes and admits the retail game'",
       "description": "San Andreas Multiplayer (SA-MP) is the original multiplayer modification for Grand Theft Auto - San Andreas: a dedicated server that runs Pawn gamemodes and admits the retail game's client. The published Linux and Windows servers are both 32-bit x86 programs, so on Linux the module declares the host's i386 runtime and the panel reports the missing loader and libraries instead of the kernel's \"cannot execute\", while Windows runs the exe under WoW64. Every operator setting is one `key value` line in server.cfg, a space-separated file with no quoting and no sections; the module binds each key in place, so an undeclared line and the operator's own additions survive a save. Both shipped archives carry the server, the gamemodes, the filterscripts and the scriptfiles directory an operator builds on.",
       "category": "game",
-      "support": "basic",
+      "support": "full",
       "platforms": [
         "linux",
         "windows"
@@ -5772,7 +5772,7 @@
           "sha256": "79d9a188b5fb1eca9094d7e51cbc9863e119803f4b03542afc7fdda0502fd772",
           "size": 18203,
           "publishedAt": "2026-12-29T19:29:35Z",
-          "support": "basic",
+          "support": "full",
           "platforms": [
             "linux",
             "windows"
@@ -5784,7 +5784,7 @@
           "sha256": "fb0b46aad6b4ca7249ff64f7ac6d20462dd245720fc141356faf3f99549c2dea",
           "size": 16495,
           "publishedAt": "2026-11-29T21:49:24Z",
-          "support": "basic",
+          "support": "full",
           "platforms": [
             "linux",
             "windows"
@@ -5796,7 +5796,7 @@
           "sha256": "323d2db94504470496d41575280ccf040bdf59ebe5dae50e7640e713734fa256",
           "size": 16477,
           "publishedAt": "2026-11-20T03:05:39Z",
-          "support": "basic",
+          "support": "full",
           "platforms": [
             "linux",
             "windows"

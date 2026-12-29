@@ -3141,7 +3141,13 @@ games:
       -SteamServerName=CT104 Verify -stdout), bound udp 7777, udp 27015 and tcp
       8888, logged "Engine is initialized. Leaving FEngineLoop::Init()" (the
       readiness line) and "Success => Session created!", stopped cleanly and the
-      instance was deleted. The Windows lane is rendered, not run.
+      instance was deleted. The Windows lane was verified on WinGSM (Windows
+      10, windows-amd64, 2026-12-29): the same 1.0.2 template installed the
+      public branch plus app 1007 into HumanitZServer/Binaries/Win64, started
+      HumanitZServer-Win64-Shipping.exe with the rendered argv, bound udp 7777,
+      udp 27015 and tcp 8888, logged "Engine is initialized. Leaving
+      FEngineLoop::Init()" and "Success => Session created!", stopped cleanly
+      and the instance was deleted.
 
   - name: "Hurtworld"
     slug: "hurtworld"
@@ -3981,7 +3987,7 @@ games:
     runtime:
       linux: linux32
     install_size_bytes: 121919351
-    status: rendered
+    status: runtime-verified
     notes: >-
       templates/open-mp-grand-theft-auto-san-andreas-server/module.yaml claims
       linux-amd64 and windows-amd64 with one pinned download/extract pair per
@@ -3998,8 +4004,14 @@ games:
       sockets network.port and artwork.port, and leaves the pawn.main_scripts
       array to the file manager because a key binding cannot address an array.
       Readiness is the legacy network component's own "Legacy Network started
-      on" line; the console is standard input. Both renders were verified
-      locally; no server was installed or started.
+      on" line; the console is standard input. Runtime-verified on Windows (WinGSM, Windows 10, windows-amd64, 2026-12-29,
+      throwaway panel 2.7.2 at b8621101): v1.0.2 installed, started
+      omp-server.exe, printed "Legacy Network started on port 7777" (the
+      readiness line), bound UDP 7777 (game) plus the 7778/7779 allocations,
+      stopped cleanly and the instance was deleted. The Linux lane is rendered,
+      not run: CT104's i386 runtime is missing lib32atomic1 (apt install
+      lib32gcc-s1 lib32stdc++6 lib32atomic1), so the panel's linux32 gate
+      refused the install.
   - name: "OpenRA - Dune 2000"
     slug: "openra-dune-2000"
     module: generic
@@ -4675,8 +4687,13 @@ games:
       arguments, logged "Starting Server on port 8050" and the "Server ready..."
       readiness line, bound udp 8050, stopped cleanly and the instance was
       deleted. The earlier revision's 4763510/Dotnet/dotnet start failed with
-      fork/exec "no such file or directory". The Windows lane is rendered, not
-      run.
+      fork/exec "no such file or directory". The Windows lane was verified on
+      WinGSM (Windows 10, windows-amd64, 2026-12-29): after one retry (the first
+      install failed with "steamcmd exited with status 7" while the freshly
+      unpacked client self-updated) the same 1.0.2 template installed,
+      provisioned the pinned Windows .NET 8 runtime, started
+      4763510/Server.dll on that dotnet host, logged "Server ready...", bound
+      udp 8050, stopped cleanly and the instance was deleted.
 
   - name: "RuneScape: Dragonwilds"
     slug: "runescape-dragonwilds"
@@ -4734,7 +4751,7 @@ games:
     runtime:
       linux: linux32
     install_size_bytes: 3707890
-    status: rendered
+    status: runtime-verified
     notes: >-
       templates/san-andreas-multiplayer/module.yaml claims linux-amd64 and
       windows-amd64 with one pinned download/extract pair per platform: the
@@ -4754,8 +4771,14 @@ games:
       such as the `echo` banner survives a save. rcon_password is required, the
       join password spells "none" as 0, and weburl is written without a scheme
       because the server cuts a line at the first `//`. The console is standard
-      input; no readiness line or query is claimed. Rendered only; no server was
-      installed or started.
+      input; no readiness line or query is claimed. Runtime-verified on Windows (WinGSM, Windows 10, windows-amd64, 2026-12-29,
+      throwaway panel 2.7.2 at b8621101): v1.0.2 installed, started
+      samp-server.exe, loaded grandlarc and its vehicles, bound UDP 7777,
+      stopped cleanly and the instance was deleted. The Linux lane is rendered,
+      not run: CT104's i386 runtime is missing lib32atomic1, so the linux32
+      gate refused the install. A web_url containing // passes the pattern and
+      the plan and then fails at the space writer ("could not write the
+      instance configuration"); www.example.com installs and runs.
   - name: "Sapiens"
     slug: "sapiens"
     module: generic
