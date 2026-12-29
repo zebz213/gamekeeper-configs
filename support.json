@@ -731,7 +731,7 @@
   {
     "slug": "humanitz",
     "name": "HumanitZ",
-    "support": "basic",
+    "support": "full",
     "platforms": [
       "linux",
       "windows"
@@ -1249,7 +1249,7 @@
   {
     "slug": "romestead",
     "name": "Romestead",
-    "support": "basic",
+    "support": "full",
     "platforms": [
       "linux",
       "windows"
@@ -1294,7 +1294,7 @@
   {
     "slug": "satisfactory",
     "name": "Satisfactory",
-    "support": "basic",
+    "support": "full",
     "platforms": [
       "linux",
       "windows"
@@ -1375,7 +1375,7 @@
   {
     "slug": "soulmask",
     "name": "Soulmask",
-    "support": "basic",
+    "support": "full",
     "platforms": [
       "linux",
       "windows"

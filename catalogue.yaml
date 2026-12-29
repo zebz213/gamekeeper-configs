@@ -3114,7 +3114,7 @@ games:
     # linuxbranch measures 1,551,595,843 bytes - the figure here.
     steam_app_id: 2728330
     install_size_bytes: 1551595843
-    status: rendered
+    status: runtime-verified
     notes: >-
       templates/humanitz/module.yaml claims linux-amd64 and windows-amd64: the
       app's one content depot ships a different build per branch, so the
@@ -3134,6 +3134,15 @@ games:
       with RCONPass. Recorded gap: the game quotes string values and this panel's
       ini writer writes the bare text, which a running server has not yet been
       used to check.
+      Verified at runtime on Linux, CT104, 2026-12-29 (throwaway panel 2.7.2 at
+      b8621101): v1.0.2 installed from the linuxbranch step plus app 1007,
+      started HumanitZServer/Binaries/Linux/HumanitZServer-Linux-Shipping with
+      the rendered argv (HumanitZServer -Port=7777 -QueryPort=27015
+      -SteamServerName=CT104 Verify -stdout), bound udp 7777, udp 27015 and tcp
+      8888, logged "Engine is initialized. Leaving FEngineLoop::Init()" (the
+      readiness line) and "Success => Session created!", stopped cleanly and the
+      instance was deleted. The Windows lane is rendered, not run.
+
   - name: "Hurtworld"
     slug: "hurtworld"
     module: generic
@@ -4647,7 +4656,7 @@ games:
     # runtime (pinned 8.0.34).
     steam_app_id: 4763510
     install_size_bytes: 194005816
-    status: rendered
+    status: runtime-verified
     notes: >-
       templates/romestead/module.yaml installs the free Tool 4763510 into
       4763510/, declares runtimes: dotnet 8 (the line Server.runtimeconfig.json
@@ -4660,6 +4669,15 @@ games:
       fork/exec "no such file or directory" because the depot no longer ships a
       host. The Windows lane is rendered, not run. Documented in
       docs/games/romestead.md.
+      Verified at runtime on Linux, CT104, 2026-12-29 (throwaway panel 2.7.2 at
+      b8621101): v1.0.2 installed 194,005,816 bytes, provisioned the pinned
+      .NET 8.0.34 runtime, started 4763510/Server.dll on that host with no
+      arguments, logged "Starting Server on port 8050" and the "Server ready..."
+      readiness line, bound udp 8050, stopped cleanly and the instance was
+      deleted. The earlier revision's 4763510/Dotnet/dotnet start failed with
+      fork/exec "no such file or directory". The Windows lane is rendered, not
+      run.
+
   - name: "RuneScape: Dragonwilds"
     slug: "runescape-dragonwilds"
     module: generic
@@ -4766,7 +4784,7 @@ games:
     # file.paths so one module covers both platforms.
     steam_app_id: 1690800
     install_size_bytes: 2907769119
-    status: rendered
+    status: runtime-verified
     notes: >-
       templates/satisfactory/module.yaml binds six Unreal ini keys across
       Game.ini, ServerSettings.ini and Engine.ini, with a per-platform file path
@@ -4774,6 +4792,13 @@ games:
       Windows), and passes both sockets on the launch line. It claims
       linux-amd64 and windows-amd64; the Windows depot is 15.5 GB and has not
       been installed on a Windows host.
+      Verified at runtime on Linux, CT104, 2026-12-29 (throwaway panel 2.7.2 at
+      b8621101): v1.0.1 installed (2.9 GB), started
+      1690800/Engine/Binaries/Linux/FactoryServer-Linux-Shipping with the
+      rendered seven-entry argv, bound udp and tcp 7777 and tcp 8888, reported
+      running (health: none), stopped cleanly and the instance was deleted. The
+      Windows depot (15.5 GB) is rendered, not installed or run.
+
   - name: "SCP: Secret Laboratory"
     slug: "scp-secret-laboratory"
     module: generic
@@ -4983,7 +5008,7 @@ games:
     # argv.
     steam_app_id: 3017300
     install_size_bytes: 2254235137
-    status: rendered
+    status: runtime-verified
     notes: >-
       templates/soulmask/module.yaml is argument-backed and binds no file: the
       launch line carries the map with its game-mode query string, the game,
@@ -4994,6 +5019,15 @@ games:
       The join, GM-panel and RCON passwords are the game's argv-only secrets, so
       they are declared as passwords and reach the process table, which the page
       says.
+      Verified at runtime on Linux, CT104, 2026-12-29 (throwaway panel 2.7.2 at
+      b8621101): v1.0.1 installed (app 3017300), started
+      WS/Binaries/Linux/WSServer-Linux-Shipping with the rendered argv and the
+      panel reported it running (health: none); after the world load all four
+      sockets were bound - udp 8777 game, udp 27015 query, tcp 19000 RCON, tcp
+      18888 echo on 127.0.0.1 - then it stopped cleanly and the instance was
+      deleted. The Windows Tool 3017310 (5.7 GB) is rendered, not installed or
+      run.
+
   - name: "Space Engineers"
     slug: "space-engineers"
     # Checked 2026-11-18: the vendor template runs the Windows SpaceEngineersDedicated.exe under a winescript, so this is a Wine title for a dedicated card.
