@@ -4008,10 +4008,11 @@ games:
       throwaway panel 2.7.2 at b8621101): v1.0.2 installed, started
       omp-server.exe, printed "Legacy Network started on port 7777" (the
       readiness line), bound UDP 7777 (game) plus the 7778/7779 allocations,
-      stopped cleanly and the instance was deleted. The Linux lane is rendered,
-      not run: CT104's i386 runtime is missing lib32atomic1 (apt install
-      lib32gcc-s1 lib32stdc++6 lib32atomic1), so the panel's linux32 gate
-      refused the install.
+      stopped cleanly and the instance was deleted. Verified on Linux too (CT104,
+      linux-amd64, 2026-12-29, after lib32atomic1 was installed): the linux32
+      gate passed, 1.0.2 installed, omp-server bound UDP 7777 with the 7778/7779
+      allocations, the readiness line matched, stopped cleanly and the instance
+      was deleted.
   - name: "OpenRA - Dune 2000"
     slug: "openra-dune-2000"
     module: generic
@@ -4774,9 +4775,10 @@ games:
       input; no readiness line or query is claimed. Runtime-verified on Windows (WinGSM, Windows 10, windows-amd64, 2026-12-29,
       throwaway panel 2.7.2 at b8621101): v1.0.2 installed, started
       samp-server.exe, loaded grandlarc and its vehicles, bound UDP 7777,
-      stopped cleanly and the instance was deleted. The Linux lane is rendered,
-      not run: CT104's i386 runtime is missing lib32atomic1, so the linux32
-      gate refused the install. A web_url containing // passes the pattern and
+      stopped cleanly and the instance was deleted. Verified on Linux too (CT104,
+      linux-amd64, 2026-12-29, after lib32atomic1 was installed): the linux32
+      gate passed, 1.0.2 installed, samp03svr bound UDP 7777, the panel
+      reported it running and it stopped cleanly; the instance was deleted. A web_url containing // passes the pattern and
       the plan and then fails at the space writer ("could not write the
       instance configuration"); www.example.com installs and runs.
   - name: "Sapiens"
