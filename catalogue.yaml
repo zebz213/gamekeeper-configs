@@ -4640,20 +4640,26 @@ games:
     # api.steamcmd.net/v1/info/4763510 on 2026-11-18: one content depot, 4763511,
     # carries the whole server (82,721,768 bytes) with no oslist, and the
     # borrowed Linux Steam library depot 1006 from app 1007 is 111,284,048, so a
-    # Linux install measures 194,005,816 bytes. The depot ships the .NET runtime
-    # it needs in Dotnet/, so no host runtime is installed.
+    # Linux install measures 194,005,816 bytes. Re-measured on CT104 2026-12-29:
+    # the installed tree carries Server.dll, Server.exe and
+    # Server.runtimeconfig.json (net8.0, Microsoft.NETCore.App 8.0.0) with no
+    # Dotnet/ host, so the module declares the panel's provisioned .NET 8
+    # runtime (pinned 8.0.34).
     steam_app_id: 4763510
     install_size_bytes: 194005816
     status: rendered
     notes: >-
-      templates/romestead/module.yaml starts the depot's own 4763510/Dotnet/dotnet
-      with Server.dll, DOTNET_ROOT and XDG_DATA_HOME inside the instance, and
+      templates/romestead/module.yaml installs the free Tool 4763510 into
+      4763510/, declares runtimes: dotnet 8 (the line Server.runtimeconfig.json
+      asks for) and names 4763510/Server.dll as the assembly on linux-amd64 and
+      windows-amd64: the panel prepends its provisioned dotnet host and sets
+      DOTNET_ROOT, with XDG_DATA_HOME and SteamAppId=1805320 beside it. It
       renders the whole flat 4763510/config.json with the single UDP game socket
       8050 as the panel's allocation; readiness is the server's "Server ready..."
-      line. It claims linux-amd64 and windows-amd64: the same shared depot carries
-      both launchers, and the module expresses the Windows launcher's empty argv
-      with windows_args: [] beside windows_executable: 4763510/Server.exe. The
-      Windows lane is rendered, not run. Documented in docs/games/romestead.md.
+      line. The old 4763510/Dotnet/dotnet executable fails on CT104 with
+      fork/exec "no such file or directory" because the depot no longer ships a
+      host. The Windows lane is rendered, not run. Documented in
+      docs/games/romestead.md.
   - name: "RuneScape: Dragonwilds"
     slug: "runescape-dragonwilds"
     module: generic

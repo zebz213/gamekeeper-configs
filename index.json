@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-29T19:29:35Z",
+  "generatedAt": "2026-12-29T19:38:46Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -5655,8 +5655,8 @@
     {
       "slug": "romestead",
       "name": "Romestead",
-      "summary": "Romestead dedicated server, the free Steam Tool app 4763510 for game app 1805320. The depot carries one shared content tree, 4763511, with no platform filter: it holds a .NET build",
-      "description": "Romestead dedicated server, the free Steam Tool app 4763510 for game app 1805320. The depot carries one shared content tree, 4763511, with no platform filter: it holds a .NET build started through the runtime the depot ships in Dotnet/ and a Windows launcher beside it. The Linux build runs 4763510/Dotnet/dotnet with Server.dll as its argument, while the Windows Server.exe takes no argument at all, which the module states with an explicitly empty `windows_args: []`. Settings are the flat config.json in the app directory, which the game itself creates on first start; the module renders the operator keys the vendor template exposes and leaves the rest of the document to the game.",
+      "summary": "Romestead dedicated server, the free Steam Tool app 4763510 for game app 1805320. The depot carries one shared content tree, 4763511, with no platform filter: it holds the managed ",
+      "description": "Romestead dedicated server, the free Steam Tool app 4763510 for game app 1805320. The depot carries one shared content tree, 4763511, with no platform filter: it holds the managed server, Server.dll and its net8.0 runtimeconfig.json, plus the Server.exe apphost and native libraries beside them. It carries no .NET host, so the module declares the panel's provisioned .NET 8 runtime and names 4763510/Server.dll as the assembly to run on both platforms; the panel prepends its dotnet host and sets DOTNET_ROOT. Settings are the flat config.json in the app directory, which the game itself creates on first start; the module renders the operator keys the vendor template exposes and leaves the rest of the document to the game.",
       "category": "game",
       "support": "basic",
       "platforms": [
@@ -5664,6 +5664,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/romestead/1.0.2/module.yaml",
+          "sha256": "6e35c3051bd45d552e52ae5124b4d2b358584fcf428d7723a68f8d5cb79a9c89",
+          "size": 7885,
+          "publishedAt": "2026-12-29T19:38:46Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/romestead/1.0.1/module.yaml",
