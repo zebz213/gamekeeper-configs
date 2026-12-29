@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-29T09:23:49Z",
+  "generatedAt": "2026-12-29T19:01:16Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -4406,7 +4406,7 @@
       "slug": "myth-of-empires",
       "name": "Myth of Empires",
       "summary": "Myth of Empires' dedicated server (Steam Tool 1794810, 8,305,553,130 bytes beside the game, 1371580). The server is a 64-bit Windows Unreal Engine 4 build, so the module runs it na",
-      "description": "Myth of Empires' dedicated server (Steam Tool 1794810, 8,305,553,130 bytes beside the game, 1371580). The server is a 64-bit Windows Unreal Engine 4 build, so the module runs it natively on Windows and through the panel's Proton lane on Linux. SteamCMD stages the server tree at the instance root; the launch line starts MOE/Binaries/Win64/MOEServer.exe with the vendor's `MOE` URL token and map, the three ports, the server and cluster ids, the session name and description, the remote-management key and the mod pak directory. The remote-management socket is Source RCON, so it is the panel's console; Steam Workshop items are deployed into the directory the game loads them from. Every operator setting this module exposes is an argument on that line: the game's own settings file is not part of AMP's template and was not verified here, so the module does not bind one.",
+      "description": "Myth of Empires' dedicated server (Steam Tool 1794810, 8,305,553,130 bytes beside the game, 1371580). The server is a 64-bit Windows Unreal Engine 4 build, so the module runs it natively on Windows and through the panel's Proton lane on Linux, whose runtime declaration seats the Xvfb display the engine needs to start. SteamCMD stages the server tree at the instance root; the launch line starts MOE/Binaries/Win64/MOEServer.exe with the vendor's `MOE` URL token and map, the three ports, the server and cluster ids, the session name and description, the remote-management key and the mod pak directory. The remote-management socket is Source RCON, so it is the panel's console and carries the `ShutdownServer` stop; Steam Workshop items are deployed into the directory the game loads them from. Every operator setting this module exposes is an argument on that line: the game's own settings file is not part of AMP's template and was not verified here, so the module does not bind one.",
       "category": "game",
       "support": "basic",
       "platforms": [
@@ -4414,6 +4414,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.3",
+          "path": "templates/myth-of-empires/1.0.3/module.yaml",
+          "sha256": "b12f62c5b828ce049106cd6d0abb5da907138cc99cdfda8d5d8610691e902d4f",
+          "size": 18933,
+          "publishedAt": "2026-12-29T19:01:16Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.2",
           "path": "templates/myth-of-empires/1.0.2/module.yaml",
@@ -4763,6 +4775,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.1",
+          "path": "templates/nuclear-option/1.0.1/module.yaml",
+          "sha256": "209314b2745cf3aa9fe87b444ed52c096526428fd8c68442014a8ab082ea09b2",
+          "size": 17377,
+          "publishedAt": "2026-12-29T19:01:16Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.0",
           "path": "templates/nuclear-option/1.0.0/module.yaml",
@@ -6436,6 +6460,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.2",
+          "path": "templates/sven-co-op/1.0.2/module.yaml",
+          "sha256": "94f1d209d5fb5c71a2d5bfd981394ebd232e036de68a8d17f7e947871f8e6c5d",
+          "size": 14184,
+          "publishedAt": "2026-12-29T19:01:16Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.1",
           "path": "templates/sven-co-op/1.0.1/module.yaml",
           "sha256": "8f771f00e35d3e9e711b9de970792f3dddb6fd8e24ff9310db2e49068b566b6f",
@@ -6561,6 +6597,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/team-fortress-2/1.0.2/module.yaml",
+          "sha256": "d7176eb58636c699deec7346e0305b48ef17417bd00a6b8becd02e9c5617f9b0",
+          "size": 24283,
+          "publishedAt": "2026-12-29T19:01:16Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/team-fortress-2/1.0.1/module.yaml",
@@ -7569,6 +7617,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/zombie-panic-source/1.0.2/module.yaml",
+          "sha256": "0dae40e95eb398e4ac48c3436745b8420091ad8b4c7361d798907745d2979b8b",
+          "size": 20459,
+          "publishedAt": "2026-12-29T19:01:16Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/zombie-panic-source/1.0.1/module.yaml",

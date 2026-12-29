@@ -3667,28 +3667,36 @@ games:
       Tool 1794810 (parent 1371580) with the Windows depot forced on both hosts:
       the only content depot, 1794811, is an 8,305,553,130-byte Windows Unreal
       Engine 4 tree. Linux runs the same x86_64 PE through the panel's Proton
-      lane, which Astroneer's verification proved headless; the vendor template
-      runs its own `.proton/proton` with no Xvfb and no winescript. The launch
-      line is the vendor's: the `MOE` URL token and map, -server,
-      -NotCheckServerSteamAuth, -PrivateServer, the game, query and shutdown
-      service ports, the session name on both -SessionName and -SteamServerName,
-      the shutdown key, -OutAddress, -ServerId, -ClusterId, -Description,
-      -EnableVACBan, the -pakdir under MOE/, the bare -UseACE switch, the chat
-      switches, and the vendor's command-line settings (-MaxPlayers,
-      -PrivateServerPassword, -bUseServerAdmin, -ServerAdminAccounts,
-      -GameServerPVPType, -SaveGameIntervalMinute, -MapDifficultyRate and the
-      welcome-message pair). The remote-management port is declared as Source
-      RCON (the vendor's AdminMethod) with the shutdown key as its password, so
-      the panel gets a console; the game's own Workshop (app 1371580, not the
-      Tool) is declared as a store that deploys into
-      MOE/Binaries/Win64/Mods, the directory -SteamModList names. The module
-      binds no settings file: the game's own file is not part of AMP's template
-      and was not verified here, so all twenty-one variables are argument-backed and
-      the omission is recorded rather than guessed. String values refuse
-      whitespace because the engine ends a command-line value at the first
-      space. Install creates both directories the server only reads, the pak
-      one templated on the server list id. Readiness accepts an A2S reply or the
-      engine's init line. Rendered, not installed: 8.3 GB.
+      lane, whose runtime declaration carries display: xvfb: a first start on
+      CT201 (2026-12-29, build STEAM_Server_1_130_0) hung headless before engine
+      init, while the same launch line under Xvfb reached LogInit: Display: Game
+      Engine Initialized. and saved the world. The launch line is the vendor's:
+      the `MOE` URL token and map, -server, -NotCheckServerSteamAuth,
+      -PrivateServer, the game, query and shutdown service ports with
+      -MultiHome=0.0.0.0 and -ShutDownServiceIP=0.0.0.0 (measured: without them
+      the remote console bound 127.0.0.1 only), the session name on both
+      -SessionName and -SteamServerName, the shutdown key, -OutAddress,
+      -ServerId, -ClusterId, -Description, -EnableVACBan, the -pakdir under
+      MOE/, the bare -UseACE switch, the chat switches, and the vendor's
+      command-line settings (-MaxPlayers, -PrivateServerPassword,
+      -bUseServerAdmin, -ServerAdminAccounts, -GameServerPVPType,
+      -SaveGameIntervalMinute, -MapDifficultyRate and the welcome-message pair).
+      The remote-management port is declared as Source RCON (the vendor's
+      AdminMethod) with the shutdown key as its password, so the panel gets a
+      console and its stop: ShutdownServer over that console saved the world and
+      exited the process where SIGTERM left MOEServer.exe and wineserver alive.
+      The game's own Workshop (app 1371580, not the Tool) is declared as a store
+      that deploys into MOE/Binaries/Win64/Mods, the directory -SteamModList
+      names. The module binds no settings file: mods.config_dir is
+      MOE/Saved/Config/WindowsServer, confirmed on the first start, and its
+      settings remain argument-backed with the omission recorded rather than
+      guessed. String values refuse whitespace because the engine ends a
+      command-line value at the first space. Install creates both directories
+      the server only reads, the pak one templated on the server list id.
+      Readiness accepts an A2S reply or the measured engine init line; the A2S
+      query did not answer on the first start because Steam's dedicated API
+      failed to initialize. Installed and started once on CT201; the fixed
+      manifest has not been started through the panel again.
   - name: "Natural Selection 2"
     slug: "natural-selection-2"
     module: generic
@@ -3923,8 +3931,10 @@ games:
       entry per line, so BuiltIn, User and Workshop missions are set from the
       panel. Readiness is the network manager's own "Server finished loading"
       line and the player list comes from an A2S query on the query port. Mods
-      are declared as BepInEx 5 plugins in folder order from the game's own
-      Thunderstore community; no workshop block is declared because the panel
+      are declared as BepInEx 5 plugins loaded in folder order from the game's
+      own Thunderstore community, with the loader directories under the install
+      subdirectory (3930080/BepInEx/plugins, 3930080/BepInEx/config) because the
+      server runs from 3930080/; no workshop block is declared because the panel
       deploys items verbatim and the game loads Workshop missions by id in its
       own rotation. Not installed or started: the facts come from the community
       template, the Steam depot metadata and the developer's guide, so the row
@@ -5457,14 +5467,15 @@ games:
       27015), the RCON listener on the same number over TCP, the client port
       (UDP 27005) and SourceTV (UDP 27020) — and all four are passed through
       the reserved template values with no port-carrying variable. Thirty-two
-      commands are bound in tf/cfg/server.cfg, the console script the engine
-      executes at start and at every map load; rcon_password and the Steam game
-      server login token (sv_setsteamaccount) are among them, so neither is on
-      the command line. Readiness is an A2S probe on the game port, the console
-      is standard input, arm64 is unsupported because the depots are 32-bit
-      x86, and the map rotation stays with tf/cfg/mapcycle.txt in the file
-      manager because it is one map per line. 15,245,763,276 bytes is the sum of
-      the depots rather than a measured install.
+      commands are bound in 232250/tf/cfg/server.cfg, the console script the
+      engine executes at start and at every map load; rcon_password and the Steam
+      game server login token (sv_setsteamaccount) are among them, so neither is
+      on the command line. Readiness is an A2S probe on the game port, the
+      console is standard input, arm64 is unsupported because the depots are
+      32-bit x86, and the map rotation stays with 232250/tf/cfg/mapcycle.txt in
+      the file manager or a mod profile (mods.config_dir: 232250/tf/cfg) because
+      it is one map per line. 15,245,763,276 bytes is the sum of the depots
+      rather than a measured install.
   - name: "Team Fortress 2 Classified"
     slug: "team-fortress-2-classified"
     module: generic
@@ -6142,11 +6153,12 @@ games:
       27015), the RCON listener on the same number over TCP, the client port
       (UDP 27005) and SourceTV (UDP 27020) — and all four are passed through
       the reserved template values with no port-carrying variable. Twenty-four
-      commands are bound in zps/cfg/server.cfg, the console script the engine
-      executes at start and at every map load; the RCON password is one of them
-      so the process table does not show it. Readiness is an A2S probe on the
-      game port, the console is standard input, and arm64 is unsupported
-      because the depots are 32-bit x86. 7,862,602,819 bytes is the sum of the
-      two depots rather than a measured install, and the vendor template's
-      Valve Steam-runtime download is left out because its URL is pinned to
-      nothing — the page records both.
+      commands are bound in 17505/zps/cfg/server.cfg, the console script the
+      engine executes at start and at every map load; the RCON password is one
+      of them so the process table does not show it, and the rest of
+      17505/zps/cfg is offered as profile configuration (mods.config_dir:
+      17505/zps/cfg). Readiness is an A2S probe on the game port, the console is
+      standard input, and arm64 is unsupported because the depots are 32-bit
+      x86. 7,862,602,819 bytes is the sum of the two depots rather than a
+      measured install, and the vendor template's Valve Steam-runtime download
+      is left out because its URL is pinned to nothing — the page records both.
