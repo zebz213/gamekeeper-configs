@@ -3584,6 +3584,34 @@ games:
     install_size_bytes: 2552698917
     status: rendered
     notes: "Linux and Windows rendered; Linux install booted its dashboard; settings are Modules/Native/ds_config_gamekeeper.txt, written raw; a custom-server token is an operator step."
+  - name: "Mount & Blade II: Bannerlord Coop Dedicated Server"
+    slug: "mount-and-blade-ii-bannerlord-coop"
+    # Authored 2026-12-31. Bannerlord Coop's own dedicated campaign server,
+    # separate from the stock TaleWorlds multiplayer server beside it: the mod
+    # publishes BannerlordCoop-DedicatedServer-Win64-v0.1.9.7z (2,639,963,218
+    # bytes, SHA-256 b978a883…) from its release manifest.json, Windows x64
+    # only (a native Linux server exists upstream but is unreleased). Read from
+    # the 7z header: 5,226 members, 4,718,027,676 bytes unpacked, no wrapper
+    # folder — ServerTUI.exe, ServerGUI.exe, engine/, server-data/ at the top.
+    # ServerTUI.exe --pipe-input prints the engine's console in plain text and
+    # forwards stdin to the engine; the launcher's raw-mode terminal reads
+    # Enter as a carriage return (the module declares console.enter: cr, new
+    # in the schema with this title), so stop saves the world and exits 0.
+    # Settings are data/server-config.json through JSON bindings (the join port
+    # is the allocation in "port"); mod-config.json resolves in
+    # Documents/Mount and Blade II Bannerlord/CoopData, which a redirect maps
+    # into data/. The EULA is a start-gating accept_eula that drives
+    # DS_ACCEPT_EULA, and the launcher writes data/eula.txt itself.
+    module: generic
+    amp_notes: null
+    runtime:
+      linux: wine
+    install_size_bytes: 4718027676
+    status: rendered
+    notes: >-
+      Rendered for linux-amd64 (Wine + Xvfb) and windows-amd64; no install,
+      start or stop was run for this revision. Web page:
+      docs/games/mount-and-blade-ii-bannerlord-coop.md.
   - name: "Multi Theft Auto: San Andreas"
     slug: "multi-theft-auto-san-andreas"
     module: generic

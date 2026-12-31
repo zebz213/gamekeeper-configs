@@ -1,0 +1,284 @@
+schema: 1
+id: mount-and-blade-ii-bannerlord-coop
+name: "Mount & Blade II: Bannerlord Coop Dedicated Server"
+version: 1.0.0
+homepage: https://bannerlordcoop.com/guides
+description: >-
+  Bannerlord Coop's headless campaign server for Mount & Blade II: Bannerlord:
+  the community mod that turns the single-player campaign into a shared world.
+  It is its own package, not the stock TaleWorlds multiplayer server
+  (mount-and-blade-ii-bannerlord): the mod publishes a Windows x64 dedicated
+  server as a 7z archive on its release storage, pinned here to v0.1.9 by size
+  and SHA-256. The tree carries ServerTUI.exe (the headless server), engine/
+  (the TaleWorlds engine with the Coop module and the sandbox modules it loads)
+  and server-data/ (the default campaign); on Linux the panel runs the Windows
+  program under Wine with an Xvfb display. The server's settings live in
+  server-config.json in the instance's data directory (data/): the join port is
+  the panel's allocation written into "port" (default UDP 4200), with the world
+  name, join password, autosave interval and logging beside it; the mod's
+  second socket and the engine's custom-server port follow the allocation.
+  mod-config.json resolves under the Windows Documents folder (Mount and Blade
+  II Bannerlord/CoopData), which a redirect maps into data/. Readiness is the
+  server's "[DedicatedServer] SERVING" line. Players need Mount & Blade II:
+  Bannerlord and the same Coop mod build as the server.
+platforms: [linux-amd64, windows-amd64]
+arm64:
+  status: unsupported
+  notes: >-
+    The mod publishes one dedicated-server archive and it is Windows x64 only
+    (the engine's .NET host and the server modules are Win64 binaries). A native
+    Linux server build exists upstream but is not released; nothing here was
+    attempted on an arm64 host, so no arm64 platform is claimed.
+
+# Facts read on 2026-12-31 from the release's manifest.json:
+# https://github.com/Bannerlord-Coop-Team/BannerlordCoop/releases/download/v0.1.9/manifest.json
+# names the Windows dedicated server BannerlordCoop-DedicatedServer-Win64-v0.1.9.7z
+# at 2,639,963,218 bytes, SHA-256 b978a883fcd8a24045fda74c7171e98681a8c19af8c02167fbfc2c7bcfdb59da,
+# URL https://pub-c80efa34191141fd803f8508e025f726.r2.dev/release/v0.1.9/... —
+# the same file bannerlordcoop.com/download/server and ModDB's Headless Server
+# page hand out. Read from the 7z header on the same day: 5,226 members with no
+# wrapper folder (ServerTUI.exe, ServerGUI.exe, engine/, server-data/,
+# release-info.txt at the top), 4,718,027,676 bytes unpacked. The Coop module id
+# is Coop and the sandbox modules are Native, SandBoxCore, SandBox, NavalDLC and
+# DedicatedServer.Windows. The archive needs no Steam account. Measured on
+# CT201 through the panel on the same day: the 2.6 GB download and the 4.7 GB
+# extract took about 8 minutes; a cold start reaches readiness in 73-75 s; only
+# the game socket (UDP) was bound at idle; ServerTUI.exe --help lists
+# --pipe-input, --data-dir, -p, --region, --accept-eula (or DS_ACCEPT_EULA) and
+# --no-tui.
+
+install:
+  - type: download
+    url: "https://pub-c80efa34191141fd803f8508e025f726.r2.dev/release/v0.1.9/BannerlordCoop-DedicatedServer-Win64-v0.1.9.7z"
+    path: .dist/bannerlord-coop.7z
+    sha256: "b978a883fcd8a24045fda74c7171e98681a8c19af8c02167fbfc2c7bcfdb59da"
+  - type: extract
+    archive: .dist/bannerlord-coop.7z
+    path: server
+    remove_archive: true
+  - { type: mkdir, path: data }
+  # mod-config.json resolves to Documents/Mount and Blade II Bannerlord/CoopData
+  # when COOP_DATA_DIR and BANNERLORD_USER_DIR are unset; the redirect puts that
+  # folder in the instance's data/ so the backup reaches it. On Linux the step
+  # resolves the known folder inside the instance's Wine prefix.
+  - type: redirect
+    path: data
+    known_folder: documents
+    subpath: Mount and Blade II Bannerlord/CoopData
+    wine: true
+
+update:
+  # The package is the whole program and engine, so an update re-fetches it and
+  # unpacks over server/; data/ (server-config.json, Game Saves, mod-config.json,
+  # eula.txt) sits outside the replaced tree and is kept.
+  - type: download
+    url: "https://pub-c80efa34191141fd803f8508e025f726.r2.dev/release/v0.1.9/BannerlordCoop-DedicatedServer-Win64-v0.1.9.7z"
+    path: .dist/bannerlord-coop.7z
+    sha256: "b978a883fcd8a24045fda74c7171e98681a8c19af8c02167fbfc2c7bcfdb59da"
+  - type: extract
+    archive: .dist/bannerlord-coop.7z
+    path: server
+    remove_archive: true
+  - type: redirect
+    path: data
+    known_folder: documents
+    subpath: Mount and Blade II Bannerlord/CoopData
+    wine: true
+
+# Wine on Linux only. The module names the Windows program once: the panel runs
+# `wine server/ServerTUI.exe ...` with WINEPREFIX inside the instance, and the
+# program itself on Windows. The engine creates a window even in dedicated mode
+# (the community recipe runs the package under Xvfb), so the Linux lane declares
+# a display.
+runtimes:
+  - kind: wine
+    display: xvfb
+    platforms: [linux-amd64]
+
+runtime:
+  executable: server/ServerTUI.exe
+  windows_executable: server/ServerTUI.exe
+  working_dir: server
+  env:
+    # The game's Steam app id, carried by the community recipe's launch
+    # environment; the server needs no game installation.
+    SteamAppId: "261550"
+    # Acceptance of the bundled server EULA. The launcher's unattended form
+    # (same as --accept-eula) writes data/eula.txt with the combined
+    # EULA.md + LICENSE.txt identifier and eula=true, and later starts read
+    # that file; false when the operator has not accepted.
+    DS_ACCEPT_EULA: "{{ if .accept_eula }}true{{ else }}false{{ end }}"
+  args:
+    # Plain console output with stdin forwarded to the engine: the mode the
+    # package's own GUI manager uses for its console pane. --no-tui prints
+    # plain output too, but that mode reads no stdin, so no console command
+    # and no stop line reaches the server there.
+    - --pipe-input
+    # Data directory, relative to the server folder: the instance's data/.
+    - --data-dir
+    - ../data
+    # The engine's own custom-server port, not the port players join on; the
+    # panel's allocation keeps a second instance on the host from colliding.
+    - -p
+    - "{{ .engine_port }}"
+    - --region
+    - "{{ .region }}"
+  stop:
+    # The console server reads "stop" on its console: it saves the world and
+    # exits with code 0. The launcher's raw-mode terminal reads Enter as a
+    # carriage return (console.enter: cr); SIGTERM bounds a console that does
+    # not answer.
+    command: "stop"
+    signal: SIGTERM
+    timeout: 60s
+
+ports:
+  # Clients join on server-config.json's "port" (UDP, default 4200): the only
+  # socket the v0.1.9 server was observed binding at idle. The mod's network
+  # config also names the next number up (its LAN discovery port), and the
+  # engine is started as a custom server on a third (-p); both follow the game
+  # port so an override moves the family together and a second instance on the
+  # host cannot collide.
+  - { key: game, label: "Game", default: 4200, protocol: udp }
+  - { key: peer, label: "Game (second socket)", protocol: udp, derive: { from: game, offset: 1 } }
+  - { key: engine, label: "Engine (internal)", protocol: udp, derive: { from: game, offset: 2 } }
+
+health:
+  # No query protocol answers on the game socket; the mod prints this line once
+  # the campaign is loaded and the server is serving. The trailing text is what
+  # separates it from the launcher's startup help line ("server is READY when
+  # you see:  [DedicatedServer] SERVING"), which arrives before the campaign
+  # loads; the line also carries ANSI cursor codes, so the pattern is not
+  # anchored to the start of the line. The dash is matched as any one
+  # character (v0.1.9 prints "-"; the mod has used an em dash elsewhere).
+  type: none
+  log_pattern: '\[DedicatedServer\] SERVING . coop server up, waiting for clients'
+  interval: 1s
+  ready_timeout: 10m
+
+console:
+  # ServerTUI.exe --pipe-input forwards stdin to the engine's console and
+  # prints the engine's lines in plain text. The launcher puts its terminal
+  # into raw mode, where Enter is a carriage return and a line feed is
+  # ignored; console.enter: cr ends the stop line and every console command
+  # with one.
+  mode: stdin
+  enter: cr
+
+backup:
+  # The world, its session files, both config files, eula.txt and the logs;
+  # logs are disposable and excluded.
+  include:
+    - data
+  exclude:
+    - data/logs
+
+variable_groups:
+  - name: Server
+  - name: World
+
+variables:
+  - key: accept_eula
+    label: Accept the Bannerlord Co-op server EULA
+    description: >-
+      The server refuses to start until data/eula.txt carries eula=true and
+      the identifier of the EULA.md and LICENSE.txt bundled with the server
+      package (read EULA.md in the instance's server folder: community
+      hosting only; commercial hosting needs the licensor's written
+      authorization). Ticking this passes the launcher's unattended
+      DS_ACCEPT_EULA=true, which writes that file on the first accepted
+      start; the acceptance is then recorded in data/eula.txt.
+    type: bool
+    default: false
+    group: Server
+    blocks_start: Bannerlord Co-op refuses to start until you accept its server EULA.
+    # No file binding: the launcher owns eula.txt and writes the identifier
+    # of the documents bundled with its own version, so an upgrade cannot
+    # leave a stale hash behind. The setting only feeds DS_ACCEPT_EULA.
+
+  - key: server_port
+    label: Join port
+    description: >-
+      The UDP port players join on, written to server-config.json's "port". The
+      panel allocated it for this server; the mod's next port up and the
+      engine port move with it.
+    type: int
+    group: Server
+    port: game
+    file: { path: data/server-config.json, format: json, key: port }
+
+  - key: join_password
+    label: Join password
+    description: >-
+      Password a player must type to join. Empty leaves the server open. It is
+      stored in clear text in server-config.json; the panel masks the field,
+      but the file on the host is readable.
+    type: password
+    group: Server
+    validation:
+      max_length: 64
+      pattern: '^[^\x00\r\n]*$'
+    file: { path: data/server-config.json, format: json, key: password, write_only: true }
+
+  - key: steam_advertise
+    label: Advertise on Steam
+    description: >-
+      Whether the server announces itself through Steam lobbies. Steam
+      advertising needs a logged-in Steam client on the host, which a headless
+      server does not have; leave this off and players connect by direct IP to
+      the join port.
+    type: bool
+    default: false
+    group: Server
+    file: { path: data/server-config.json, format: json, key: steam }
+
+  - key: log_file
+    label: Write a server log file
+    description: >-
+      Whether the server keeps its own log file (written under data/logs) in
+      addition to the console the panel reads.
+    type: bool
+    default: true
+    group: Server
+    file: { path: data/server-config.json, format: json, key: logFile }
+
+  - key: region
+    label: Region
+    description: >-
+      Engine region argument passed as --region; the community recipe's default
+      is EU.
+    type: string
+    default: EU
+    group: Server
+    validation:
+      min_length: 2
+      max_length: 8
+      pattern: '^[A-Za-z0-9]+$'
+
+  - key: save_name
+    label: World name
+    description: >-
+      Name of the campaign save the server loads, written to server-config.json
+      as "saveName". A missing save is created from the package's default
+      campaign (default_new_game.sav) on first start.
+    type: string
+    default: saveauto1
+    group: World
+    validation:
+      min_length: 1
+      max_length: 64
+      pattern: '^[A-Za-z0-9 _-]+$'
+    file: { path: data/server-config.json, format: json, key: saveName }
+
+  - key: autosave_minutes
+    label: Autosave interval
+    description: >-
+      Minutes between autosaves, written to server-config.json as
+      "autosaveMinutes". 0 disables autosaving.
+    type: int
+    default: 5
+    group: World
+    validation:
+      min: 0
+      max: 1440
+    file: { path: data/server-config.json, format: json, key: autosaveMinutes }

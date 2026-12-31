@@ -926,6 +926,15 @@
     ]
   },
   {
+    "slug": "mount-and-blade-ii-bannerlord-coop",
+    "name": "Mount \u0026 Blade II: Bannerlord Coop Dedicated Server",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
     "slug": "multi-theft-auto-san-andreas",
     "name": "Multi Theft Auto: San Andreas",
     "support": "full",
