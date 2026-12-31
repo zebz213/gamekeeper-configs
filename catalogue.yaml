@@ -3607,10 +3607,14 @@ games:
     runtime:
       linux: wine
     install_size_bytes: 4718027676
-    status: rendered
+    status: runtime-verified
     notes: >-
-      Rendered for linux-amd64 (Wine + Xvfb) and windows-amd64; no install,
-      start or stop was run for this revision. Web page:
+      Linux x86-64 (Wine 10 + Xvfb on CT 201, registry install through the
+      panel 2.9.0-dev 02389b37): the 2.6 GB archive installed in 7 min, the
+      server reached [DedicatedServer] SERVING and the panel flipped to running
+      72 s after start with UDP 27000 bound, and Stop saved the world
+      (shutdown save: world saved to 'saveauto1.sav') and exited 0 in 4 s on
+      the stop line ended by console.enter: cr. Windows render only. Web page:
       docs/games/mount-and-blade-ii-bannerlord-coop.md.
   - name: "Multi Theft Auto: San Andreas"
     slug: "multi-theft-auto-san-andreas"

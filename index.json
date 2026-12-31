@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-31T21:29:27Z",
+  "generatedAt": "2026-12-31T21:44:34Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -4359,7 +4359,7 @@
       "summary": "Bannerlord Coop's headless campaign server for Mount \u0026 Blade II: Bannerlord: the community mod that turns the single-player campaign into a shared world. It is its own package, not",
       "description": "Bannerlord Coop's headless campaign server for Mount \u0026 Blade II: Bannerlord: the community mod that turns the single-player campaign into a shared world. It is its own package, not the stock TaleWorlds multiplayer server (mount-and-blade-ii-bannerlord): the mod publishes a Windows x64 dedicated server as a 7z archive on its release storage, pinned here to v0.1.9 by size and SHA-256. The tree carries ServerTUI.exe (the headless server), engine/ (the TaleWorlds engine with the Coop module and the sandbox modules it loads) and server-data/ (the default campaign); on Linux the panel runs the Windows program under Wine with an Xvfb display. The server's settings live in server-config.json in the instance's data directory (data/): the join port is the panel's allocation written into \"port\" (default UDP 4200), with the world name, join password, autosave interval and logging beside it; the mod's second socket and the engine's custom-server port follow the allocation. mod-config.json resolves under the Windows Documents folder (Mount and Blade II Bannerlord/CoopData), which a redirect maps into data/. Readiness is the server's \"[DedicatedServer] SERVING\" line. Players need Mount \u0026 Blade II: Bannerlord and the same Coop mod build as the server.",
       "category": "game",
-      "support": "basic",
+      "support": "full",
       "platforms": [
         "linux",
         "windows"
@@ -4371,7 +4371,7 @@
           "sha256": "7a0c6f094d894d156db588ab73e43bad3721ca9890fb3fceca705eaca97f9d27",
           "size": 12213,
           "publishedAt": "2026-12-31T21:29:27Z",
-          "support": "basic",
+          "support": "full",
           "platforms": [
             "linux",
             "windows"

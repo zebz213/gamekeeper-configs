@@ -928,7 +928,7 @@
   {
     "slug": "mount-and-blade-ii-bannerlord-coop",
     "name": "Mount \u0026 Blade II: Bannerlord Coop Dedicated Server",
-    "support": "basic",
+    "support": "full",
     "platforms": [
       "linux",
       "windows"
