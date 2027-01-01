@@ -527,7 +527,13 @@ games:
       GameUserSettings.ini. The server drops the key when it rewrites its settings
       file on exit, so the panel's value applies to the start after the save that
       wrote it; re-applying bound values before every start is its own card.
-      Mods: none — no loader, no Workshop.
+      Mods: the Thunderstore community `astroneer` and a manual source, with
+      loader none and deploy_dir Astro/Saved/Paks — the engine's own Saved/Paks
+      scan mounts a Thunderstore pak placed there (measured on 1.47.12.0: the
+      running server holds the pak open). No ordered list, no Workshop. A mod
+      whose metadata.json carries an integrator block needs the AstroModIntegrator
+      output 999-AstroModIntegrator_P.pak placed there by hand; the panel does
+      not run the integrator.
       Tier is runtime-verified on Linux: the manifest validates, the Windows line
       renders, the Linux line runs under Proton through the panel, and the run
       above is the evidence. Windows is untested — the same executable on a
@@ -1318,10 +1324,16 @@ games:
       names the disagreement. GameInfo.txt and GameID.txt sit next to the
       executable. No query protocol, no console, no RCON; the player ignores
       CTRL_BREAK (measured: still running 120 s after the event), which is why
-      the stop is SIGKILL. Mods are the game's own loader (modloader/config.json,
-      key preferredLoadOrder, empty on a fresh install) fed by mod.io; the module
-      declares no store because the game's mod.io id has not been confirmed, and
-      a wrong id would offer another game's catalogue.
+      the stop is SIGKILL. Mods are the game's own ModSDK loader (PugMod): one
+      folder with a ModManifest.json per mod under
+      CoreKeeperServer_Data/StreamingAssets/Mods (measured 2027-01-01 on the
+      1.3.1 player: a folder loads, the same manifest flat in Mods/ is
+      ignored), and the module declares loader none, deploy_dir that folder,
+      per_package: true and the mod.io store at game id 5289 (mod.io's own id,
+      confirmed by the page's key-art shard f292 = md5("5289")[:4] and a 200
+      from g-5289.modapi.io/v1/games/5289) beside manual. No activation block:
+      preferredLoadOrder and disabledMods hold manifest guids. Thunderstore's
+      core-keeper community is 2022-2023 BepInEx work and is not declared.
   - name: "Craftopia"
     slug: "craftopia"
     module: generic
@@ -3466,8 +3478,18 @@ games:
       is tcp because the default nethernet transport signals over TCP on
       server-port and negotiates UDP gameplay separately; raknet puts the game
       back on UDP server-port/server-portv6. Tier is runtime on Windows for the
-      LeviLamina lane; Vanilla on Linux remains rendered. Web page:
-      docs/games/minecraft-bedrock.md.
+      LeviLamina lane; Vanilla on Linux remains rendered. Mods: no store —
+      CurseForge serves this game (gameId 78022, slug minecraft-bedrock), but a
+      1.26.71.1 server loads behavior packs only from system_behavior_packs/ or
+      through a world's own world_behavior_packs.json (pack manifest uuid +
+      version entries the activation schema cannot write), any wrong-type or
+      unreadable pack in a system_*_packs folder stops the server, the store's
+      add-ons are mixed .mcaddon/.mcpack archives that bundle a resource pack
+      beside the behavior pack (9 of 12 sampled), its script packs ask for beta
+      script APIs a fresh world has no experiment for, and its game versions
+      are spelled 26.70 where the instance's is 1.26.71.1 (search 0 results).
+      Measured on CT201 2027-01-01; the page records the survey and the runs.
+      Web page: docs/games/minecraft-bedrock.md.
   - name: "Minetest"
     slug: "minetest"
     module: generic
@@ -4224,14 +4246,37 @@ games:
     # 111,284,048 bytes) and 1004 (Windows). A Linux install therefore measures
     # 4,932,070,576 bytes - a host needs about 7.5 GB free. The vendor's template
     # logs SteamCMD in as "NotMods" rather than "anonymous"; this panel's engine
-    # has one anonymous login and no per-app anonymous name, so the install is
-    # expected to work from the freetodownload marking and falls back to a stored
-    # Steam account if Valve refuses it. The settings file is one
-    # OptionSettings=(...) line, so the panel renders it whole rather than binding
-    # a key.
+    # has one anonymous login and no per-app anonymous name. Measured on CT201 on
+    # 2027-01-01: +login anonymous installed the Tool (build 27406539), so the
+    # freetodownload marking serves it and no stored account is needed. The
+    # settings file is one OptionSettings=(...) line, so the panel renders it
+    # whole rather than binding a key.
     steam_app_id: 2394010
     install_size_bytes: 4932070576
-    status: rendered
+    status: runtime-verified
+    notes: >-
+      Linux x86-64 (CT201, throwaway controller on the installed 2.9.6-dev
+      binary, module loaded as a user template, instance
+      01a2d07b-cd39-77be-a324-dff7cc1d7b95): installed through the panel's
+      SteamCMD step with +login anonymous (build 27406539, 1m18s), started,
+      printed `Running Palworld dedicated server on :8211` 6.5 s after start
+      with UDP 8211, UDP 27015 and TCP 25575 bound, and stopped on SIGTERM
+      (exit 143) within a second. Windows is rendered, not run. Mods: no
+      store — the Thunderstore `palworld` community is 22 UE4SS
+      (unreal_shimloader) packages; the Linux server has no UE4SS and opens no
+      .lua or .dll, its engine mounts loose paks under Pal/Content/Paks
+      (LogicMods, ~mods, recursive) and Pal/Saved/Paks, the Blueprint
+      LogicMods paks need UE4SS's BPModLoaderMod, and the one gameplay pak
+      (ElementalRebalance 1.0.1) crashes build 27406539 with SIGSEGV when
+      mounted. Palworld's own PalMod loader (Mods/PalModSettings.ini,
+      Mods/Workshop/<folder>/Info.json InstallRule) was measured on 2027-01-01
+      on both lanes: the Windows dedicated server generates the settings file
+      and deploys a package per InstallRule (Mods/ManagedMods/<pkg>/
+      InstallManifest.json, Pal/Content/Paks/~WorkshopMods and LogicMods,
+      Mods/NativeMods/UE4SS), while the Linux server opens the ini and lists
+      the Workshop directories without reading Info.json or installing
+      anything. No workshop block or mod store is declared. The page records
+      both measurements.
   - name: "Path Of Titans"
     slug: "path-of-titans"
     module: generic
@@ -4727,6 +4772,13 @@ games:
       provisioned the pinned Windows .NET 8 runtime, started
       4763510/Server.dll on that dotnet host, logged "Server ready...", bound
       udp 8050, stopped cleanly and the instance was deleted.
+      Mods: no store — the Thunderstore `romestead` community is 26 packages
+      (BepInExPack_Romestead 0.4.1 plus 25 BepInEx 6 CoreCLR plugins); the
+      loader pack's only entry is a client `d3d11.dll`, the server never loads
+      it and has no loader of its own, and 23 of the 25 plugins need the client
+      `Romestead` assembly (measured on CT201 2027-01-01 with an LD_PRELOAD
+      trace and a manual DOTNET_STARTUP_HOOKS run). The page records the
+      measurement.
 
   - name: "RuneScape: Dragonwilds"
     slug: "runescape-dragonwilds"
@@ -5284,6 +5336,17 @@ games:
       first-start farm creation, the readiness line
       "[DedicatedServer] Hosting ... on co-op", UDP 24642 bound. Linux stays
       rendered only: installing needs a Steam account that owns 413150.
+      The module declares its mod store: loader none with deploy_dir
+      server/Mods (SMAPI's Mods folder; the panel has no SMAPI loader) and
+      sources curseforge stardewvalley + manual, no activation block. Measured
+      2027-01-01: CurseForge game 669 serves 2068 projects (2011 Mods, 51
+      Modpacks, 6 Utility), its 261 sampled Mods/Utility archives are all
+      folder-shaped SMAPI mods (none flat), and the store carries SMAPI 4.5.2
+      itself plus Content Patcher, SpaceCore, GMCM, Fashion Sense and the other
+      frameworks its files record as required dependencies. A throwaway
+      controller planned and applied four packages into server/Mods and SMAPI
+      4.5.2's own ModScanner read every deployed mod; no game process ran them
+      (paid depot, no owning account).
   - name: "Starmade"
     slug: "starmade"
     # Checked 2026-11-18: the server is whatever build the publisher index names, unpacked over the previous tree, and the JDK comes from Adoptium at `latest`, so there is no digest to pin and it belongs to a card that decides both.
@@ -5699,6 +5762,29 @@ games:
     # freetodownload flag, so SteamCMD must be logged in as an owning account.
     install_size_bytes: 831365954
     status: rendered
+    notes: >-
+      templates/terraria/module.yaml runs the Terraria dedicated server from the
+      paid app 105600. Mods: no store — CurseForge serves this game (gameId 431,
+      slug terraria), but the whole section is 14 projects: the 8 Mods projects
+      are .zip archives holding tModLoader .tmod files (TMOD), and the 6 Maps
+      projects are .wld worlds (one zip holds a world with .plr players). The
+      unpatched TerrariaServer opens no .tmod at all — measured on the
+      publisher's 1.4.6.2 dedicated server with a store .tmod in Mods/,
+      saves/Mods/ and Worlds/: strace shows no open/stat/access on any .tmod or
+      on Mods/, while a Maps-class .wld world loads — and 4 of the 8 Mods
+      projects answer allowModDistribution false. The .tmod files load only on
+      the tmodloader-legacy-and-1-4 module's server, whose enabled.json is a
+      JSON array of strings the activation schema cannot write, and the store
+      carries none of the dependency mods its own projects declare (measured:
+      CalamityBardHealer auto-disabled for missing ThoriumMod and CalamityMod).
+      Also measured on 1.4.6.2: a serverconfig.txt with worldpath/worldname/
+      autocreate but no world= line waits at Choose World:, so the launch line
+      names the world with -world <worldpath>/<worldname>.wld beside -worldname
+      and -autocreate (a first start generates it and a restart loads it;
+      -world without -autocreate and -autocreate 0 both crash on a missing
+      file, and a world= line in the file overrides the launch line). Measured
+      on CT201 2027-01-01; the page records the survey and the runs. Web page:
+      docs/games/terraria.md.
   - name: "TerraTech Worlds"
     slug: "terratech-worlds"
     module: generic
@@ -5930,7 +6016,14 @@ games:
       -world/-worldname/-autocreate, -players and -port; six keys are bound
       in serverconfig.txt (maxplayers, motd, language, secure, upnp, password).
       The measured size is the 173,846,785-byte tree plus the 72,413,918-byte
-      runtime, before the first start generates a world.
+      runtime, before the first start generates a world. Mods: no store — the
+      mod folder is saves/Mods/ and its enabled.json (a JSON array of bare
+      strings such as ["TokyoGhoulMod"], measured on v2026.9.3.1) is a shape the
+      activation schema cannot write; a .tmod in the folder is not loaded until
+      listed, a listed mod loads (Tokyo Ghoul Mod v2.6, SprekkaCore with
+      SprekkaLangCs), and one with missing dependencies is auto-disabled
+      (CalamityBardHealer wants ThoriumMod and CalamityMod, neither on
+      CurseForge's terraria store). Survey in docs/games/terraria.md, Mods.
   - name: "Tower Unite"
     slug: "tower-unite"
     module: generic

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2027-01-01T08:43:39Z",
+  "generatedAt": "2027-01-01T17:45:08Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -502,6 +502,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/astroneer/1.0.2/module.yaml",
+          "sha256": "144ed0d7b661eda20d9b9f6e4792078e4b8d9f82ad2446141997b7c8fecf145b",
+          "size": 22232,
+          "publishedAt": "2027-01-01T17:45:08Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/astroneer/1.0.1/module.yaml",
@@ -1494,6 +1506,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.1",
+          "path": "templates/core-keeper/1.0.1/module.yaml",
+          "sha256": "adfe61c205667a842828f49f70ceca6e7bd2ca08a0de937bcf4262993a304dfe",
+          "size": 13154,
+          "publishedAt": "2027-01-01T17:45:08Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.0",
           "path": "templates/core-keeper/1.0.0/module.yaml",
@@ -4016,6 +4040,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.3",
+          "path": "templates/minecraft-bedrock/1.0.3/module.yaml",
+          "sha256": "7cc5fce9e4cb53d60c1f7fdd3dbd6d75ac9afd171d06c9c324dccfaacbe4a2f6",
+          "size": 22954,
+          "publishedAt": "2027-01-01T17:45:08Z",
+          "support": "full",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.2",
           "path": "templates/minecraft-bedrock/1.0.2/module.yaml",
           "sha256": "fdf9747c5d026ab0ddb4b0f720aac8ab14d58f9fdf9dd4431a6c61d83fc8c123",
@@ -5140,7 +5176,7 @@
       "summary": "Palworld dedicated server, the free Steam Tool app 2394010 beside the game app 1623730. SteamCMD writes the Unreal build under Pal/Binaries/ into the install root, and the server i",
       "description": "Palworld dedicated server, the free Steam Tool app 2394010 beside the game app 1623730. SteamCMD writes the Unreal build under Pal/Binaries/ into the install root, and the server is started with the game, query, RCON and REST API sockets on the command line. The operator surface is Pal/Saved/Config/LinuxServer/PalWorldSettings.ini, a single OptionSettings=(...) line whose values the engine parses as one struct: there is no key in it that a binding could edit without rewriting the whole line, so the module renders the entire file from the declarations below and the panel owns it. Readiness is the vendor's own \"Running Palworld dedicated server on\" line.",
       "category": "game",
-      "support": "basic",
+      "support": "full",
       "platforms": [
         "linux",
         "windows"
@@ -5152,7 +5188,7 @@
           "sha256": "5fc0bf7005518c18834ca547eff01ae940ff86254d7ef6888651ebccd3c9fbe0",
           "size": 15397,
           "publishedAt": "2026-11-20T03:05:39Z",
-          "support": "basic",
+          "support": "full",
           "platforms": [
             "linux",
             "windows"
@@ -6427,6 +6463,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.3",
+          "path": "templates/stardew-valley/1.0.3/module.yaml",
+          "sha256": "99c9e063df12f6897d91ea2b5c4d99eac0220a0e7d509d7c9b87155f1761bd88",
+          "size": 29939,
+          "publishedAt": "2027-01-01T17:45:08Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.2",
           "path": "templates/stardew-valley/1.0.2/module.yaml",
           "sha256": "2ea1fde6076ac5c67c2bb0437fe58faa5db466f7f44802584ae4e60476aeadf8",
@@ -7012,7 +7060,7 @@
       "slug": "terraria",
       "name": "Terraria",
       "summary": "Terraria dedicated server, shipped inside the game's own Steam app 105600. The server is the .NET binary beside the client in the depot, started with -server and told which documen",
-      "description": "Terraria dedicated server, shipped inside the game's own Steam app 105600. The server is the .NET binary beside the client in the depot, started with -server and told which document to read with -config; the player count and the port sit on the launch line as well as in serverconfig.txt, which is a flat key=value file the module binds. A world is created on the first start from the size and name the file carries and loaded from then on. Readiness is the server's own listening line.",
+      "description": "Terraria dedicated server, shipped inside the game's own Steam app 105600. The server is the .NET binary beside the client in the depot, started with -server and told which document to read with -config; the player count and the port sit on the launch line as well as in serverconfig.txt, which is a flat key=value file the module binds. The world is named on the launch line with -world beside -worldname and -autocreate, because without -world the server lists its worlds and waits at \"Choose World:\" on standard input instead of creating one; the first start generates the file from -autocreate and later starts load it. Readiness is the server's own listening line.",
       "category": "game",
       "support": "basic",
       "platforms": [
@@ -7020,6 +7068,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/terraria/1.0.2/module.yaml",
+          "sha256": "3589c3eefd101638e8cd682d17265388461125947bf934d59589eea7bbd291b4",
+          "size": 11586,
+          "publishedAt": "2027-01-01T17:45:08Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/terraria/1.0.1/module.yaml",

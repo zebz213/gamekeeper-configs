@@ -1107,7 +1107,7 @@
   {
     "slug": "palworld",
     "name": "Palworld",
-    "support": "basic",
+    "support": "full",
     "platforms": [
       "linux",
       "windows"
