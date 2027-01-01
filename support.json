@@ -854,6 +854,15 @@
     ]
   },
   {
+    "slug": "luanti",
+    "name": "Luanti",
+    "support": "basic",
+    "platforms": [
+      "linux",
+      "windows"
+    ]
+  },
+  {
     "slug": "mindustry",
     "name": "Mindustry",
     "support": "basic",

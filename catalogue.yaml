@@ -3491,7 +3491,7 @@ games:
       Measured on CT201 2027-01-01; the page records the survey and the runs.
       Web page: docs/games/minecraft-bedrock.md.
   - name: "Luanti"
-    slug: "minetest"
+    slug: "luanti"
     module: generic
     amp_notes: null
     # Authored 2026-11-18. Not on Steam, and the project publishes no Linux
@@ -3505,7 +3505,7 @@ games:
     # A Linux install measures 17,563,916 bytes including the two archives kept
     # in .dist/ (11,701,438 unpacked); the Windows zip is 43,228,972 unpacked
     # because it carries the client too. Verified at the `rendered` tier with
-    # the 5.18.0 Linux build run headless; see docs/games/minetest.md. The mods
+    # the 5.18.0 Linux build run headless; see docs/games/luanti.md. The mods
     # block is loader none with deploy_dir mods and a prefixed flat set
     # (load_mod_<id>) in the fixed world's world.mt; its store is ContentDB
     # (sources: [{provider: contentdb}]), which the panel ships as a public

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2027-01-01T18:14:13Z",
+  "generatedAt": "2027-01-01T18:22:02Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -3993,6 +3993,32 @@
           "sha256": "58f15e829fcc3d5f6e71071a9ca2160aced9c8d5c9a5c3cfb46ea277e50f6ddc",
           "size": 12629,
           "publishedAt": "2026-11-20T03:05:39Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        }
+      ]
+    },
+    {
+      "slug": "luanti",
+      "name": "Luanti",
+      "summary": "Luanti — known as Minetest until 5.10 — is not on Steam and its releases carry no Linux build, so the two lanes come from different places: the Windows lane is the project's own po",
+      "description": "Luanti — known as Minetest until 5.10 — is not on Steam and its releases carry no Linux build, so the two lanes come from different places: the Windows lane is the project's own portable zip, and the Linux lane is the server-only build published beside every release by rollerozxa/luantiserver, which is compiled from the same tag and is what the community template installs too. Neither archive carries a game, and a Luanti server refuses to start without one, so the install also fetches Minetest Game from the project's own content site. The server keeps everything it knows in one flat `key = value` file, `minetest.conf`, beside `bin/`, and reads worlds from `worlds/` — the world it needs is created on the first start from the generator settings in that file, which is why those settings only matter before a world exists. The launch line differs by platform: only the client binary that ships in the Windows zip needs `--server`.",
+      "category": "game",
+      "support": "basic",
+      "platforms": [
+        "linux",
+        "windows"
+      ],
+      "versions": [
+        {
+          "version": "1.0.0",
+          "path": "templates/luanti/1.0.0/module.yaml",
+          "sha256": "29d3c994e305d79de939e110117a07d0d16866edf419d2bb4c9fc11680152883",
+          "size": 18071,
+          "publishedAt": "2027-01-01T18:22:02Z",
           "support": "basic",
           "platforms": [
             "linux",
