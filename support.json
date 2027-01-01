@@ -882,7 +882,7 @@
   },
   {
     "slug": "minetest",
-    "name": "Minetest",
+    "name": "Luanti",
     "support": "basic",
     "platforms": [
       "linux",

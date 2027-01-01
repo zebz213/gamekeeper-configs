@@ -3490,7 +3490,7 @@ games:
       are spelled 26.70 where the instance's is 1.26.71.1 (search 0 results).
       Measured on CT201 2027-01-01; the page records the survey and the runs.
       Web page: docs/games/minecraft-bedrock.md.
-  - name: "Minetest"
+  - name: "Luanti"
     slug: "minetest"
     module: generic
     amp_notes: null

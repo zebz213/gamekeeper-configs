@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2027-01-01T17:55:46Z",
+  "generatedAt": "2027-01-01T18:14:13Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -4189,9 +4189,9 @@
     },
     {
       "slug": "minetest",
-      "name": "Minetest",
-      "summary": "Minetest — the project is Luanti now — is not on Steam and its releases carry no Linux build, so the two lanes come from different places: the Windows lane is the project's own por",
-      "description": "Minetest — the project is Luanti now — is not on Steam and its releases carry no Linux build, so the two lanes come from different places: the Windows lane is the project's own portable zip, and the Linux lane is the server-only build published beside every release by rollerozxa/luantiserver, which is compiled from the same tag and is what the community template installs too. Neither archive carries a game, and a Luanti server refuses to start without one, so the install also fetches Minetest Game from the project's own content site. The server keeps everything it knows in one flat `key = value` file, `minetest.conf`, beside `bin/`, and reads worlds from `worlds/` — the world it needs is created on the first start from the generator settings in that file, which is why those settings only matter before a world exists. The launch line differs by platform: only the client binary that ships in the Windows zip needs `--server`.",
+      "name": "Luanti",
+      "summary": "Luanti — known as Minetest until 5.10 — is not on Steam and its releases carry no Linux build, so the two lanes come from different places: the Windows lane is the project's own po",
+      "description": "Luanti — known as Minetest until 5.10 — is not on Steam and its releases carry no Linux build, so the two lanes come from different places: the Windows lane is the project's own portable zip, and the Linux lane is the server-only build published beside every release by rollerozxa/luantiserver, which is compiled from the same tag and is what the community template installs too. Neither archive carries a game, and a Luanti server refuses to start without one, so the install also fetches Minetest Game from the project's own content site. The server keeps everything it knows in one flat `key = value` file, `minetest.conf`, beside `bin/`, and reads worlds from `worlds/` — the world it needs is created on the first start from the generator settings in that file, which is why those settings only matter before a world exists. The launch line differs by platform: only the client binary that ships in the Windows zip needs `--server`.",
       "category": "game",
       "support": "basic",
       "platforms": [
@@ -4199,6 +4199,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.2",
+          "path": "templates/minetest/1.0.2/module.yaml",
+          "sha256": "174a4b12a35475c575a98e2af58a211f1f237d960e4bbb8486507394763fff9f",
+          "size": 18073,
+          "publishedAt": "2027-01-01T18:14:13Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.1",
           "path": "templates/minetest/1.0.1/module.yaml",
