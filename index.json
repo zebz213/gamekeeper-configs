@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Bootstrap Gamekeeper configs",
   "description": "Public game modules for the Gamekeeper panel. Each title is versioned independently and pulled on selection.",
-  "generatedAt": "2026-12-31T21:44:34Z",
+  "generatedAt": "2027-01-01T08:08:47Z",
   "templates": [
     {
       "slug": "abiotic-factor",
@@ -3489,6 +3489,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.3",
+          "path": "templates/hytale/1.0.3/module.yaml",
+          "sha256": "51722a8103f484c1b13c7bb71aa6692d8edaee68fc7ab58a525f855baae1d246",
+          "size": 11934,
+          "publishedAt": "2027-01-01T08:08:47Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.2",
           "path": "templates/hytale/1.0.2/module.yaml",
           "sha256": "665b44c25811aaee01225bd1b92f826a672b3783efb99da5348a4bb72ef432aa",
@@ -6149,6 +6161,18 @@
       ],
       "versions": [
         {
+          "version": "1.0.2",
+          "path": "templates/sons-of-the-forest/1.0.2/module.yaml",
+          "sha256": "594c7bc8bbb3a994bd5ac410e361dbec86d7b52bc4e4234d8c36110c9d04a275",
+          "size": 19368,
+          "publishedAt": "2027-01-01T08:08:47Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
+        {
           "version": "1.0.1",
           "path": "templates/sons-of-the-forest/1.0.1/module.yaml",
           "sha256": "a223173ce07d26633deb68fe8fa6fd73d24b0ebfe739f6e847a234e598bb3279",
@@ -6620,6 +6644,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.1",
+          "path": "templates/sunkenland/1.0.1/module.yaml",
+          "sha256": "08488c9e124c7656248d6c920a01c34b3fe8bbf16b05e41ad175be9102ef6f52",
+          "size": 10356,
+          "publishedAt": "2027-01-01T08:08:47Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.0",
           "path": "templates/sunkenland/1.0.0/module.yaml",
@@ -7470,6 +7506,18 @@
         "windows"
       ],
       "versions": [
+        {
+          "version": "1.0.1",
+          "path": "templates/v-rising/1.0.1/module.yaml",
+          "sha256": "7d5c154fc3168ef9b8d32040b46dfd2d3e183dd313c571f97d8edde7af5c385e",
+          "size": 22147,
+          "publishedAt": "2027-01-01T08:08:47Z",
+          "support": "basic",
+          "platforms": [
+            "linux",
+            "windows"
+          ]
+        },
         {
           "version": "1.0.0",
           "path": "templates/v-rising/1.0.0/module.yaml",
